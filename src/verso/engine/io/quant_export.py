@@ -1,26 +1,18 @@
 """Write quantification records (lists of dicts) to CSV.
 
 Pooled results land as ``*.csv`` directly in a timestamped
-``exports/quantification_<ts>/`` folder; per-slice results land in one
-slugified-image-name subfolder each (see plan §2 / §7). Stdlib ``csv`` only.
+``exports/quantification_<ts>/`` folder (created by
+:func:`verso.engine.export_rules.make_export_dir`); per-slice results land in
+one slugified-image-name subfolder each (see plan §2 / §7). Stdlib ``csv`` only.
 """
 
 from __future__ import annotations
 
 import csv
 from collections.abc import Sequence
-from datetime import datetime
 from pathlib import Path
 
 from verso.engine.io.annotation_io import _unique_slug, slugify
-
-
-def make_output_dir(base_dir: str | Path) -> Path:
-    """Create and return ``<base_dir>/quantification_<YYYYMMDD-HHMMSS>/``."""
-    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(base_dir) / f"quantification_{ts}"
-    out.mkdir(parents=True, exist_ok=True)
-    return out
 
 
 def write_csv(path: str | Path, records: Sequence[dict]) -> None:

@@ -72,16 +72,6 @@ class QuantifyDialog(QDialog):
         if kind == "dots":
             layout.addWidget(self._build_dot_intensity_box())
 
-        # --- Precondition handling -------------------------------------
-        gate_box = QGroupBox("If a step is missing")
-        gate_layout = QVBoxLayout(gate_box)
-        self._cb_no_mask = QCheckBox("Use sections without a slice mask (quantify whole frame)")
-        self._cb_no_cp = QCheckBox("Use sections without warping control points (affine only)")
-        gate_layout.addWidget(self._cb_no_mask)
-        gate_layout.addWidget(self._cb_no_cp)
-        gate_layout.addWidget(self._hint("Sections without an alignment always stop the run."))
-        layout.addWidget(gate_box)
-
         # --- Output ----------------------------------------------------
         out_box = QGroupBox("Output")
         out_layout = QVBoxLayout(out_box)
@@ -174,8 +164,6 @@ class QuantifyDialog(QDialog):
             channels = None if len(selected) == len(self._channel_names) else selected
 
         return QuantifyOptions(
-            include_unwarped_affine=self._cb_no_cp.isChecked(),
-            include_unmasked_wholeframe=self._cb_no_mask.isChecked(),
             channels=channels,
             aggregate=tuple(aggregate),
             per_slice=self._cb_per_slice.isChecked(),
