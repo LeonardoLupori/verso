@@ -874,6 +874,34 @@
       "expected_distance": [
         0.0
       ]
+    },
+    {
+      "name": "only_complete_alignments",
+      "project_file": "projects/atlas_only_complete_alignments.json",
+      "xyz": [
+        [
+          12.0,
+          9.0,
+          8.0
+        ]
+      ],
+      "space": "full",
+      "units": "voxel",
+      "expected_section_id": [
+        "s2"
+      ],
+      "expected_valid": [
+        true
+      ],
+      "expected_xy": [
+        [
+          48.0,
+          32.0
+        ]
+      ],
+      "expected_distance": [
+        5.0
+      ]
     }
   ]
 }

@@ -259,6 +259,15 @@ classdef tVersoRegistration < matlab.unittest.TestCase
                 "verso:VersoRegistration:notAligned");
         end
 
+        function coordImageToAtlasUnsavedPlaneRaises(testCase)
+            % A valid plane whose status is not "complete" is not a saved
+            % alignment (mirrors Alignment.registered_anchoring).
+            proj = testCase.projectFile({testCase.section("s1", 10.0, "Status", "in_progress")});
+            reg = verso.VersoRegistration(proj);
+            testCase.verifyError(@() reg.coord_image_to_atlas("s1", [10.0 10.0]), ...
+                "verso:VersoRegistration:notAligned");
+        end
+
         function imageToAtlasUnalignedRaises(testCase)
             % Gap 3: image_to_atlas rejects an unaligned section too.
             degenerate = [0 10 0, 24 0 0, 0 0 0];
@@ -389,6 +398,7 @@ classdef tVersoRegistration < matlab.unittest.TestCase
             addParameter(p, "Full", [96 64]);
             addParameter(p, "OriginalPath", id + ".tif");
             addParameter(p, "Anchoring", []);
+            addParameter(p, "Status", "complete");
             parse(p, varargin{:});
             r = p.Results;
 
@@ -408,7 +418,7 @@ classdef tVersoRegistration < matlab.unittest.TestCase
             s.preprocessing = struct( ...
                 "flip_horizontal", r.FlipH, "flip_vertical", r.FlipV, "slice_mask_path", "");
             s.alignment = struct( ...
-                "anchoring", anchoring, "position_mm", 0, "status", "complete", "source", "manual");
+                "anchoring", anchoring, "position_mm", 0, "status", char(r.Status), "source", "manual");
             if isempty(r.ControlPoints)
                 cpsOut = {};
             else
