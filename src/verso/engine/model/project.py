@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from verso.engine.export_rules import ExportRules
 from verso.engine.model.alignment import Alignment, WarpState
 from verso.engine.model.elastix import ElastixParams
 
@@ -212,6 +213,8 @@ class Project:
     # Per-project parameters for automatic elastix control-point generation.
     # None means "use the built-in ElastixParams defaults" until edited.
     elastix_params: ElastixParams | None = None
+    # What every export does when a section is missing a step.
+    export_rules: ExportRules = field(default_factory=ExportRules)
     dialog_prefs: DialogPrefs = field(default_factory=DialogPrefs)
     version: str = SCHEMA_VERSION
 
@@ -234,6 +237,7 @@ class Project:
             "elastix_params": (
                 self.elastix_params.to_dict() if self.elastix_params is not None else None
             ),
+            "export_rules": self.export_rules.to_dict(),
             "dialog_prefs": self.dialog_prefs.to_dict(),
             "sections": [s.to_dict() for s in self.sections],
         }
@@ -269,6 +273,7 @@ class Project:
             interpolation_axis=interpolation_axis,
             working_scale=float(d.get("working_scale", 0.2)),
             elastix_params=elastix_params,
+            export_rules=ExportRules.from_dict(d.get("export_rules", {})),
             dialog_prefs=DialogPrefs.from_dict(d.get("dialog_prefs", {})),
             version=str(d.get("version", SCHEMA_VERSION)),
         )

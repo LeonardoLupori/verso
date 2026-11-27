@@ -39,6 +39,9 @@ _EXPORTS = {
     # atlas
     "AtlasVolume": "verso.engine.atlas",
     "orientation_labels": "verso.engine.atlas",
+    # export_rules
+    "ExportRules": "verso.engine.export_rules",
+    "ExportStopped": "verso.engine.export_rules",
     # io.annotation_io
     "annotations_dir": "verso.engine.io.annotation_io",
     "load_annotations": "verso.engine.io.annotation_io",
@@ -109,7 +112,9 @@ __all__ = [
     "DialogPrefs",
     "ElastixParams",
     "ExportOptions",
+    "ExportRules",
     "ExportStackOptions",
+    "ExportStopped",
     "PointSeries",
     "Preprocessing",
     "Project",
@@ -171,6 +176,7 @@ if TYPE_CHECKING:
         points_in_polygon,
     )
     from verso.engine.atlas import AtlasVolume, orientation_labels
+    from verso.engine.export_rules import ExportRules, ExportStopped
     from verso.engine.io.annotation_io import (
         annotations_dir,
         load_annotations,

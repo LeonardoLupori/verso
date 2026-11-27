@@ -1,0 +1,223 @@
+"""Tests for engine/export_rules.py — the one gate every export goes through."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from verso.engine.export_rules import (
+    RULE_FOR,
+    RULES,
+    ExportRules,
+    ExportStopped,
+    Step,
+    check_sections,
+    make_export_dir,
+    run_per_section,
+    section_verdict,
+    write_export_info,
+)
+from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
+from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
+
+_PLANE = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+_ALL = frozenset(Step)
+
+
+def _section(
+    name: str,
+    *,
+    saved: bool = True,
+    cps: bool = True,
+    mask_path: str | None = None,
+) -> Section:
+    if saved:
+        alignment = Alignment.from_plane(_PLANE)
+    else:
+        alignment = Alignment()
+        alignment.set_auto_proposal(list(_PLANE), source="series_interpolation")
+    warp = WarpState(control_points=[ControlPoint(1.0, 2.0, 3.0, 4.0)] if cps else [])
+    return Section(
+        id=name,
+        slice_index=1,
+        original_path=f"{name}.tif",
+        thumbnail_path=f"{name}.tif",
+        preprocessing=Preprocessing(slice_mask_path=mask_path),
+        alignment=alignment,
+        warp=warp,
+    )
+
+
+@pytest.fixture
+def mask_file(tmp_path: Path) -> str:
+    path = tmp_path / "mask.png"
+    path.write_bytes(b"")
+    return str(path)
+
+
+# --- the rules ---------------------------------------------------------------
+
+
+def test_rules_table_covers_every_step_and_setting():
+    assert {rule.step for rule in RULES} == set(Step)
+    assert {rule.setting for rule in RULES} == {f.name for f in fields(ExportRules)}
+    assert all(RULE_FOR[rule.step] is rule for rule in RULES)
+
+
+def test_default_rules_stop_on_everything():
+    rules = ExportRules()
+    assert all(rules.stops(step) for step in Step)
+
+
+def test_rules_reject_unknown_values():
+    with pytest.raises(ValueError, match="no_mask"):
+        ExportRules(no_mask="skip")  # "skip" is the alignment fallback, not the mask's
+
+
+def test_rules_round_trip_through_the_project_file():
+    rules = ExportRules(no_alignment="skip", no_control_points="alignment_only")
+    assert ExportRules.from_dict(rules.to_dict()) == rules
+
+    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), export_rules=rules)
+    assert Project.from_dict(json.loads(json.dumps(project.to_dict()))).export_rules == rules
+
+
+# --- section_verdict ---------------------------------------------------------
+
+
+def test_complete_section_is_ready():
+    verdict = section_verdict(_section("a"), ExportRules(), _ALL, has_mask=True)
+    assert not verdict.stops_export and not verdict.fallbacks and not verdict.skipped
+
+
+def test_unsaved_section_is_judged_on_its_alignment_alone():
+    # A proposal usually has no control points either; only the alignment counts.
+    section = _section("a", saved=False, cps=False)
+    stop = section_verdict(section, ExportRules(), _ALL, has_mask=False)
+    assert stop.stops == (Step.ALIGNMENT,) and stop.fallbacks == ()
+
+    skip = section_verdict(section, ExportRules(no_alignment="skip"), _ALL, has_mask=False)
+    assert skip.skipped and not skip.stops_export
+
+
+def test_missing_steps_stop_or_fall_back_per_rule():
+    section = _section("a", cps=False)
+    rules = ExportRules(no_control_points="alignment_only")
+    verdict = section_verdict(section, rules, _ALL, has_mask=False)
+    assert verdict.fallbacks == (Step.CONTROL_POINTS,)
+    assert verdict.stops == (Step.MASK,)
+
+
+def test_steps_the_export_does_not_use_are_ignored():
+    uses = {Step.ALIGNMENT, Step.CONTROL_POINTS}  # e.g. images with overlay
+    verdict = section_verdict(_section("a"), ExportRules(), uses, has_mask=False)
+    assert not verdict.stops_export
+
+
+def test_unsaved_plane_edits_always_stop():
+    section = _section("a")
+    section.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
+    rules = ExportRules(no_alignment="skip", no_control_points="alignment_only")
+    assert section_verdict(section, rules, _ALL, has_mask=True).unsaved_plane_edits
+
+
+# --- check_sections ----------------------------------------------------------
+
+
+def test_check_sections_raises_with_sections_grouped_by_missing_step(mask_file):
+    sections = [
+        _section("ok", mask_path=mask_file),
+        _section("guess", saved=False),
+        _section("no_cps", cps=False, mask_path=mask_file),
+    ]
+    with pytest.raises(ExportStopped) as info:
+        check_sections(sections, ExportRules(), _ALL)
+
+    stopped = info.value
+    assert [s.id for s in stopped.missing[Step.ALIGNMENT]] == ["guess"]
+    assert [s.id for s in stopped.missing[Step.CONTROL_POINTS]] == ["no_cps"]
+    message = str(stopped)
+    assert "no saved alignment:\n  guess.tif" in message
+    assert "no warp control points:\n  no_cps.tif" in message
+    assert "Change the export rules" in message
+
+
+def test_check_sections_reports_unsaved_plane_edits(mask_file):
+    edited = _section("edited", mask_path=mask_file)
+    edited.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
+    with pytest.raises(ExportStopped, match="not saved") as info:
+        check_sections([edited], ExportRules(), _ALL)
+    assert info.value.unsaved == [edited]
+
+
+def test_check_sections_applies_fallbacks_and_keeps_order():
+    sections = [_section("b", cps=False), _section("guess", saved=False), _section("a")]
+    rules = ExportRules(
+        no_alignment="skip", no_control_points="alignment_only", no_mask="whole_image"
+    )
+
+    plan = check_sections(sections, rules, _ALL)
+
+    assert [s.id for s in plan.sections] == ["b", "a"]
+    assert [s.id for s in plan.skipped] == ["guess"]
+    assert [s.id for s in plan.fallbacks[Step.CONTROL_POINTS]] == ["b"]
+    assert [s.id for s in plan.fallbacks[Step.MASK]] == ["b", "a"]
+
+
+def test_mask_is_checked_on_disk(mask_file):
+    missing_file = _section("a", mask_path=mask_file + ".gone")
+    with pytest.raises(ExportStopped, match="no slice mask"):
+        check_sections([missing_file], ExportRules(), _ALL)
+    assert check_sections([_section("b", mask_path=mask_file)], ExportRules(), _ALL).sections
+
+
+# --- running an export -------------------------------------------------------
+
+
+def test_run_per_section_collects_errors_and_reports_progress():
+    sections = [_section("a"), _section("b"), _section("c")]
+    progress = []
+
+    def work(section):
+        if section.id == "b":
+            raise OSError("unreadable")
+        return section.id
+
+    results, errors, cancelled = run_per_section(
+        sections, work, on_progress=lambda done, total, name: progress.append((done, total, name))
+    )
+    assert results == ["a", "c"]
+    assert errors == ["b.tif: unreadable"]
+    assert not cancelled
+    assert progress == [(0, 3, "a.tif"), (1, 3, "b.tif"), (2, 3, "c.tif")]
+
+
+def test_run_per_section_stops_when_cancelled():
+    calls = []
+    _results, _errors, cancelled = run_per_section(
+        [_section("a"), _section("b")],
+        lambda s: calls.append(s.id),
+        should_cancel=lambda: len(calls) == 1,
+    )
+    assert cancelled and calls == ["a"]
+
+
+def test_export_info_records_rules_and_what_happened(tmp_path):
+    rules = ExportRules(no_alignment="skip")
+    plan = check_sections(
+        [_section("a"), _section("guess", saved=False)],
+        rules,
+        {Step.ALIGNMENT, Step.CONTROL_POINTS},
+    )
+    out_dir = make_export_dir(tmp_path, "images_with_overlay")
+    assert out_dir.name.startswith("images_with_overlay_")
+
+    info = json.loads(write_export_info(out_dir, plan).read_text())
+
+    assert info["exported"] == ["a.tif"]
+    assert info["steps_used"] == ["alignment", "control_points"]
+    assert info["no_alignment"] == {"rule": "skip", "sections": ["guess.tif"]}
+    assert info["no_control_points"] == {"rule": "stop", "sections": []}
