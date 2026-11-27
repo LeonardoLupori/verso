@@ -409,73 +409,84 @@ class JobController:
 
     def auto_generate_warp_cps(self) -> None:
         """Generate control points for the current section (Warp view button)."""
-        project = self._state.project
-        section = self._state.current_section
-        atlas = self._state.atlas
-        if project is None or section is None or atlas is None:
+        if self._state.project is None or self._state.atlas is None:
             return
-        if not self.is_auto_cp_atlas():
-            QMessageBox.information(
-                self._window,
-                "Atlas not supported",
-                "Automatic control points are only available for Allen mouse atlases.",
-            )
+        if not self._check_auto_cp_atlas():
             return
-        if not section.alignment.has_current_anchoring:
-            QMessageBox.information(
-                self._window,
-                "No alignment",
-                "Align this section before generating control points.",
-            )
-            return
-        # Registration reads the section's mask + manual points from disk, so any
-        # unsaved prep-mask / warp draft must be flushed first — otherwise the run
-        # uses stale on-disk state (an empty mask crashes elastix; see
-        # prepare_registration_inputs). The batch path does the same.
+        # Registration reads the section's mask + manual points from disk and
+        # only uses the saved alignment, so unsaved edits are saved or discarded
+        # first. Discard reloads the project, so the section is read afterwards.
         if not self._window.confirm_discard_active_draft():
+            return
+        section = self._state.current_section
+        if section is None:
+            return
+        if not section.alignment.is_registered:
+            QMessageBox.information(
+                self._window,
+                "No saved alignment",
+                "Save this section's alignment in the Align view first. Automatic "
+                "control points are only generated on a saved alignment.",
+            )
             return
         self._auto_cp_batch = False
         self._run_auto_cp([section], "Generating control points…", self._on_single_auto_cp_done)
 
     def batch_auto_generate_warps(self) -> None:
-        """Generate control points for every aligned section (Batch menu)."""
+        """Generate control points for every section with a saved alignment (Batch menu)."""
+        if self._state.project is None or self._state.atlas is None:
+            return
+        if not self._check_auto_cp_atlas():
+            return
+        # Save or discard first, then list the sections: Discard reloads the
+        # project, and Save can turn edited sections into saved alignments.
+        if not self._window.confirm_discard_active_draft():
+            return
         project = self._state.project
-        atlas = self._state.atlas
-        if project is None or not project.sections or atlas is None:
+        if project is None or not project.sections:
             return
-        if not self.is_auto_cp_atlas():
+        registered = [s for s in project.sections if s.alignment.is_registered]
+        if not registered:
             QMessageBox.information(
                 self._window,
-                "Atlas not supported",
-                "Automatic control points are only available for Allen mouse atlases.",
+                "No saved alignments",
+                "Save at least one section's alignment before generating control points.",
             )
             return
-        aligned = [s for s in project.sections if s.alignment.has_current_anchoring]
-        if not aligned:
-            QMessageBox.information(
-                self._window,
-                "No aligned sections",
-                "Align sections before generating control points.",
-            )
-            return
+        skipped = len(project.sections) - len(registered)
+        skipped_note = (
+            f"\n\n{skipped} section(s) without a saved alignment will be skipped."
+            if skipped
+            else ""
+        )
         reply = QMessageBox.question(
             self._window,
             "Auto-generate control points",
-            f"Generate control points for {len(aligned)} aligned section(s)? "
-            "Existing automatic control points will be replaced; manual points are kept.",
+            f"Generate control points for {len(registered)} section(s) with a saved "
+            "alignment? Existing automatic control points will be replaced; manual "
+            f"points are kept.{skipped_note}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        if not self._window.confirm_discard_active_draft():
-            return
         self._auto_cp_batch = True
         self._run_auto_cp(
-            aligned,
+            registered,
             "Generating control points for all slices…",
             self._on_batch_auto_cp_done,
         )
+
+    def _check_auto_cp_atlas(self) -> bool:
+        """Return True if the atlas supports auto control points, else explain why not."""
+        if self.is_auto_cp_atlas():
+            return True
+        QMessageBox.information(
+            self._window,
+            "Atlas not supported",
+            "Automatic control points are only available for Allen mouse atlases.",
+        )
+        return False
 
     def _run_auto_cp(self, sections: list, message: str, on_done) -> None:
         project = self._state.project
