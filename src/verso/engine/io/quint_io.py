@@ -31,7 +31,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from verso.engine.anchoring import infer_interpolation_axis, is_anchored
+from verso.engine.anchoring import infer_interpolation_axis, is_valid_plane
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import AXIS_INDEX_TO_NAME, AtlasRef, Project, Section
 
@@ -555,7 +555,7 @@ def save_quicknii_xml(
             f"    <slice filename='{filename}' nr='{section.slice_index}' width='{w}' height='{h}"
         )
         stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(stored):
+        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(stored):
             a = _export_anchoring(stored, atlas_shape)
             for prefix, val in zip(prefixes, [round(v, 4) for v in a], strict=False):
                 line += f"{prefix}{val}"
@@ -595,7 +595,7 @@ def save_quicknii(
             "height": h,
         }
         stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(stored):
+        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(stored):
             entry["anchoring"] = [round(v, 4) for v in _export_anchoring(stored, atlas_shape)]
         slices_out.append(entry)
 
@@ -638,7 +638,7 @@ def save_visualign(
             "height": h,
         }
         stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(stored):
+        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(stored):
             entry["anchoring"] = [round(v, 4) for v in _export_anchoring(stored, atlas_shape)]
         if section.warp.control_points:
             # Markers are written in display space — the same space VERSO stores

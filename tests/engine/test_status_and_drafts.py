@@ -117,7 +117,9 @@ def test_status_color_covers_all_states():
 
 
 def test_commit_alignment_promotes_to_stored_complete():
-    section = _section(alignment=Alignment(current_anchoring=[1.0, 2.0] + [0.0] * 7))
+    section = _section(
+        alignment=Alignment(current_anchoring=[1.0, 2.0, 3.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0])
+    )
     assert commit_alignment(section) is True
     assert section.alignment.status == AlignmentStatus.COMPLETE
     assert section.alignment.stored_anchoring == section.alignment.current_anchoring
@@ -153,7 +155,7 @@ def test_commit_warp_promotes_proposal_plane():
     # that plane to COMPLETE so the next save's interpolation can't overwrite it.
     section = _section(
         alignment=Alignment(
-            current_anchoring=[1.0, 2.0] + [0.0] * 7,
+            current_anchoring=[1.0, 2.0, 3.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0],
             status=AlignmentStatus.IN_PROGRESS,
             source="series_interpolation",
         ),

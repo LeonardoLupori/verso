@@ -16,17 +16,18 @@ import numpy as np
 # ---------------------------------------------------------------------------
 
 
-def is_anchored(anchoring: Sequence[float] | None) -> bool:
-    """Return True when an anchoring vector is present and not all zeros.
+def is_valid_plane(anchoring: Sequence[float] | None) -> bool:
+    """Return True when ``anchoring`` is 9 values whose ``u`` and ``v`` span a plane.
 
-    A missing or all-zero anchoring means the section has no usable plane yet.
-    This is the single definition of "anchored" for the whole codebase, applied
-    to live and stored anchorings alike. Code holding an
-    :class:`~verso.engine.model.alignment.Alignment` should prefer its
-    ``is_anchored`` property, which delegates here; call this directly only when
-    all you have is a raw vector (the pure series algorithm, JSON parsing).
+    A missing, all-zero or degenerate (``u × v = 0``) anchoring has no usable
+    plane. This is the only plane-validity test in VERSO, applied to live and
+    saved anchorings alike. To ask whether a *section* is aligned, use the
+    :class:`~verso.engine.model.alignment.Alignment` properties instead.
     """
-    return bool(anchoring) and any(v != 0.0 for v in anchoring)
+    if anchoring is None or len(anchoring) != 9:
+        return False
+    _o, u, v = anchoring_to_vectors(list(anchoring))
+    return bool(np.linalg.norm(np.cross(u, v)) > 0.0)
 
 
 def anchoring_to_vectors(
@@ -80,14 +81,11 @@ def infer_interpolation_axis(
     """
     accum = np.zeros(3, dtype=np.float64)
     for anchoring in anchorings:
-        if not is_anchored(anchoring):
+        if not is_valid_plane(anchoring):
             continue
         _o, u, v = anchoring_to_vectors(list(anchoring))
         normal = np.cross(u, v)
-        length = float(np.linalg.norm(normal))
-        if length < 1e-9:
-            continue
-        accum += np.abs(normal) / length
+        accum += np.abs(normal) / np.linalg.norm(normal)
     if not accum.any():
         return default
     return int(np.argmax(accum))

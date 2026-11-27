@@ -322,10 +322,10 @@ class ProjectController:
         (``stored_anchoring``, only ever set by an explicit commit) plus the
         per-step dirty flag for an in-progress unsaved edit.
         """
-        from verso.engine.anchoring import is_anchored
+        from verso.engine.anchoring import is_valid_plane
 
         has_alignment = (
-            is_anchored(section.alignment.stored_anchoring)
+            is_valid_plane(section.alignment.stored_anchoring)
             or bool(section.warp.control_points)
             or self._state.is_dirty(section.id, "align")
             or self._state.is_dirty(section.id, "warp")

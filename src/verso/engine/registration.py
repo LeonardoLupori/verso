@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from verso.engine.anchoring import anchoring_to_vectors
+from verso.engine.anchoring import anchoring_to_vectors, is_valid_plane
 from verso.engine.atlas import AtlasVolume, boundary_mask
 from verso.engine.model.project import Project, Section
 from verso.engine.warping import (
@@ -170,7 +170,7 @@ class VersoRegistration:
         else:
             src_px = np.empty((0, 2), dtype=np.float64)
             dst_px = np.empty((0, 2), dtype=np.float64)
-        aligned = bool(np.linalg.norm(np.cross(u, v)) > 0.0)
+        aligned = is_valid_plane(section.alignment.current_anchoring)
         return _SectionSnapshot(
             id=section.id,
             original_path=section.original_path,

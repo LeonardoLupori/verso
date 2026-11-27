@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from verso.engine.anchoring.core import anchoring_to_vectors, is_anchored, vectors_to_anchoring
+from verso.engine.anchoring.core import anchoring_to_vectors, is_valid_plane, vectors_to_anchoring
 
 if TYPE_CHECKING:
     from verso.engine.model.project import Section
@@ -229,7 +229,9 @@ def propagate_series_anchorings(
         raise ValueError("image dimensions must be positive")
 
     stored_anchorings = stored_anchorings or [None] * len(image_sizes)
-    stored_indices = [i for i, anchoring in enumerate(stored_anchorings) if is_anchored(anchoring)]
+    stored_indices = [
+        i for i, anchoring in enumerate(stored_anchorings) if is_valid_plane(anchoring)
+    ]
 
     def default_unpacked(axis_voxel: float) -> list[float]:
         midpoint = [0.0, 0.0, 0.0]
@@ -399,7 +401,7 @@ def interpolate_anchorings(
 
     stored_indices: list[int] = []
     for idx, section in enumerate(ordered):
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(
+        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(
             section.alignment.stored_anchoring
         ):
             stored_indices.append(idx)
@@ -458,7 +460,7 @@ def initialize_default_anchorings(
     for section in sections:
         is_complete = section.alignment.status == AlignmentStatus.COMPLETE
         stored = section.alignment.stored_anchoring
-        stored_anchorings.append(list(stored) if is_complete and is_anchored(stored) else None)
+        stored_anchorings.append(list(stored) if is_complete and is_valid_plane(stored) else None)
     propagated = propagate_series_anchorings(
         image_sizes=[section.resolution_thumbnail_wh for section in sections],
         slice_indices=[section.slice_index for section in sections],
@@ -506,7 +508,7 @@ def reset_in_progress_to_default_proposals(
             stored_anchorings.append(None)
             continue
         stored = section.alignment.stored_anchoring
-        stored_anchorings.append(list(stored) if is_anchored(stored) else None)
+        stored_anchorings.append(list(stored) if is_valid_plane(stored) else None)
     propagated = propagate_series_anchorings(
         image_sizes=[section.resolution_thumbnail_wh for section in sections],
         slice_indices=[section.slice_index for section in sections],

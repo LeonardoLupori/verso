@@ -24,6 +24,11 @@ from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import AtlasRef, ChannelSpec, Preprocessing, Project, Section
 
 
+def _plane(k: float) -> list[float]:
+    """A valid (non-degenerate) anchoring whose values all scale with ``k``."""
+    return [k, k, k, k, 0.0, 0.0, 0.0, k, 0.0]
+
+
 def _make_project(tmp_path: Path) -> Project:
     img1 = tmp_path / "s001.png"
     img2 = tmp_path / "s002.png"
@@ -102,7 +107,7 @@ def test_apply_deepslice_suggestions_marks_editable_and_clears_warp(tmp_path: Pa
             DeepSliceSectionSuggestion(
                 filename="s001.png",
                 slice_index=1,
-                anchoring=[1.0] * 9,
+                anchoring=_plane(1.0),
                 confidence=0.5,
             )
         ],
@@ -125,7 +130,7 @@ def test_apply_deepslice_suggestions_matches_temporary_id_filename(tmp_path: Pat
             DeepSliceSectionSuggestion(
                 filename="s001_s999.png",
                 slice_index=999,
-                anchoring=[1.0] * 9,
+                anchoring=_plane(1.0),
             )
         ],
     )
@@ -280,8 +285,8 @@ def test_run_deepslice_can_reverse_temporary_section_numbers(tmp_path: Path, mon
                     "name": "out",
                     "target": "ABA_Mouse_CCFv3_2017_25um.cutlas",
                     "slices": [
-                        {"filename": copied[0], "nr": 2, "anchoring": [1.0] * 9},
-                        {"filename": copied[1], "nr": 1, "anchoring": [2.0] * 9},
+                        {"filename": copied[0], "nr": 2, "anchoring": _plane(1.0)},
+                        {"filename": copied[1], "nr": 1, "anchoring": _plane(2.0)},
                     ],
                 }
             )
@@ -330,7 +335,7 @@ def test_run_deepslice_reverses_section_numbers_by_reflection_preserving_gaps(
                     "name": "out",
                     "target": "ABA_Mouse_CCFv3_2017_25um.cutlas",
                     "slices": [
-                        {"filename": name, "nr": i + 1, "anchoring": [1.0] * 9}
+                        {"filename": name, "nr": i + 1, "anchoring": _plane(1.0)}
                         for i, name in enumerate(copied)
                     ],
                 }
@@ -518,9 +523,9 @@ def test_run_deepslice_uses_user_serial_as_filename_prefix(tmp_path: Path, monke
                     "name": "out",
                     "target": "ABA_Mouse_CCFv3_2017_25um.cutlas",
                     "slices": [
-                        {"filename": copied[0], "nr": 10, "anchoring": [1.0] * 9},
-                        {"filename": copied[1], "nr": 30, "anchoring": [2.0] * 9},
-                        {"filename": copied[2], "nr": 50, "anchoring": [3.0] * 9},
+                        {"filename": copied[0], "nr": 10, "anchoring": _plane(1.0)},
+                        {"filename": copied[1], "nr": 30, "anchoring": _plane(2.0)},
+                        {"filename": copied[2], "nr": 50, "anchoring": _plane(3.0)},
                     ],
                 }
             )
@@ -533,8 +538,8 @@ def test_run_deepslice_uses_user_serial_as_filename_prefix(tmp_path: Path, monke
     touched = apply_deepslice_suggestions(project, result)
     assert len(touched) == 3
     # Each section keeps its own anchoring — matched via the serial prefix.
-    assert project.sections[0].alignment.current_anchoring == [1.0] * 9  # serial 10
-    assert project.sections[2].alignment.current_anchoring == [3.0] * 9  # serial 50
+    assert project.sections[0].alignment.current_anchoring == _plane(1.0)  # serial 10
+    assert project.sections[2].alignment.current_anchoring == _plane(3.0)  # serial 50
 
 
 def test_run_deepslice_reverse_visible_in_filenames_for_non_contiguous_serials(
@@ -573,7 +578,7 @@ def test_run_deepslice_reverse_visible_in_filenames_for_non_contiguous_serials(
                         {
                             "filename": name,
                             "nr": int(name.split("_s")[-1].split(".")[0]),
-                            "anchoring": [1.0] * 9,
+                            "anchoring": _plane(1.0),
                         }
                         for name in copied
                     ],
@@ -619,7 +624,7 @@ def test_run_deepslice_applies_gamma_to_staged_png(tmp_path: Path, monkeypatch):
                 {
                     "name": "out",
                     "target": "ABA_Mouse_CCFv3_2017_25um.cutlas",
-                    "slices": [{"filename": copied[0].name, "nr": 1, "anchoring": [1.0] * 9}],
+                    "slices": [{"filename": copied[0].name, "nr": 1, "anchoring": _plane(1.0)}],
                 }
             )
         )
@@ -670,7 +675,7 @@ def _stage_and_capture(project: Project, monkeypatch) -> np.ndarray:
                 {
                     "name": "out",
                     "target": "ABA_Mouse_CCFv3_2017_25um.cutlas",
-                    "slices": [{"filename": copied[0].name, "nr": 1, "anchoring": [1.0] * 9}],
+                    "slices": [{"filename": copied[0].name, "nr": 1, "anchoring": _plane(1.0)}],
                 }
             )
         )
@@ -865,7 +870,7 @@ def test_run_deepslice_stages_working_resolution_png_with_display_flips(
                 {
                     "name": "out",
                     "target": "ABA_Mouse_CCFv3_2017_25um.cutlas",
-                    "slices": [{"filename": copied[0].name, "nr": 1, "anchoring": [1.0] * 9}],
+                    "slices": [{"filename": copied[0].name, "nr": 1, "anchoring": _plane(1.0)}],
                 }
             )
         )
@@ -879,7 +884,7 @@ def test_run_deepslice_stages_working_resolution_png_with_display_flips(
 def test_reset_in_progress_to_default_proposals_clears_deepslice_metadata(tmp_path: Path):
     project = _make_project(tmp_path)
     for section in project.sections:
-        section.alignment.current_anchoring = [1.0] * 9
+        section.alignment.current_anchoring = _plane(1.0)
         section.alignment.status = AlignmentStatus.IN_PROGRESS
         section.alignment.source = "deepslice"
         section.warp.control_points.append(ControlPoint(0.1, 0.2, 0.3, 0.4))
@@ -978,7 +983,7 @@ def test_reset_default_proposals_interpolates_flipped_keyframe_in_display_space(
 def test_reset_to_default_can_clear_complete_alignments(tmp_path: Path):
     project = _make_project(tmp_path)
     for section in project.sections:
-        section.alignment.current_anchoring = [1.0] * 9
+        section.alignment.current_anchoring = _plane(1.0)
         section.alignment.status = AlignmentStatus.COMPLETE
         section.alignment.source = "manual"
         section.warp.control_points.append(ControlPoint(0.1, 0.2, 0.3, 0.4))
@@ -993,5 +998,5 @@ def test_reset_to_default_can_clear_complete_alignments(tmp_path: Path):
     for section in project.sections:
         assert section.alignment.status == AlignmentStatus.IN_PROGRESS
         assert section.alignment.source == "series_interpolation"
-        assert section.alignment.current_anchoring != [1.0] * 9
+        assert section.alignment.current_anchoring != _plane(1.0)
         assert section.warp.control_points == []

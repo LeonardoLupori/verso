@@ -14,6 +14,7 @@ from verso.engine.anchoring import (
     infer_interpolation_axis,
     initialize_default_anchorings,
     interpolate_anchorings,
+    is_valid_plane,
     make_atlas_sample_grid,
     normalized_to_atlas,
     normalized_to_pixel,
@@ -65,6 +66,27 @@ def test_anchoring_round_trip():
 def test_anchoring_to_vectors_wrong_length():
     with pytest.raises(ValueError):
         anchoring_to_vectors([1.0] * 8)
+
+
+@pytest.mark.parametrize(
+    "anchoring",
+    [
+        None,
+        [],
+        [0.0] * 9,
+        [1.0] * 8,  # wrong length
+        [5.0, 5.0, 5.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0],  # u ∥ v: degenerate
+        [5.0, 5.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],  # zero u: degenerate
+        [0.0, 0.0, 0.0, float("nan"), 0.0, 0.0, 0.0, 1.0, 0.0],
+    ],
+)
+def test_is_valid_plane_rejects_missing_or_degenerate(anchoring):
+    assert not is_valid_plane(anchoring)
+
+
+def test_is_valid_plane_accepts_a_real_plane():
+    assert is_valid_plane(SAMPLE_ANCHORING)
+    assert is_valid_plane(np.asarray(SAMPLE_ANCHORING))
 
 
 def test_infer_interpolation_axis_recovers_plane():

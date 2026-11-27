@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from verso.engine.anchoring.core import is_anchored
+from verso.engine.anchoring.core import is_valid_plane
 
 
 class AlignmentStatus(StrEnum):
@@ -89,7 +89,7 @@ class Alignment:
         if (
             self.status == AlignmentStatus.COMPLETE
             and self.stored_anchoring is None
-            and is_anchored(self.current_anchoring)
+            and is_valid_plane(self.current_anchoring)
         ):
             self.stored_anchoring = list(self.current_anchoring)
 
@@ -102,7 +102,7 @@ class Alignment:
         ``has_alignment`` checks). Export/interpolation read ``stored_anchoring``
         instead, so only saved planes reach them.
         """
-        return is_anchored(self.current_anchoring)
+        return is_valid_plane(self.current_anchoring)
 
     def set_auto_proposal(self, anchoring: list[float], *, source: str) -> None:
         """Reset this alignment to an automatically-generated IN_PROGRESS proposal.

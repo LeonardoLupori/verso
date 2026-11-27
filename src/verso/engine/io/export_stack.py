@@ -35,7 +35,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from verso.engine.anchoring import anchoring_center, anchoring_to_vectors, make_atlas_sample_grid
+from verso.engine.anchoring import (
+    anchoring_center,
+    anchoring_to_vectors,
+    is_valid_plane,
+    make_atlas_sample_grid,
+)
 from verso.engine.atlas import AtlasVolume
 from verso.engine.io.image_io import ensure_working_copy
 from verso.engine.model.project import Project, Section
@@ -64,15 +69,6 @@ class ExportStackOptions:
     background: str | None = None
     # Max-project pages that share a ``slice_index`` into one page.
     merge_by_slice_index: bool = False
-
-
-def _has_usable_anchoring(section: Section) -> bool:
-    """True if the section's anchoring defines a non-degenerate plane."""
-    anchoring = section.alignment.current_anchoring
-    if not anchoring or len(anchoring) != 9:
-        return False
-    _, u, v = anchoring_to_vectors(anchoring)
-    return int(np.linalg.matrix_rank(np.column_stack([u, v]))) == 2
 
 
 def build_canonical_remap(
@@ -161,7 +157,7 @@ def export_section_aligned(
         ``valid`` is an ``(out_h, out_w)`` bool mask of pixels carrying real data.
         ``None`` if the section has no usable anchoring or no working image.
     """
-    if not _has_usable_anchoring(section):
+    if not is_valid_plane(section.alignment.current_anchoring):
         return None
     work = ensure_working_copy(section, project.working_scale)
     if work is None:

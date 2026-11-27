@@ -22,7 +22,6 @@ from verso.engine.atlas import AtlasVolume
 from verso.engine.io import export_stack
 from verso.engine.io.export_stack import (
     ExportStackOptions,
-    _has_usable_anchoring,
     build_canonical_remap,
     export_aligned_stack,
     export_section_aligned,
@@ -330,17 +329,6 @@ def test_write_aligned_stack_shape_and_metadata(tmp_path):
 def test_write_aligned_stack_rejects_empty():
     with pytest.raises(ValueError):
         write_aligned_stack([], ["c0"], None)  # type: ignore[arg-type]
-
-
-# --- _has_usable_anchoring ---------------------------------------------------
-
-
-def test_has_usable_anchoring():
-    atlas = _fake_atlas()
-    assert _has_usable_anchoring(_canonical_section(atlas))
-    bad = _canonical_section(atlas)
-    bad.alignment.current_anchoring = [0.0] * 9
-    assert not _has_usable_anchoring(bad)
 
 
 # --- export_aligned_stack (driver) -------------------------------------------
