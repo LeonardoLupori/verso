@@ -350,11 +350,9 @@ class AlignView(BaseCanvasView):
         section = self._panel.section
         if section is None:
             return False
-        # ``stored_anchoring`` only changes on save/clear, so it reflects the
-        # last-saved plane even mid-edit — no baseline lookup needed.
-        from verso.engine.anchoring import is_valid_plane
-
-        return is_valid_plane(section.alignment.stored_anchoring)
+        # The saved plane only changes on save/clear, so this reflects the
+        # last-saved state even mid-edit — no baseline lookup needed.
+        return section.alignment.is_registered
 
     def _capture_edit(self) -> list[float]:
         return list(require(self._panel.section).alignment.current_anchoring)

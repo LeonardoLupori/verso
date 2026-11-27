@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from verso.engine.anchoring import anchoring_to_vectors, is_valid_plane
+from verso.engine.anchoring import anchoring_to_vectors
 from verso.engine.atlas import AtlasVolume, boundary_mask
 from verso.engine.model.project import Project, Section
 from verso.engine.warping import (
@@ -69,7 +69,7 @@ class _SectionSnapshot:
     dst_px: np.ndarray  # (N, 2) control-point section positions, working-res px
     flip_h: bool
     flip_v: bool
-    aligned: bool  # anchoring spans a non-degenerate plane
+    aligned: bool  # the section has a saved, valid alignment
 
 
 @dataclass
@@ -162,7 +162,9 @@ class VersoRegistration:
                 f"Section {section.id!r} has unpopulated pixel dimensions; the "
                 f"project file is not self-contained for coordinate math."
             )
-        o, u, v = anchoring_to_vectors(section.alignment.current_anchoring)
+        # Only a saved alignment is used; proposals and unsaved edits are not.
+        plane = section.alignment.registered_anchoring
+        o, u, v = anchoring_to_vectors(plane if plane is not None else [0.0] * 9)
         cps = section.warp.control_points
         if cps:
             src_px = np.array([[cp.src_x, cp.src_y] for cp in cps], dtype=np.float64)
@@ -170,7 +172,7 @@ class VersoRegistration:
         else:
             src_px = np.empty((0, 2), dtype=np.float64)
             dst_px = np.empty((0, 2), dtype=np.float64)
-        aligned = is_valid_plane(section.alignment.current_anchoring)
+        aligned = plane is not None
         return _SectionSnapshot(
             id=section.id,
             original_path=section.original_path,
@@ -252,7 +254,7 @@ class VersoRegistration:
             raise ValueError(f"units must be one of {_UNITS}, got {units!r}")
         snap = self._snapshots[self._resolve_slice(slice)]
         if not snap.aligned:
-            raise ValueError(f"Section {snap.id!r} has no alignment; cannot map pixels.")
+            raise ValueError(f"Section {snap.id!r} has no saved alignment; cannot map pixels.")
 
         pts = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
         st = self._image_px_to_st(snap, pts, space)
@@ -409,7 +411,7 @@ class VersoRegistration:
             raise ValueError(f"space must be one of {_SPACES}, got {space!r}")
         snap = self._snapshots[self._resolve_slice(slice)]
         if not snap.aligned:
-            raise ValueError(f"Section {snap.id!r} has no alignment; cannot map pixels.")
+            raise ValueError(f"Section {snap.id!r} has no saved alignment; cannot map pixels.")
 
         out_w, out_h = (snap.full_w, snap.full_h) if space == "full" else (snap.work_w, snap.work_h)
         atlas = self._get_atlas_volume()

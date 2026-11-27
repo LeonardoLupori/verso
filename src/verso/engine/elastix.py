@@ -340,8 +340,10 @@ def prepare_registration_inputs(
 ) -> tuple[list[dict], list[str]]:
     """Build per-section registration inputs (arrays + metadata), in-process.
 
-    Loads each section's working image, slices the atlas template at its
+    Loads each section's working image, slices the atlas template at its saved
     anchoring, loads its tissue mask, and collects its manual control points.
+    Sections without a saved alignment, or whose alignment was edited since it
+    was saved, are reported as errors and skipped.
     This is the *non-itk* preparation step: it is safe to run in a host worker
     thread, and lets the heavy registration run on arrays in a separate process
     without that process needing to reload the atlas.
@@ -365,9 +367,12 @@ def prepare_registration_inputs(
             on_progress(done, section)
         name = Path(section.original_path).name
         try:
-            anchoring = section.alignment.current_anchoring
-            if not section.alignment.has_current_anchoring:
-                errors.append(f"{name}: no alignment yet")
+            anchoring = section.alignment.registered_anchoring
+            if anchoring is None:
+                errors.append(f"{name}: no saved alignment")
+                continue
+            if section.alignment.has_unsaved_plane_edits:
+                errors.append(f"{name}: the alignment has unsaved edits; save or discard them")
                 continue
             image = ensure_working_copy(section, working_scale)
             if image is None:

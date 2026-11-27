@@ -314,18 +314,13 @@ class ProjectController:
         ``dialog_prefs.show_align_deletion`` is True.  If the user ticks
         "Do not show again", the flag is persisted to the project.
 
-        ``section.alignment.status``/``anchoring`` alone aren't enough:
-        ``interpolate_anchorings`` seeds every not-yet-aligned section with an
-        IN_PROGRESS default guess on project load, which isn't something the
-        user did and isn't what flipping would actually destroy.  Instead,
-        check the same "saved" signal the Align save-bar uses
-        (``stored_anchoring``, only ever set by an explicit commit) plus the
-        per-step dirty flag for an in-progress unsaved edit.
+        A live plane alone isn't enough: every not-yet-aligned section carries
+        an automatic proposal, which isn't something the user did and isn't
+        what flipping would actually destroy. So check for a saved alignment
+        (``is_registered``) plus the per-step dirty flags for unsaved edits.
         """
-        from verso.engine.anchoring import is_valid_plane
-
         has_alignment = (
-            is_valid_plane(section.alignment.stored_anchoring)
+            section.alignment.is_registered
             or bool(section.warp.control_points)
             or self._state.is_dirty(section.id, "align")
             or self._state.is_dirty(section.id, "warp")

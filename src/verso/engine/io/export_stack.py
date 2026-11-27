@@ -38,7 +38,6 @@ import numpy as np
 from verso.engine.anchoring import (
     anchoring_center,
     anchoring_to_vectors,
-    is_valid_plane,
     make_atlas_sample_grid,
 )
 from verso.engine.atlas import AtlasVolume
@@ -100,14 +99,17 @@ def build_canonical_remap(
     out_h = max(1, round(height_vox * scale))
 
     # Canonical (straight) atlas plane at this section's registered position.
-    position = float(anchoring_center(section.alignment.current_anchoring)[axis])
+    plane = section.alignment.registered_anchoring
+    if plane is None:
+        raise ValueError(f"Section {section.id!r} has no saved alignment.")
+    position = float(anchoring_center(plane)[axis])
     canonical = atlas.canonical_plane_anchoring(position, axis)
     grid = make_atlas_sample_grid(canonical, out_w, out_h)  # (H, W, 3) atlas voxels
 
     # Inverse affine: atlas voxel -> section atlas-overlay (s, t). Solve the
     # least-squares system grid - o = s·u + t·v for every pixel at once via the
     # anchoring's pseudo-inverse (vectorised atlas_to_normalized).
-    o, u, v = anchoring_to_vectors(section.alignment.current_anchoring)
+    o, u, v = anchoring_to_vectors(plane)
     pinv = np.linalg.pinv(np.column_stack([u, v]))  # (2, 3)
     st = (grid - o) @ pinv.T  # (H, W, 2)
 
@@ -157,7 +159,7 @@ def export_section_aligned(
         ``valid`` is an ``(out_h, out_w)`` bool mask of pixels carrying real data.
         ``None`` if the section has no usable anchoring or no working image.
     """
-    if not is_valid_plane(section.alignment.current_anchoring):
+    if not section.alignment.is_registered:
         return None
     work = ensure_working_copy(section, project.working_scale)
     if work is None:

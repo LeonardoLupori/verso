@@ -550,9 +550,9 @@ def save_quicknii_xml(
         line = (
             f"    <slice filename='{filename}' nr='{section.slice_index}' width='{w}' height='{h}"
         )
-        stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(stored):
-            a = _export_anchoring(stored, atlas_shape)
+        plane = section.alignment.registered_anchoring
+        if plane is not None:
+            a = _export_anchoring(plane, atlas_shape)
             for prefix, val in zip(prefixes, [round(v, 4) for v in a], strict=False):
                 line += f"{prefix}{val}"
         line += "'/>"
@@ -590,9 +590,9 @@ def save_quicknii(
             "width": w,
             "height": h,
         }
-        stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(stored):
-            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(stored, atlas_shape)]
+        plane = section.alignment.registered_anchoring
+        if plane is not None:
+            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(plane, atlas_shape)]
         slices_out.append(entry)
 
     data: dict[str, Any] = {
@@ -633,9 +633,9 @@ def save_visualign(
             "width": w,
             "height": h,
         }
-        stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_valid_plane(stored):
-            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(stored, atlas_shape)]
+        plane = section.alignment.registered_anchoring
+        if plane is not None:
+            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(plane, atlas_shape)]
         if section.warp.control_points:
             # Markers are written in display space — the same space VERSO stores
             # control points in — with no flip applied. Flips are represented

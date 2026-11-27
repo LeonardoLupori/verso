@@ -64,7 +64,7 @@ def _canonical_section(
         preprocessing=Preprocessing(
             flip_horizontal=flip_h, flip_vertical=flip_v, slice_mask_path=mask_path
         ),
-        alignment=Alignment(current_anchoring=anchoring),
+        alignment=Alignment.from_plane(anchoring),
         warp=WarpState(control_points=cps or []),
     )
 
@@ -145,7 +145,7 @@ def test_build_canonical_remap_marks_uncovered_pixels():
     # Anchoring spans only the left half in LR (u = LR/2) → right half has s > 1.
     anchoring = [0.0, 4.0, 0.0, _LR / 2, 0.0, 0.0, 0.0, 0.0, float(_DV)]
     section = _canonical_section(atlas)
-    section.alignment.current_anchoring = anchoring
+    section.alignment = Alignment.from_plane(anchoring)
     map_x, _, out_w, _ = build_canonical_remap(section, atlas, 1, 1.0, 20, 12)
     covered = map_x >= 0
     assert covered[:, : out_w // 2].all()  # left half covered
@@ -158,8 +158,20 @@ def test_build_canonical_remap_marks_uncovered_pixels():
 def test_export_section_aligned_none_without_anchoring(monkeypatch):
     atlas = _fake_atlas()
     section = _canonical_section(atlas)
-    section.alignment.current_anchoring = [0.0] * 9  # degenerate
-    # ensure_working_copy must not even be called for a degenerate anchoring.
+    section.alignment = Alignment()  # no saved alignment
+    # ensure_working_copy must not even be called for an unaligned section.
+    monkeypatch.setattr(
+        export_stack, "ensure_working_copy", lambda *a, **k: pytest.fail("should not load")
+    )
+    assert export_section_aligned(section, _project(), atlas, scale=1.0) is None
+
+
+def test_export_section_aligned_ignores_a_proposal(monkeypatch):
+    # A live plane that was never saved (an automatic proposal) is not exported.
+    atlas = _fake_atlas()
+    section = _canonical_section(atlas)
+    plane = list(section.alignment.current_anchoring)
+    section.alignment.set_auto_proposal(plane, source="series_interpolation")
     monkeypatch.setattr(
         export_stack, "ensure_working_copy", lambda *a, **k: pytest.fail("should not load")
     )
@@ -343,7 +355,7 @@ def test_export_aligned_stack_skips_unaligned_and_writes(monkeypatch, tmp_path):
     good.id = "good"
     bad = _canonical_section(atlas, slice_index=2)
     bad.id = "bad"
-    bad.alignment.current_anchoring = [0.0] * 9
+    bad.alignment = Alignment()  # no saved alignment
     project = SimpleNamespace(
         working_scale=0.2,
         interpolation_axis_index=1,
@@ -353,7 +365,7 @@ def test_export_aligned_stack_skips_unaligned_and_writes(monkeypatch, tmp_path):
 
     written, skipped = export_aligned_stack([good, bad], project, atlas, ExportStackOptions(), out)
     assert written == out and out.exists()
-    assert skipped == ["bad"]  # the degenerate section, by id
+    assert skipped == ["bad"]  # the unaligned section, by id
     # Only the good section made a page (tifffile squeezes the singleton Z/C).
     with tifffile.TiffFile(str(out)) as tf:
         assert len(tf.pages) == 1

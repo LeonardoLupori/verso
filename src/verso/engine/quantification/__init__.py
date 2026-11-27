@@ -153,10 +153,10 @@ def _check_preconditions(project: Project, project_dir: Path, options: QuantifyO
             + "\n  ".join(missing)
         )
 
-    unaligned = [s for s in project.sections if not s.alignment.has_current_anchoring]
+    unaligned = [s for s in project.sections if not s.alignment.is_registered]
     if unaligned:
         raise QuantificationError(
-            "These sections have no alignment (required):\n  "
+            "These sections have no saved alignment (required):\n  "
             + "\n  ".join(Path(s.original_path).name for s in unaligned)
         )
 

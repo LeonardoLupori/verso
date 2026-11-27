@@ -138,7 +138,7 @@ def _make_project(
                 resolution_original_wh=(full_w, full_h),
                 resolution_thumbnail_wh=(work_w, work_h),
                 preprocessing=Preprocessing(slice_mask_path=str(mask_path) if mask_path else None),
-                alignment=Alignment(current_anchoring=_anchoring(3.0 + i)),
+                alignment=Alignment.from_plane(_anchoring(3.0 + i)),
                 warp=WarpState(control_points=cps),
             )
         )
@@ -506,7 +506,7 @@ def _bright_left_project(
         resolution_original_wh=(full_w, full_h),
         resolution_thumbnail_wh=(work_w, work_h),
         preprocessing=Preprocessing(flip_horizontal=flip_horizontal, flip_vertical=flip_vertical),
-        alignment=Alignment(current_anchoring=_anchoring(3.0)),
+        alignment=Alignment.from_plane(_anchoring(3.0)),
         warp=WarpState(control_points=[]),
     )
     project = Project(
@@ -713,7 +713,17 @@ def test_precondition_missing_image_aborts(tmp_path):
 def test_precondition_missing_alignment_aborts(tmp_path):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1)
     project.sections[0].alignment = Alignment()  # unanchored
-    with pytest.raises(QuantificationError, match="no alignment"):
+    with pytest.raises(QuantificationError, match="no saved alignment"):
+        quantify_intensity(project, project_dir=pdir, atlas=atlas)
+
+
+def test_precondition_automatic_proposal_aborts(tmp_path):
+    # The GUI fills unsaved sections with a series-interpolation proposal; that
+    # live plane must not be quantified as if the user had aligned the section.
+    project, pdir, atlas = _make_project(tmp_path, n_sections=1)
+    alignment = project.sections[0].alignment
+    alignment.set_auto_proposal(list(alignment.current_anchoring), source="series_interpolation")
+    with pytest.raises(QuantificationError, match="no saved alignment"):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
 
 

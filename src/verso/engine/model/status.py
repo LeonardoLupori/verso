@@ -75,7 +75,7 @@ def section_step_status(section: Section, step: str, *, dirty: bool) -> Alignmen
     if step == "align":
         return (
             AlignmentStatus.COMPLETE
-            if section.alignment.status == AlignmentStatus.COMPLETE
+            if section.alignment.is_registered
             else AlignmentStatus.NOT_STARTED
         )
 

@@ -280,13 +280,15 @@ def test_prepare_registration_inputs_reports_progress_per_section():
     """``on_progress`` fires once per section, in order, even when one fails."""
     from types import SimpleNamespace
 
+    from verso.engine.model.alignment import Alignment
+
     sections = [
         SimpleNamespace(
             id=f"s{i}",
             original_path=f"/tmp/slice_{i}.tif",
             # Unanchored: prepare records an error and skips the image load, so
             # this exercises the progress callback without touching the disk.
-            alignment=SimpleNamespace(has_current_anchoring=False, current_anchoring=[0.0] * 9),
+            alignment=Alignment(),
         )
         for i in range(3)
     ]
@@ -302,3 +304,27 @@ def test_prepare_registration_inputs_reports_progress_per_section():
     assert seen == [(0, "s0"), (1, "s1"), (2, "s2")]
     assert inputs == []
     assert len(errors) == 3
+
+
+def test_prepare_registration_inputs_refuses_proposals_and_unsaved_plane_edits():
+    """Only a saved, unedited plane is registered; the rest fail loudly, per section."""
+    from types import SimpleNamespace
+
+    from verso.engine.model.alignment import Alignment
+
+    proposal = Alignment()
+    proposal.set_auto_proposal(list(_CORONAL_25UM), source="series_interpolation")
+    edited = Alignment.from_plane(_CORONAL_25UM)
+    edited.current_anchoring = [v + 1.0 for v in _CORONAL_25UM]
+    sections = [
+        SimpleNamespace(id="p", original_path="/tmp/proposal.tif", alignment=proposal),
+        SimpleNamespace(id="e", original_path="/tmp/edited.tif", alignment=edited),
+    ]
+
+    inputs, errors = elastix.prepare_registration_inputs(sections, atlas=None, working_scale=1.0)
+
+    assert inputs == []
+    assert errors == [
+        "proposal.tif: no saved alignment",
+        "edited.tif: the alignment has unsaved edits; save or discard them",
+    ]

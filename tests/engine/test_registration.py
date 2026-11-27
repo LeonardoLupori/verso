@@ -50,7 +50,7 @@ def _section(
         resolution_original_wh=full,
         resolution_thumbnail_wh=work,
         preprocessing=Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v),
-        alignment=Alignment(current_anchoring=_anchoring(position, axis)),
+        alignment=Alignment.from_plane(_anchoring(position, axis)),
         warp=WarpState(control_points=cps or []),
     )
 
@@ -254,6 +254,25 @@ def test_unaligned_section_raises():
     reg = VersoRegistration.from_project(_project([sec]))
     with pytest.raises(ValueError):
         reg.coord_image_to_atlas("s1", [[10.0, 10.0]])
+
+
+def test_unsaved_plane_is_not_used():
+    # Only the saved plane maps pixels: a proposal is rejected, and an unsaved
+    # edit on a saved section is ignored (the saved plane is used).
+    proposal = _section("s1", 10.0)
+    proposal.alignment.set_auto_proposal(
+        list(proposal.alignment.current_anchoring), source="series_interpolation"
+    )
+    edited = _section("s2", 10.0)
+    saved_xyz = VersoRegistration.from_project(_project([edited])).coord_image_to_atlas(
+        "s2", [[10.0, 10.0]]
+    )
+    edited.alignment.current_anchoring = [v + 5.0 for v in edited.alignment.current_anchoring]
+
+    reg = VersoRegistration.from_project(_project([proposal, edited]))
+    with pytest.raises(ValueError, match="no saved alignment"):
+        reg.coord_image_to_atlas("s1", [[10.0, 10.0]])
+    np.testing.assert_allclose(reg.coord_image_to_atlas("s2", [[10.0, 10.0]]), saved_xyz)
 
 
 def test_incomplete_dimensions_raise():
