@@ -421,16 +421,13 @@ def interpolate_anchorings(
     )
 
     for section, anchoring in zip(ordered, propagated_anchorings, strict=False):
-        if section.alignment.status == AlignmentStatus.COMPLETE:
+        if section.alignment.is_registered:
             continue
-        section.alignment.current_anchoring = anchoring
-        section.alignment.status = AlignmentStatus.IN_PROGRESS
-        # Mark these as auto-generated proposals (same tag
-        # initialize_default_anchorings uses).  Without it, a later
-        # re-interpolation treats these IN_PROGRESS sections as manual
-        # edits and skips them, so a newly-saved keyframe's angle never
-        # propagates here.
-        section.alignment.source = "series_interpolation"
+        # Tagged as a proposal (the same tag initialize_default_anchorings
+        # uses) so a later re-interpolation re-seeds it instead of treating it
+        # as a manual edit — otherwise a newly saved keyframe's angle would
+        # never propagate here.
+        section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
 
 
 def initialize_default_anchorings(
@@ -480,15 +477,12 @@ def initialize_default_anchorings(
         # forcing it to mirror the stored plane would clobber a plane the user
         # had hand-placed but not yet saved.
         if (
-            section.alignment.is_anchored
+            section.alignment.has_current_anchoring
             and section.alignment.status != AlignmentStatus.NOT_STARTED
             and section.alignment.source != "series_interpolation"
         ):
             continue
-        section.alignment.current_anchoring = anchoring
-        if section.alignment.status == AlignmentStatus.NOT_STARTED:
-            section.alignment.status = AlignmentStatus.IN_PROGRESS
-        section.alignment.source = "series_interpolation"
+        section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
 
 
 def reset_in_progress_to_default_proposals(

@@ -54,6 +54,53 @@ def test_position_mm_is_not_persisted():
     assert Alignment.from_dict(a.to_dict()).position_mm is None
 
 
+_PLANE = [0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0]
+
+
+def test_from_plane_is_registered_with_independent_copies():
+    a = Alignment.from_plane(_PLANE, source="script")
+    assert a.is_registered
+    assert a.registered_anchoring == _PLANE
+    assert a.status == AlignmentStatus.COMPLETE
+    assert a.source == "script"
+    a.current_anchoring[0] = 99.0  # editing the live plane leaves the saved one alone
+    assert a.registered_anchoring == _PLANE
+
+
+def test_proposal_has_a_live_plane_but_is_not_registered():
+    a = Alignment.from_plane(_PLANE)
+    a.set_auto_proposal(list(_PLANE), source="series_interpolation")
+    assert a.has_current_anchoring
+    assert not a.is_registered
+    assert a.registered_anchoring is None
+    assert not a.has_unsaved_plane_edits  # nothing saved to compare against
+
+
+def test_live_plane_without_saved_plane_is_not_registered():
+    # The scripting idiom Alignment(current_anchoring=...) no longer counts.
+    a = Alignment(current_anchoring=list(_PLANE))
+    assert a.has_current_anchoring
+    assert not a.is_registered
+
+
+def test_complete_with_degenerate_saved_plane_is_not_registered():
+    degenerate = [5.0, 5.0, 5.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0]
+    a = Alignment(
+        current_anchoring=list(degenerate),
+        status=AlignmentStatus.COMPLETE,
+        stored_anchoring=list(degenerate),
+    )
+    assert not a.is_registered
+
+
+def test_has_unsaved_plane_edits_tracks_live_changes():
+    a = Alignment.from_plane(_PLANE)
+    assert not a.has_unsaved_plane_edits
+    a.current_anchoring = [v + 1.0 for v in _PLANE]
+    assert a.has_unsaved_plane_edits
+    assert a.registered_anchoring == _PLANE  # outputs still see the saved plane
+
+
 def test_from_dict_anchoring_key_seeds_stored_and_live():
     a = Alignment.from_dict(
         {
@@ -128,10 +175,7 @@ def _make_section() -> Section:
         original_path="/data/raw/IMG_0234.tif",
         thumbnail_path="thumbnails/s001.ome.tif",
         preprocessing=Preprocessing(flip_horizontal=True),
-        alignment=Alignment(
-            current_anchoring=[0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0],
-            status=AlignmentStatus.COMPLETE,
-        ),
+        alignment=Alignment.from_plane([0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0]),
         warp=WarpState(
             control_points=[ControlPoint(10.0, 20.0, 12.0, 19.0)],
             status=AlignmentStatus.IN_PROGRESS,

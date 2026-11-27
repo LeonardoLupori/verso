@@ -366,7 +366,7 @@ def prepare_registration_inputs(
         name = Path(section.original_path).name
         try:
             anchoring = section.alignment.current_anchoring
-            if not section.alignment.is_anchored:
+            if not section.alignment.has_current_anchoring:
                 errors.append(f"{name}: no alignment yet")
                 continue
             image = ensure_working_copy(section, working_scale)

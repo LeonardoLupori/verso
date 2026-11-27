@@ -286,7 +286,7 @@ def test_prepare_registration_inputs_reports_progress_per_section():
             original_path=f"/tmp/slice_{i}.tif",
             # Unanchored: prepare records an error and skips the image load, so
             # this exercises the progress callback without touching the disk.
-            alignment=SimpleNamespace(is_anchored=False, current_anchoring=[0.0] * 9),
+            alignment=SimpleNamespace(has_current_anchoring=False, current_anchoring=[0.0] * 9),
         )
         for i in range(3)
     ]

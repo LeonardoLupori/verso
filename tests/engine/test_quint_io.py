@@ -249,6 +249,10 @@ def test_load_deepslice_marks_suggestions_in_progress(tmp_path: Path):
 
     assert s0.alignment.status == AlignmentStatus.IN_PROGRESS
     assert s0.alignment.source == "deepslice"
+    # A suggestion is a proposal, not a saved plane: nothing is persisted.
+    assert s0.alignment.stored_anchoring is None
+    assert not s0.alignment.is_registered
+    assert s0.alignment.has_current_anchoring
 
 
 # ---------------------------------------------------------------------------
@@ -400,10 +404,7 @@ def test_save_quicknii_xml_infers_atlas_shape(tmp_path: Path):
                 slice_index=1,
                 original_path="a.tif",
                 thumbnail_path="",
-                alignment=Alignment(
-                    current_anchoring=[10.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0],
-                    status=AlignmentStatus.COMPLETE,
-                ),
+                alignment=Alignment.from_plane([10.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]),
             )
         ],
     )
@@ -471,10 +472,7 @@ def test_sagittal_export_independent_of_slicing_direction(tmp_path: Path):
                     slice_index=1,
                     original_path="a.tif",
                     thumbnail_path="",
-                    alignment=Alignment(
-                        current_anchoring=list(stored),
-                        status=AlignmentStatus.COMPLETE,
-                    ),
+                    alignment=Alignment.from_plane(list(stored)),
                 )
             ],
         )

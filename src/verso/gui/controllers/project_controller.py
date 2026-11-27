@@ -66,7 +66,7 @@ class ProjectController:
         if atlas is None:
             return
         for section in sections:
-            if section.alignment.is_anchored:
+            if section.alignment.has_current_anchoring:
                 section.alignment.position_mm = self.anchoring_position_mm(
                     section.alignment.current_anchoring
                 )
@@ -358,7 +358,7 @@ class ProjectController:
         has_alignment = (
             section.alignment.status != AlignmentStatus.NOT_STARTED
             or bool(section.warp.control_points)
-            or section.alignment.is_anchored
+            or section.alignment.has_current_anchoring
         )
         if not has_alignment:
             return False

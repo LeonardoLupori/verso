@@ -421,7 +421,7 @@ class JobController:
                 "Automatic control points are only available for Allen mouse atlases.",
             )
             return
-        if not section.alignment.is_anchored:
+        if not section.alignment.has_current_anchoring:
             QMessageBox.information(
                 self._window,
                 "No alignment",
@@ -450,7 +450,7 @@ class JobController:
                 "Automatic control points are only available for Allen mouse atlases.",
             )
             return
-        aligned = [s for s in project.sections if s.alignment.is_anchored]
+        aligned = [s for s in project.sections if s.alignment.has_current_anchoring]
         if not aligned:
             QMessageBox.information(
                 self._window,

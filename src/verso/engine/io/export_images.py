@@ -234,7 +234,7 @@ def render_overlay_rgba(
         uint8 ``(out_h, out_w, 4)`` RGBA. Background pixels have alpha 0.
     """
     anchoring = section.alignment.current_anchoring
-    if not section.alignment.is_anchored:
+    if not section.alignment.has_current_anchoring:
         return np.zeros((out_h, out_w, 4), dtype=np.uint8)
 
     base_w = max(1, round(out_w / scale))
@@ -323,7 +323,7 @@ def _output_long_side(section: Section, scale: float) -> int:
     fixed default when the section has no usable anchoring.
     """
     anchoring = section.alignment.current_anchoring
-    if not section.alignment.is_anchored:
+    if not section.alignment.has_current_anchoring:
         return _NO_ANCHOR_LONG_SIDE
     u = np.asarray(anchoring[3:6], dtype=np.float64)
     v = np.asarray(anchoring[6:9], dtype=np.float64)

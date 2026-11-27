@@ -219,7 +219,7 @@ class AlignView(BaseCanvasView):
         if section is None or raw is None:
             return
         anchoring = section.alignment.current_anchoring
-        if not section.alignment.is_anchored:
+        if not section.alignment.has_current_anchoring:
             return
         # Coalesce the whole drag gesture into a single undo step: snapshot
         # once when the run starts, then keep the idle timer alive so the run
@@ -255,7 +255,7 @@ class AlignView(BaseCanvasView):
         if section is None or self._panel.raw_image is None:
             return
         anchoring = section.alignment.current_anchoring
-        if not section.alignment.is_anchored:
+        if not section.alignment.has_current_anchoring:
             return
 
         from verso.engine.anchoring import clamp_inplane_rotation, rotate_anchoring
@@ -297,7 +297,7 @@ class AlignView(BaseCanvasView):
         if section is None or self._panel.raw_image is None:
             return
         anchoring = section.alignment.current_anchoring
-        if not section.alignment.is_anchored:
+        if not section.alignment.has_current_anchoring:
             return
         # Coalesce the whole grip drag into a single undo step, mirroring pan/rotate.
         if not self._pan_run_active:
@@ -326,7 +326,7 @@ class AlignView(BaseCanvasView):
         if section is None or self._panel.raw_image is None:
             return
         anchoring = section.alignment.current_anchoring
-        if not section.alignment.is_anchored:
+        if not section.alignment.has_current_anchoring:
             return
         self._end_pan_run()
         self._push_undo()
@@ -382,7 +382,7 @@ class AlignView(BaseCanvasView):
             return False
         # If the user never touched the navigator but hits Save, seed a default
         # plane so there's something to store.
-        if not section.alignment.is_anchored:
+        if not section.alignment.has_current_anchoring:
             if raw is None:
                 return False
             h, w = raw.shape[:2]
