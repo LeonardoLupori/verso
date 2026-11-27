@@ -15,11 +15,20 @@ my_experiment/
     thumbnails/            # working-resolution OME-TIFFs
     masks/                 # slice masks as 1-bit PNGs
     annotations/           # point series (points.csv) + area masks, one folder each
-    exports/               # export outputs (images with overlays, aligned stacks, etc.)
+    exports/               # export outputs, one timestamped folder per run
         quantification_<YYYYMMDD-HHMMSS>/   # one folder per Export ▸ Quantify run
             intensity.csv / area.csv / dots.csv / dots_regions.csv   # pooled tables
             <image-slug>/  # only when "Separate output per slice" is on: same files per section
+            export_info.json   # rules used, sections exported / skipped / with a fallback
+        images_with_overlay_<YYYYMMDD-HHMMSS>/   # PNGs + export_info.json
+        aligned_stack_<YYYYMMDD-HHMMSS>/         # aligned_stack.ome.tif + export_info.json
 ```
+
+Every export folder (quantification, images with overlay, aligned stack) is
+created by `make_export_dir` and gets an `export_info.json` written by
+`write_export_info` (`engine/export_rules.py`): the VERSO version, the steps the
+export used, the sections exported, and for each rule its setting and the
+sections it applied to. QuickNII/VisuAlign exports are single files and have none.
 
 **Subfolders are created lazily.** Project creation makes only the folder and the
 JSON; each subfolder appears when something first writes into it — `thumbnails/`
@@ -69,6 +78,11 @@ Top level:
   "cp_shape": "Cross",
   "cp_color": "#fff500",
   "working_scale": 0.2,
+  "export_rules": {
+    "no_alignment": "stop",
+    "no_control_points": "stop",
+    "no_mask": "stop"
+  },
   "sections": [ ... ]
 }
 ```
@@ -82,6 +96,7 @@ Top level:
 | `channels` | `list[ChannelSpec]` | Project-wide channel display settings (shared across all sections). |
 | `cp_size` / `cp_shape` / `cp_color` | int / str / hex | Warp control-point drawing style, project-wide. |
 | `working_scale` | float | Ratio `working_long_side / original_long_side`, **uniform across all sections**. Derived once at import from the largest image so its longest side fits within `THUMBNAIL_MAX_SIDE` (2000 px); see `compute_working_scale` in `engine/io/image_io.py`. Full-resolution export scales back up by this factor. Default `0.2`. |
+| `export_rules` | `ExportRules` | What every export does when a section is missing a step: `no_alignment` = `"stop"` \| `"skip"`, `no_control_points` = `"stop"` \| `"alignment_only"`, `no_mask` = `"stop"` \| `"whole_image"`. All `"stop"` by default. Edited in Export ▸ Export rules…; see "Export rules" below. |
 | `sections` | `list[Section]` | Sections in the cutting series. |
 
 ### Schema versioning
@@ -165,16 +180,46 @@ It is emitted only when a saved plane exists (i.e. `stored_anchoring` is set —
 
 | Field (in memory) | Persisted? | Notes |
 |---|---|---|
-| `stored_anchoring` | **yes**, as JSON `"anchoring"` | The plane the user explicitly saved (set on commit by `AlignView.save()`). The single source of truth; the only value written to disk, and what export/interpolation read. |
-| `current_anchoring` | no | The live working copy, mutated by the navigator during editing. Seeded from `stored_anchoring` on load; transient. |
+| `stored_anchoring` | **yes**, as JSON `"anchoring"` | The plane the user saved (set by `commit_alignment` — per-view Save or Ctrl+S — always together with status `complete`). The only plane written to disk. |
+| `current_anchoring` | no | The live plane shown and edited in Align/Warp. Seeded from `stored_anchoring` on load; for never-saved sections it holds the automatic proposal (series interpolation or DeepSlice). Transient. |
 | `position_mm` | no | Section position in mm along the project's `interpolation_axis`. A derived display cache, recomputed from the plane via the atlas on load; never persisted. |
-| `status` | yes | `not_started`, `in_progress`, or `complete`. `complete` ⇔ user clicked Save in Align. |
+| `status` | yes | `not_started`, `in_progress`, or `complete`. `complete` ⇔ the alignment was saved. |
 | `source` | yes (when set) | Origin of the current plane: `series_interpolation`, `deepslice`, `manual`, or `null`. |
 
 `in_progress` proposal planes are **not** persisted — they are regenerated on
-load by `interpolate_anchorings`/`_initialize_default_anchorings` from the saved
-keyframes (GUI), so a section without a saved plane carries no `"anchoring"` on
-disk.
+load by `initialize_default_anchorings` from the saved keyframes (GUI), so a
+section without a saved plane carries no `"anchoring"` on disk. Every automatic
+proposal goes through `Alignment.set_auto_proposal`, which clears the saved
+plane, so a section that is not `complete` never keeps one.
+
+#### When is a section aligned?
+
+There is **one definition**, on the model:
+
+| Property | Meaning | Used by |
+|---|---|---|
+| `registered_anchoring` / `is_registered` | The saved plane of a `complete` section that spans a real plane (`is_valid_plane`), else `None` / `False`. **Automatic proposals and unsaved edits never count.** | Every output: `VersoRegistration` (and so quantification), images with overlay, aligned stack, elastix, QuickNII/VisuAlign writers, series-interpolation keyframes, the Overview Align dot, the flip warning, and the MATLAB port (`loadProjectJson` checks `status == "complete"`). |
+| `has_current_anchoring` | The live plane is a real plane (saved, edited or proposed). | Editing and display only. |
+| `has_unsaved_plane_edits` | A saved plane exists and the live plane differs from it. | The export gate and elastix, which stop rather than silently use the saved plane. |
+
+`is_valid_plane(anchoring)` (`engine/anchoring/core.py`) is the only plane test:
+9 values whose `u × v ≠ 0`. Scripts build a saved alignment with
+`Alignment.from_plane(anchoring)`; `Alignment(current_anchoring=...)` alone is
+**not** aligned.
+
+### Export rules
+
+`ExportRules` and everything that applies them live in `engine/export_rules.py`.
+Every export (quantification, images with overlay, aligned stack) chooses its
+sections with one gate, `check_sections(sections, rules, uses)`, where `uses` is
+the set of steps that export depends on (`QUANTIFY_USES` = every step,
+`OVERLAY_USES` = alignment + control points, `stack_uses(options)` = alignment +
+control points, plus the mask when a background colour is set). For each section
+the gate either processes it, applies a fallback (`skip`, `alignment_only`,
+`whole_image`), or raises `ExportStopped` listing the sections per missing step.
+A saved alignment with unsaved edits always stops. QuickNII/VisuAlign exports
+ignore the rules. All rule texts (dialog, summary line, messages) come from the
+single `RULES` table.
 
 ### `WarpState`
 

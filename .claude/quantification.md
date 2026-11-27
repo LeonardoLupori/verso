@@ -33,7 +33,7 @@ quantification from their own pipeline using only `project-verso.json`.
 |---|---|
 | **Resolution** | Pixel quantification runs at **full-resolution original** images, all channels loaded at once. Peak RAM (~4 GB/section) is acceptable on an analysis machine. |
 | **The RULE mask** | "Quantify only within the mask" ⇒ the **Prep slice mask** (`Preprocessing.slice_mask_path`), *not* area-annotation masks. |
-| **No slice mask** | If a section has no slice mask and the "use sections without a mask" box is ticked, its scope is the **whole image frame** (every pixel; pixels whose atlas voxel is out-of-brain or out-of-atlas simply fall under `region_id 0`). If the box is **unticked** and any included section lacks a mask, the run **aborts** (parity with the warp gate below). |
+| **No slice mask** | Decided by the project's export rule `no_mask`: `"whole_image"` ⇒ the section's scope is the **whole image frame** (every pixel; pixels whose atlas voxel is out-of-brain or out-of-atlas simply fall under `region_id 0`); `"stop"` (default) ⇒ the run **stops** and lists the sections. See "Which sections are used" below. |
 | **The slice mask is the *only* silent filter** | Scope masks contain **no `label > 0` constraint**. The slice mask is the single thing that removes pixels/dots from quantification; everything else is quantified. Pixels/dots with no atlas region are pooled under `region_id 0` (a real output row, acronym/name = `background`). |
 | **Aggregation source** | brainglobe lacks the Allen curated sets, so **bundle a static membership table** (`src/verso/resources/region_sets.json` — `resources/` is VERSO's existing ship-with-the-package folder) plus `scripts/generate_region_sets.py` (uses AllenSDK) to regenerate it. |
 | **Public API return type** | **`list[dict]` records** (stdlib only). Trivially `pd.DataFrame(rows)` for pandas users; CSV written with stdlib `csv`. No new dependency. |
@@ -42,7 +42,7 @@ quantification from their own pipeline using only `project-verso.json`.
 | **Output granularity** | **Pooled project-wide** by default — one row per region, aggregated across all included slices. A dialog checkbox **"Separate output per slice"** (default off) instead emits one independent output per section: every file (and every returned records list) is produced once per slice rather than pooled. |
 | **Hemisphere split** | Dialog checkbox **"Separate left/right hemispheres"** (default off; `QuantifyOptions.split_hemispheres`). When on, every per-region row (intensity, area, dots-per-region, and their mid/coarse variants) and each per-dot row gain a `hemisphere` column valued `l` / `r` (or `none` for out-of-atlas background). See §4.4. |
 | **Dot CCF coords** | **Allen CCFv3 microns**, axis order `x=AP, y=DV, z=LR` (PyNutil/QUINT convention). |
-| **Precondition gates** | Alignment is mandatory (no checkbox): abort if any included section is unaligned. **"Use sections without warping control points"** (default off): ticked ⇒ affine-only mapping for CP-less sections; unticked ⇒ abort if any lacks CPs. **"Use sections without a slice mask"** (default off): as above. |
+| **Which sections are used** | The project's **export rules** (`project.export_rules`, edited in Export ▸ Export rules…; `engine/export_rules.py`), shared by every export. Quantification uses every step (`QUANTIFY_USES`). Per missing step: **no saved alignment** ⇒ stop (default) or skip the section; **no warp control points** ⇒ stop (default) or map with the alignment only; **no slice mask** ⇒ stop (default) or use the whole image. A section counts as aligned only with a saved, `complete` alignment (`Alignment.registered_anchoring`) — automatic proposals never count. A saved alignment with unsaved edits always stops. A stop raises `ExportStopped` listing the sections; scripts can pass `rules=ExportRules(...)` to override the project's rules. Every run writes `export_info.json` (rules used, sections exported / skipped / with a fallback). |
 | **Channel columns** | `mean_ch_<Name>` and `tot_ch_<Name>` where `<Name>` is the slugified `ChannelSpec.name`. All channels quantified. **No median** — mean is sufficient. |
 | **Dot intensity** | Optional `mean_intensity_ch_<Name>` for **one or more user-chosen channels**; circle **diameter in original px** (default 1 px = the single pixel under the dot). |
 | **Missing originals** | Verify every section's `original_path` is reachable before running; if any is missing, **report the list and abort**. |
@@ -313,13 +313,13 @@ MATLAB mirror. `VersoRegistration`'s public surface is unchanged.
 ### Public API sketch
 
 ```python
-from verso.engine import quantify_intensity, QuantifyOptions
+from verso.engine import ExportRules, QuantifyOptions, quantify_intensity
 
 rows = quantify_intensity(
     "experiment/project-verso.json",
+    # None (default) = the project's own export rules
+    rules=ExportRules(no_control_points="alignment_only"),
     options=QuantifyOptions(
-        include_unwarped_affine=True,   # else abort if a section lacks CPs
-        include_unmasked_wholeframe=False,
         channels=None,                  # None = all
         aggregate=("mid", "coarse"),    # or ()
         per_slice=False,                # True = one independent output per section
@@ -358,21 +358,20 @@ column; keeping separate files straight is the caller's responsibility.
 
 Each opens a modal dialog (`gui/dialogs/quantify_dialog.py`):
 
-- **Common**: precondition checkboxes ("Use sections without a slice mask", "Use
-  sections without warping control points"), **"Separate output per slice"**
-  (default off), **"Separate left/right hemispheres"** (default off; §4.4),
-  aggregation choice (none / mid / coarse / both), output-folder note (defaults
-  under `exports/`).
+- **Common**: **"Separate output per slice"** (default off), **"Separate
+  left/right hemispheres"** (default off; §4.4), aggregation choice (none / mid /
+  coarse / both), output-folder note (defaults under `exports/`), and one line
+  showing the export rules that apply, with **Change…**.
 - **Intensity**: channel multi-select (all by default).
 - **Area**: area-annotation dropdown + channel multi-select.
 - **Dots**: point-series dropdown; "add mean intensity" toggle → channel
   multi-select + diameter (px, default 1).
 
-On **Run**: precondition scan → if unaligned sections, or (unticked box ∧ missing
-step), or any unreachable original → show a blocking message listing the offending
-sections and abort. Otherwise run in a background worker (pattern of the existing
-`_Batch*Worker` in `main_window.py`), then show a completion dialog linking the
-output folder. Reuses `require`, the existing job/progress plumbing.
+On **Run**: the export rules are checked first (`check_sections`); if they stop
+the run, a prompt gives the counts per reason and offers **Change rules…** (then
+re-checks) or **Show sections** (selects them in the Overview). Otherwise the run
+goes to a background `QuantifyWorker`; unreachable originals abort with a list.
+The completion dialog links the output folder and names any fallbacks applied.
 
 ---
 
@@ -428,7 +427,8 @@ Engine unit tests (headless, `uv run pytest tests/engine/`):
 Lint/format: `uv run ruff check src/ tests/` + `ruff format`.
 
 Manual GUI (`uv run python -m verso`): aligned project → Export ▸ Quantify ▸ each
-mode → confirm gates fire (unaligned/missing-CP/missing-image), then a good run
+mode → confirm the export rules stop on unsaved/missing-CP/missing-mask sections
+and that a missing image aborts, then a good run
 writes the expected CSVs; confirm intensity works with no annotations at all.
 
 ---

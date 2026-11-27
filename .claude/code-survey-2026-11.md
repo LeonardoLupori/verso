@@ -1,0 +1,254 @@
+# VERSO code survey — November 2026
+
+Read-only survey of the repository, focused on simplicity, readability,
+duplicated logic, and whether the GUI, scripting API and quantification share
+one pipeline. Nothing in the code was changed while writing it.
+
+**Method.** The core pipeline (`registration.py`, `warping.py`,
+`quantification/`, export, GUI wiring) was read directly. Five parallel
+reviewers covered engine core, engine I/O, GUI views, GUI controllers, and
+MATLAB/tests. Findings marked ✓ were re-checked in the code by hand; the rest
+come from reviewer reading with file and line references.
+
+## Short answer
+
+- **Quantification is in good shape.** The GUI calls exactly the same
+  `quantify_intensity`, `quantify_area` and `quantify_dots` functions a script
+  would. All three go through one backbone:
+  `region_map` → `VersoRegistration.image_to_atlas`.
+- **The rest of the code is not on one pipeline.** There are three or four
+  parallel ways to map section pixels to the atlas. They disagree on which
+  plane counts as aligned, on flips, and on the frame edges.
+- **There are real bugs in the export and auto-registration paths** (section 2).
+
+## 1. Are GUI, scripting and quantification on the same pipeline?
+
+| Path | Section→atlas mapping | Plane it reads | Flips |
+|---|---|---|---|
+| **Quantification and scripting** (`VersoRegistration`) | per-point warp, result clipped to [0,1] | live `current_anchoring` | `W − x` |
+| **GUI display** (Align/Warp) | `warp_overlay` → `build_backward_remap`, not clipped | live | `(w−1) − x` for points; array flips re-implemented in 4 places |
+| **Images-with-overlay export** | its own `build_backward_remap` call | live | `apply_flip` |
+| **Aligned-stack export** | its own inverse projection (copy of `registration.py:317-337`) | live | `apply_flip` |
+| **QuickNII/VisuAlign export** | writes anchoring and markers | **saved and COMPLETE only** | images **not** flipped |
+| **Elastix auto control points** | unflipped image against a template in display space | live | **none** |
+
+Ways the GUI and a script on the same saved JSON produce different output:
+
+1. **The GUI quantifies and exports sections the user never aligned (✓).**
+   - On project load and after every Save all, the GUI fills each
+     not-yet-saved section with an interpolated guess plane
+     ([main_window.py:500](../src/verso/gui/main_window.py#L500)).
+   - The quantification check `alignment.is_anchored`
+     ([quantification/\_\_init\_\_.py:156](../src/verso/engine/quantification/__init__.py#L156))
+     and `VersoRegistration`
+     ([registration.py:165](../src/verso/engine/registration.py#L165)) both
+     read that live plane.
+   - A script loading the saved JSON gets no plane for those sections and stops
+     with "no alignment".
+   - So in the GUI the "alignment is mandatory" check never fires. The
+     `Alignment` docstring
+     ([alignment.py:97](../src/verso/engine/model/alignment.py#L97)) claims
+     exports read only the saved plane; only the QuickNII export actually does.
+2. **Channel edits are never tracked as unsaved.** Renaming a channel changes
+   the CSV column names in a GUI run, but the edit may never reach the JSON.
+3. **QuickNII export for non-Allen-mouse atlases.** The GUI passes the loaded
+   atlas shape; a script falls back to a hardcoded Allen-mouse table and skips
+   the axis conversion for rat or Kim atlases.
+4. **What the user sees vs what gets quantified:**
+   - The point warp clips to [0,1]
+     ([warping.py:128-140](../src/verso/engine/warping.py#L128-L140)); the
+     display warp doesn't. Near the frame edges the display shows nothing,
+     while quantification samples the clamped edge voxel.
+   - On flipped sections, points and label maps are quantified one working
+     pixel away from where they are drawn: `W − x` at
+     [registration.py:498](../src/verso/engine/registration.py#L498) versus
+     `(w−1) − x` in
+     [annotate_view.py:320](../src/verso/gui/views/annotate_view.py#L320) (✓).
+     That is about 5 full-resolution pixels at scale 0.2.
+
+## 2. Confirmed bugs (independent of standardization)
+
+| # | Bug | Where |
+|---|---|---|
+| 1 | **Exported overlay warp is in the wrong place.** Control points (working-resolution pixels) are divided by the export size instead of the working size. Found independently four times. The test misses it because its fixture uses the same size for both. ✓ | [export_images.py:255](../src/verso/engine/io/export_images.py#L255) |
+| 2 | **Large region IDs are corrupted in exports.** Labels are remapped as `float32`, which cannot hold Allen IDs above 2²⁴ (e.g. 312782574), so those regions get the wrong colour. ✓ | [export_images.py:257](../src/verso/engine/io/export_images.py#L257) |
+| 3 | **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
+| 4 | **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
+| 5 | **Add images never records image dimensions.** `populate_metadata` runs only in New/Import, so added sections stay at (0,0). `VersoRegistration` then rejects the **whole project**, so quantification fails for everything. ✓ | [project_controller.py:469](../src/verso/gui/controllers/project_controller.py#L469) |
+| 6 | **Batch actions use the old project after "Discard".** For example, Clear all masks deletes the PNGs, but the reloaded project still points to them. ✓ | [job_controller.py:313](../src/verso/gui/controllers/job_controller.py#L313) |
+| 7 | **The project file name contradicts the docs:** `{slug}_verso.json` is written, but `DEFAULT_PROJECT_FILENAME` and CLAUDE.md say `project-verso.json`. ✓ | [new_project.py:567](../src/verso/gui/dialogs/new_project.py#L567) |
+| 8 | **MATLAB template gray values are off by one:** Python truncates, MATLAB rounds. ✓ | `atlas.py:479`, `sampleReferenceAt.m:26` |
+| 9 | **Unsaved edits reach the disk on any project write — marked to fix later.** Only the alignment plane and slice masks keep a separate saved copy. Warp control points, flips, and the alignment wipe a flip triggers are edited in place on the project, so anything that writes `project.json` saves them: the per-view Save of a *different* section, a slice-index edit, Import settings, the elastix-parameters dialog. A later Discard all then reloads those "unsaved" edits from disk, and an unsaved flip can permanently remove a saved alignment. Fix direction: give warp points and flips the same saved/live split as the alignment, or make `to_dict` write only saved values. ✓ | [warp_view.py:365](../src/verso/gui/views/warp_view.py#L365), [main_window.py:617-623](../src/verso/gui/main_window.py#L617-L623), [main_window.py:325](../src/verso/gui/main_window.py#L325), [project_controller.py:150](../src/verso/gui/controllers/project_controller.py#L150), [project_controller.py:429](../src/verso/gui/controllers/project_controller.py#L429), [job_controller.py:407](../src/verso/gui/controllers/job_controller.py#L407) |
+| 10 | **Batch auto control points run on discarded planes.** The section list is built before the Save/Discard prompt; after Discard the project is reloaded, but elastix runs on the old in-memory sections and the points are written onto the reloaded ones by id. Fixed by Phase A of [plan-export-rules.md](plan-export-rules.md). ✓ | [job_controller.py:453-478](../src/verso/gui/controllers/job_controller.py#L453-L478), [job_controller.py:531-541](../src/verso/gui/controllers/job_controller.py#L531-L541) |
+
+Reported by reviewers, not re-checked by hand:
+
+- **Annotations can be deleted:** saving runs `rmtree` on any annotation folder
+  that isn't in memory, including folders that failed to load or a set dropped
+  during a background load.
+- **DeepSlice matches results by slice index,** so duplicate indices collide on
+  one section.
+- **DeepSlice always uses the mouse model,** even for rat projects.
+- **Running-job results can land in another project** if one is opened mid-job.
+- **Python warnings never reach the log file,** because `logconf` captures them
+  to a logger outside `verso`.
+
+## 3. Duplicate functions
+
+**Geometry and pipeline duplicates (the ones behind the inconsistencies above):**
+
+- **Delaunay warp, twice:** `_barycentric_map` and the per-triangle path inside
+  `build_backward_remap`, with different clipping and empty-control-point
+  handling.
+- **Inverse projection, three times:** `registration.coord_atlas_to_image`
+  (pinv), `export_stack` (pinv), `anchoring.atlas_to_normalized` (lstsq).
+- **Flips:**
+  - `preprocessing.apply_flip` is re-implemented in `channel_display`,
+    `prep_view`, `annotate_view`, `deepslice` and `filmstrip`.
+  - Point flips exist in two versions with different formulas.
+  - The stroke→mask conversion is copied between Prep and Annotate.
+- **Boundary mask:** `atlas.boundary_mask` and `export_images._boundary_mask`
+  are identical.
+- **Voxel-sampling block:** copied three times in `atlas.py`, plus a fourth
+  scalar copy in `get_region_info`. The copies disagree on zeroing
+  out-of-bounds labels.
+- **Smaller repeats:**
+  - Plane centre `o+(u+v)/2`: 7 places.
+  - Control points → array: 6 copies.
+  - `_to_units`
+    ([registration.py:544](../src/verso/engine/registration.py#L544)) and
+    `_scale_distance`
+    ([registration.py:551](../src/verso/engine/registration.py#L551)) are the
+    same function.
+
+**Paths and naming:**
+
+- `project_metadata._resolve` and `quantification._resolve_original` are the
+  same helper. Five other readers (`export_images`, `export_stack`, `elastix`,
+  `slice_scope`, `drafts`) don't resolve relative paths at all.
+- `-scene{NN}` naming is coded three times. Three places ignore
+  `scene_index`, so sections from one multi-scene CZI can overwrite each
+  other's output files.
+- `slugify` and the natural-sort key are copied into the GUI. The "slices or
+  sections" JSON parsing appears four times.
+
+**Inside quantification:**
+
+- Fine-level and aggregated row builders are near-copies:
+  `intensity_rows`/`regroup_intensity`,
+  `dots_region_rows`/`regroup_dots_region`,
+  [tables.py:37](../src/verso/engine/quantification/tables.py#L37) /
+  [aggregate.py:103](../src/verso/engine/quantification/aggregate.py#L103).
+- The split-by-hemisphere bincount is written twice:
+  [intensity.py:84](../src/verso/engine/quantification/intensity.py#L84) and
+  [dots.py:145](../src/verso/engine/quantification/dots.py#L145).
+- The pooled/per-slice driver loop is duplicated between
+  `_run_pixel_analysis` and `quantify_dots`.
+
+**GUI re-implementing engine drivers:**
+
+- The aligned-stack export loop is re-written in `export_controller`.
+- New Project and Import each build the project themselves.
+- Channel seeding appears three times, and there are three hand-built progress
+  dialogs.
+
+## 4. Hardcoded values
+
+- **Allen 25 µm shape `(528, 320, 456)`:** hardcoded in `quint_io`,
+  `deepslice`, `_elastix_worker` and `navigator`, although the project stores
+  the atlas shape.
+- **Atlas lists:** three separate copies (`_KNOWN_ATLASES`, `_BG_ATLAS_SHAPE`,
+  `startswith("allen_mouse")`).
+- **Model defaults written twice,** in the field and again in `from_dict`:
+  `0.2`, `"#fff500"`, `10`, `"AP"`, and others. The control-point colour
+  default has four different representations (`"#fff500"`, `(255,245,0)`,
+  `"Yellow"`, `"Orange"`).
+- **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
+  in `section_canvas_panel` therefore shows a coronal plane in sagittal
+  projects.
+- **Two working↔full conversions:** a uniform `working_scale` in the GUI versus
+  per-axis `work_w/full_w` in registration.
+- **GUI constants scattered across files:** brush limits (7 places), z-values,
+  step names as bare strings, folder names `"thumbnails"`/`"exports"`/`"masks"`.
+- **Two timestamp formats:** `%Y-%m-%d_%H%M%S` in the GUI, `%Y%m%d-%H%M%S` in
+  quantification.
+- **Channel-axis heuristics disagree:** threshold 4 in one place, 8 in two
+  others.
+
+## 5. Strange or unclear logic
+
+- **Private atlas injection:** `region_map` writes the private
+  `reg._atlas_volume`
+  ([region_map.py:48](../src/verso/engine/quantification/region_map.py#L48))
+  because there is no public way to pass an atlas.
+- **Hemisphere split doubles the work:** it runs the full-resolution warp twice
+  per section.
+- **One bad section blocks everything:** `VersoRegistration` validates every
+  section up front.
+- **Extrapolation depends on control points:** `coord_image_to_atlas`
+  extrapolates past the frame when a section has no control points, but clamps
+  when it has any.
+- **`units` only half-applies:** `coord_atlas_to_image(units=)` scales the
+  output distance only; the input must always be voxels.
+- **Fragile mask path:** `slice_mask_path_for` finds the project folder via
+  `thumbnail_path.parent.parent`.
+- **Working copy re-stretched on reload:** `ensure_working_copy` re-stretches
+  the cached thumbnail, and copies with more than 8 channels come back with the
+  wrong layout.
+- **Silent `except` blocks** in about 15 places. Risky example:
+  [prep_view.py:459](../src/verso/gui/views/prep_view.py#L459) shows an
+  unreadable mask as empty, and the next Save overwrites the file.
+- **Docs out of date:**
+  - `warping.md` documents an old API, which is the likely origin of bug 1.
+  - `prep-view.md` and `ui-design.md` cite methods and sizes that no longer
+    exist.
+  - `matlab-port.md`; `quantification.md` (wrong `region_map` signature).
+  - CLAUDE.md cites `slice_volume`, which doesn't exist.
+
+## 6. Readability
+
+- **Long classes and functions:**
+  - `MainWindow` (~740 lines), `AnnotateView` (606), `ImportQuintDialog`
+    (~630), `PrepView` (585).
+  - `propagate_series_anchorings` (~190 lines), `image_to_atlas` (~115).
+- **Dead code:** the anchoring flip helpers,
+  `pixel_to_normalized`/`normalized_to_pixel`, `apply_mask`,
+  `series_default_anchoring`, the never-connected `overlay_mode_changed`
+  signal, the never-read `ExportStackOptions.all_sections`.
+- **Private names used across modules:** `_export_image_filename`,
+  `_to_quicknii_convention`, `_stretch_per_channel`, `atlas._annotation`.
+  Controllers also reach into window internals.
+
+## 7. MATLAB parity and tests
+
+- **Parity gaps:**
+  - The parity test only checks that the committed fixture projects exist, not
+    that they match.
+  - `image_to_atlas` is not parity-tested at all.
+  - MATLAB never checks that its atlas shape matches the project, and keeps
+    sections in JSON order while Python sorts them.
+  - MATLAB tests are not in CI.
+- **Untested:**
+  - `save_controller`, `export_controller`, `job_controller`,
+    `quantify_dialog`.
+  - `export_section` and `render_section_rgb`.
+  - The Python `image_to_atlas` multi-chunk path and its flip handling.
+- **Test helpers duplicated:** `_qapp` ×9, `_fake_atlas` ×4, `_make_section` in
+  about 13 files. `conftest.py` is nearly empty.
+- **TODO/FIXME:** none anywhere in the repo.
+
+## Suggested order of work
+
+1. **Define "aligned" once** (saved plane and COMPLETE) and use it in
+   quantification, exports and `VersoRegistration`.
+2. **Fix export bugs 1–2.** Better: route the overlay export through the same
+   mapping as quantification.
+3. **Put all frame conversions in one engine module** (point and array flips,
+   working↔full scale), used by both registration and the GUI. That settles
+   `W − x` vs `(w−1) − x` and fixes bugs 3–4.
+4. **One warp implementation and one inverse projection,** with the same edge
+   behaviour everywhere.
+5. **Engine batch functions with progress and cancel** (overlay export, aligned
+   stack, `create_project`), so the GUI makes exactly the calls a script makes.
+6. **One constants module** (atlas shape from the project, folder names, step
+   names, defaults), shared test fixtures, and MATLAB in CI.
