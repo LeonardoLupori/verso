@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QItemSelectionModel, QPoint, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -33,11 +33,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from verso.engine.export_rules import RULE_FOR, RULES, ExportRules, Step, section_verdict
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS
 from verso.engine.model.alignment import AlignmentStatus
 from verso.engine.model.project import Preprocessing, Project, Section
 from verso.engine.model.status import STATUS_COLOR as _STATUS_COLOR
 from verso.engine.model.status import section_step_status
+from verso.engine.quantification import QUANTIFY_USES
 from verso.gui.utils import colored_svg_pixmap, require
 
 if TYPE_CHECKING:
@@ -55,6 +57,56 @@ _COL_FILE = 1
 _COL_DIMS = 2
 _COL_AP = 3
 _COL_STEPS_START = 4  # Flip, Slice, Align, Warp
+_COL_READY = _COL_STEPS_START + len(_STEPS)
+
+# The longest Ready label: every fallback except "skip" (which shows "Skipped").
+_READY_WIDEST = ", ".join(
+    rule.fallback_short for rule in RULES if rule.step != Step.ALIGNMENT
+).capitalize()
+_READY_TOOLTIP = (
+    "What the exports will do with each section under the export rules "
+    "(Export ▸ Export rules…). Shown for quantification, which needs every step; "
+    "image exports do not use the slice mask."
+)
+# Ready-column colours: the status palette, plus red for "stops the export".
+_READY_COLOR = _STATUS_COLOR[AlignmentStatus.COMPLETE]
+_FALLBACK_COLOR = _STATUS_COLOR[AlignmentStatus.IN_PROGRESS]
+_SKIPPED_COLOR = _STATUS_COLOR[AlignmentStatus.NOT_STARTED]
+_STOP_COLOR = "#E05A4F"
+
+
+def _ready_cell(section: Section, rules: ExportRules) -> tuple[str, str, str]:
+    """Text, colour and tooltip of the Ready column for one section.
+
+    Uses the exports' own verdict, without disk access: a slice mask counts as
+    present when one is saved, like the Slice mask dot. The export itself also
+    checks that the mask file is still on disk.
+    """
+    has_mask = bool(section.preprocessing.slice_mask_path)
+    verdict = section_verdict(section, rules, QUANTIFY_USES, has_mask=has_mask)
+    if verdict.unsaved_plane_edits:
+        return (
+            "Unsaved",
+            _FALLBACK_COLOR,
+            "The alignment has unsaved edits; you will be asked to save them before exporting.",
+        )
+    if verdict.stops:
+        missing = ", ".join(RULE_FOR[step].missing for step in verdict.stops)
+        return (
+            "Stops export",
+            _STOP_COLOR,
+            f"{missing.capitalize()}. The export rules stop on this: fix the section "
+            "or change the rules (Export ▸ Export rules…).",
+        )
+    if verdict.skipped:
+        return "Skipped", _SKIPPED_COLOR, "No saved alignment: the export rules skip this section."
+    if verdict.fallbacks:
+        rules_used = [RULE_FOR[step] for step in verdict.fallbacks]
+        text = ", ".join(rule.fallback_short for rule in rules_used).capitalize()
+        tip = "; ".join(f"{rule.missing}: {rule.fallback_short}" for rule in rules_used)
+        return text, _FALLBACK_COLOR, tip.capitalize() + "."
+    return "Ready", _READY_COLOR, "Every step is in place."
+
 
 # Modern table styling, tuned to the app's dark theme (#2a2a2a chrome,
 # #1e5a8a accent — see main_window / view_chrome).  Flat, gridline-free rows
@@ -295,11 +347,19 @@ class OverviewView(QWidget):
 
     def _setup_table(self) -> None:
         t = self._table
-        n_cols = _COL_STEPS_START + len(_STEPS)
+        n_cols = _COL_READY + 1
         t.setColumnCount(n_cols)
         axis_name = self._project.interpolation_axis if self._project is not None else "AP"
-        headers = ["Slice index", "File", "Dimensions", f"{axis_name} (mm)", *list(_STEPS)]
+        headers = [
+            "Slice index",
+            "File",
+            "Dimensions",
+            f"{axis_name} (mm)",
+            *list(_STEPS),
+            "Ready",
+        ]
         t.setHorizontalHeaderLabels(headers)
+        require(t.horizontalHeaderItem(_COL_READY)).setToolTip(_READY_TOOLTIP)
 
         hheader = require(t.horizontalHeader())
         vheader = require(t.verticalHeader())
@@ -420,6 +480,18 @@ class OverviewView(QWidget):
         rows = {idx.row() for idx in require(self._table.selectionModel()).selectedRows()}
         return sorted(rows)
 
+    def select_sections(self, section_ids: set[str]) -> None:
+        """Select the rows of the given sections and scroll to the first one."""
+        t = self._table
+        model, selection = require(t.model()), require(t.selectionModel())
+        rows = [row for row in range(t.rowCount()) if self._section_id_for_row(row) in section_ids]
+        selection.clearSelection()
+        flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+        for row in rows:
+            selection.select(model.index(row, 0), flags)
+        if rows:
+            t.scrollTo(model.index(rows[0], 0))
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         if self._pending_refresh:
@@ -519,6 +591,10 @@ class OverviewView(QWidget):
         for col in range(t.columnCount()):
             if col != _COL_FILE:
                 t.resizeColumnToContents(col)
+        # The Ready text changes on status-only refreshes, which don't re-fit
+        # columns, so leave room for its longest label up front.
+        widest = t.fontMetrics().horizontalAdvance(_READY_WIDEST) + 28
+        t.setColumnWidth(_COL_READY, max(t.columnWidth(_COL_READY), widest))
 
     def _sync_selection(self) -> None:
         """Highlight and scroll to the row for the current section.
@@ -629,6 +705,12 @@ class OverviewView(QWidget):
             item = self._make_cell("")
             item.setForeground(QColor(_STATUS_COLOR[status]))
             t.setItem(row, _COL_STEPS_START + 1 + i, item)
+
+        text, color, tooltip = _ready_cell(section, require(self._project).export_rules)
+        ready_item = self._make_cell(text)
+        ready_item.setForeground(QColor(color))
+        ready_item.setToolTip(tooltip)
+        t.setItem(row, _COL_READY, ready_item)
 
         return warp_status
 

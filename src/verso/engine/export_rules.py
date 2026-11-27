@@ -257,9 +257,40 @@ class ExportStopped(RuntimeError):
             parts.append("Change the export rules to continue without these steps.")
         return "\n\n".join(parts)
 
+    @property
+    def sections(self) -> list[Section]:
+        """Every section that stops the export, each once, in first-seen order."""
+        seen: dict[str, Section] = {}
+        for section in [*self.unsaved, *(s for group in self.missing.values() for s in group)]:
+            seen.setdefault(section.id, section)
+        return list(seen.values())
+
+    def counts(self) -> str:
+        """One line per reason, e.g. ``"3 section(s) have no saved alignment."``."""
+        lines = []
+        if self.unsaved:
+            lines.append(f"{len(self.unsaved)} section(s) have unsaved alignment edits.")
+        for rule in RULES:
+            if self.missing.get(rule.step):
+                lines.append(f"{len(self.missing[rule.step])} section(s) have {rule.missing}.")
+        return "\n".join(lines)
+
 
 def _name_list(sections: list[Section]) -> str:
     return "".join(f"\n  {section.image_key}" for section in sections)
+
+
+def rules_summary(rules: ExportRules, uses: Iterable[Step]) -> str:
+    """The rules that apply to one export, on one line.
+
+    For example ``"no saved alignment → stop · no warp control points → alignment only"``.
+    """
+    uses = set(uses)
+    return " · ".join(
+        f"{rule.missing} → {STOP if rules.stops(rule.step) else rule.fallback_short}"
+        for rule in RULES
+        if rule.step in uses
+    )
 
 
 def check_sections(

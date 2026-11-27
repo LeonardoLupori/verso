@@ -130,6 +130,7 @@ class ExportController:
         dlg = ExportImagesDialog(
             n_selected=len(self._window._overview.selected_rows()),
             n_total=len(project.sections),
+            rules_summary=self._rules_summary(project, OVERLAY_USES),
             parent=self._window,
         )
         if dlg.exec() != dlg.DialogCode.Accepted:
@@ -158,7 +159,11 @@ class ExportController:
 
     def export_aligned_stack(self) -> None:
         """Open the aligned-stack dialog and write the un-warped TIFF stack."""
-        from verso.engine.io.export_stack import export_aligned_stack, stack_uses
+        from verso.engine.io.export_stack import (
+            ExportStackOptions,
+            export_aligned_stack,
+            stack_uses,
+        )
         from verso.gui.dialogs.export_stack import ExportStackDialog
 
         preflight = self._export_preflight()
@@ -169,6 +174,7 @@ class ExportController:
         dlg = ExportStackDialog(
             n_selected=len(self._window._overview.selected_rows()),
             n_total=len(project.sections),
+            rules_summary=self._rules_summary(project, stack_uses(ExportStackOptions())),
             parent=self._window,
         )
         if dlg.exec() != dlg.DialogCode.Accepted:
@@ -195,20 +201,68 @@ class ExportController:
         if run is not None:
             self._report_run(run, "Wrote the aligned stack to:")
 
-    def _check_rules(self, project, sections, uses):
-        """Check the export rules before starting; explain and return None if they stop it.
+    # ------------------------------------------------------------------
+    # Export rules
+    # ------------------------------------------------------------------
 
-        Returns the :class:`~verso.engine.export_rules.ExportPlan`. The engine
-        export repeats this check; doing it here first shows the reason at once,
-        before any progress dialog or background job.
+    def edit_export_rules(self):
+        """Open the export-rules editor and save the project if the rules changed.
+
+        Returns the new :class:`~verso.engine.export_rules.ExportRules`, or None
+        when nothing changed.
+        """
+        from verso.gui.dialogs.export_rules import ExportRulesDialog
+
+        project = self._state.project
+        if project is None:
+            return None
+        dlg = ExportRulesDialog(project.export_rules, self._window)
+        if dlg.exec() != dlg.DialogCode.Accepted or dlg.rules() == project.export_rules:
+            return None
+        # Writing project.json also writes unsaved edits that live on the project
+        # (warp points, flips), so they are saved or discarded first. Discard
+        # reloads the project, so it is read again afterwards.
+        if not self._window.confirm_discard_active_draft():
+            return None
+        project = self._state.project
+        if project is None:
+            return None
+        project.export_rules = dlg.rules()
+        self._window.sync_dependent_ui(write=True)
+        return project.export_rules
+
+    def _rules_summary(self, project, uses):
+        """The one-line rules summary (with Change…) shown in an export dialog."""
+        from verso.gui.dialogs.export_rules import RulesSummary
+
+        return RulesSummary(project.export_rules, uses, self.edit_export_rules)
+
+    def _check_rules(self, project, sections, uses):
+        """Check the export rules before starting; explain and offer a way out if they stop it.
+
+        Returns the :class:`~verso.engine.export_rules.ExportPlan`, or None when
+        the export should not run. The engine export repeats this check; doing it
+        here first shows the reason at once, before any progress dialog or job.
+        The rules can be changed from the prompt and are then checked again.
+        Every export saves or discards unsaved edits before this point, so
+        changing the rules here never reloads the project.
         """
         from verso.engine.export_rules import ExportStopped, check_sections
+        from verso.gui.dialogs.export_rules import (
+            CHANGE_RULES,
+            SHOW_SECTIONS,
+            ask_after_export_stopped,
+        )
 
-        try:
-            return check_sections(sections, project.export_rules, uses)
-        except ExportStopped as exc:
-            QMessageBox.warning(self._window, "Export stopped", str(exc))
-            return None
+        while True:
+            try:
+                return check_sections(sections, project.export_rules, uses)
+            except ExportStopped as stopped:
+                choice = ask_after_export_stopped(self._window, stopped)
+                if choice == SHOW_SECTIONS:
+                    self._window.show_sections_in_overview({s.id for s in stopped.sections})
+                if choice != CHANGE_RULES or self.edit_export_rules() is None:
+                    return None
 
     def _run_export(self, export, message: str, title: str, total: int):
         """Run an engine export behind a cancellable progress dialog.
@@ -360,9 +414,6 @@ class ExportController:
             return
         project, atlas, project_path = preflight
         project_dir = project_path.parent
-        plan = self._check_rules(project, project.sections, QUANTIFY_USES)
-        if plan is None:
-            return
 
         titles = None
         if kind in ("area", "dots"):
@@ -381,6 +432,7 @@ class ExportController:
             kind,
             channel_names=[c.name for c in project.channels],
             annotation_titles=titles,
+            rules_summary=self._rules_summary(project, QUANTIFY_USES),
             parent=self._window,
         )
         if dlg.exec() != dlg.DialogCode.Accepted:
@@ -388,6 +440,9 @@ class ExportController:
         problem = dlg.validate()
         if problem:
             QMessageBox.warning(self._window, "Quantify", problem)
+            return
+        plan = self._check_rules(project, project.sections, QUANTIFY_USES)
+        if plan is None:
             return
 
         out_base = project_dir / "exports"

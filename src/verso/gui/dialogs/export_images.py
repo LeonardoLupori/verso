@@ -37,6 +37,7 @@ class ExportImagesDialog(QDialog):
         self,
         n_selected: int,
         n_total: int,
+        rules_summary: QWidget | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -157,6 +158,10 @@ class ExportImagesDialog(QDialog):
         self._scale_spin.setSuffix("×")
         size_layout.addRow("Scale (× atlas):", self._scale_spin)
         layout.addWidget(size_box)
+
+        # --- Export rules (one line, from the caller) ------------------
+        if rules_summary is not None:
+            layout.addWidget(rules_summary)
 
         # --- Buttons ---------------------------------------------------
         buttons = QDialogButtonBox(

@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from verso.engine.io.export_stack import ExportStackOptions
+from verso.engine.io.export_stack import ExportStackOptions, stack_uses
+from verso.gui.dialogs.export_rules import RulesSummary
 
 
 class ExportStackDialog(QDialog):
@@ -30,6 +31,7 @@ class ExportStackDialog(QDialog):
         self,
         n_selected: int,
         n_total: int,
+        rules_summary: RulesSummary | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -96,6 +98,14 @@ class ExportStackDialog(QDialog):
         # --- Merge -----------------------------------------------------
         self._merge_check = QCheckBox("Merge sections with the same slice index (max projection)")
         layout.addWidget(self._merge_check)
+
+        # --- Export rules (one line, from the caller) ------------------
+        # The slice-mask rule applies only when a background colour is chosen.
+        if rules_summary is not None:
+            layout.addWidget(rules_summary)
+            bg_group.buttonToggled.connect(
+                lambda *_: rules_summary.set_uses(stack_uses(self.options()))
+            )
 
         # --- Buttons ---------------------------------------------------
         buttons = QDialogButtonBox(

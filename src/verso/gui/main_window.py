@@ -328,6 +328,11 @@ class MainWindow(QMainWindow):
         """Refresh dependent UI after a per-view save and write project."""
         self.sync_dependent_ui(write=True)
 
+    def show_sections_in_overview(self, section_ids: set[str]) -> None:
+        """Switch to the Overview and select the given sections (e.g. where an export stopped)."""
+        self._switch_view(menus.VIEW_OVERVIEW)
+        self._overview.select_sections(section_ids)
+
     def after_view_revert(self) -> None:
         """Refresh dependent UI after a per-view "Clear edits" revert.
 

@@ -38,6 +38,7 @@ class QuantifyDialog(QDialog):
         kind: str,
         channel_names: list[str],
         annotation_titles: list[str] | None = None,
+        rules_summary: QWidget | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -87,6 +88,10 @@ class QuantifyDialog(QDialog):
             self._hint("CSV files are written under the project's exports/ folder.")
         )
         layout.addWidget(out_box)
+
+        # --- Export rules (one line, from the caller) ------------------
+        if rules_summary is not None:
+            layout.addWidget(rules_summary)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
