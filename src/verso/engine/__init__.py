@@ -48,6 +48,7 @@ _EXPORTS = {
     "save_annotations": "verso.engine.io.annotation_io",
     # io.export_images
     "ExportOptions": "verso.engine.io.export_images",
+    "export_images_with_overlay": "verso.engine.io.export_images",
     "export_section": "verso.engine.io.export_images",
     # io.export_stack
     "ExportStackOptions": "verso.engine.io.export_stack",
@@ -127,6 +128,7 @@ __all__ = [
     "annotations_dir",
     "build_quint_project",
     "export_aligned_stack",
+    "export_images_with_overlay",
     "export_section",
     "find_atlas_position",
     "load_annotations",
@@ -182,7 +184,11 @@ if TYPE_CHECKING:
         load_annotations,
         save_annotations,
     )
-    from verso.engine.io.export_images import ExportOptions, export_section
+    from verso.engine.io.export_images import (
+        ExportOptions,
+        export_images_with_overlay,
+        export_section,
+    )
     from verso.engine.io.export_stack import ExportStackOptions, export_aligned_stack
     from verso.engine.io.quint_import import build_quint_project, match_registration_images
     from verso.engine.io.quint_io import (

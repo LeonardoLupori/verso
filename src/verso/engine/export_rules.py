@@ -215,6 +215,18 @@ class ExportPlan:
         """Sections left out because they have no saved alignment."""
         return self.fallbacks.get(Step.ALIGNMENT, [])
 
+    def fallback_notes(self) -> list[str]:
+        """One line per applied fallback.
+
+        For example ``"2 section(s) with no slice mask: whole image"``.
+        """
+        return [
+            f"{len(self.fallbacks[rule.step])} section(s) with {rule.missing}: "
+            f"{rule.fallback_short}"
+            for rule in RULES
+            if self.fallbacks.get(rule.step)
+        ]
+
 
 class ExportStopped(RuntimeError):
     """The export rules stop this export.
@@ -286,10 +298,10 @@ def check_sections(
             to_process.append(section)
     if missing or unsaved:
         raise ExportStopped(missing, unsaved)
-    for step, affected in fallbacks.items():
-        rule = RULE_FOR[step]
-        _log.info("%d section(s) with %s: %s", len(affected), rule.missing, rule.fallback_short)
-    return ExportPlan(rules=rules, uses=uses, sections=to_process, fallbacks=fallbacks)
+    plan = ExportPlan(rules=rules, uses=uses, sections=to_process, fallbacks=fallbacks)
+    for note in plan.fallback_notes():
+        _log.info("Export rules: %s", note)
+    return plan
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +314,7 @@ class ExportRun:
     """The outcome of an image export run (images with overlay, aligned stack)."""
 
     plan: ExportPlan
-    out_dir: Path
+    out_dir: Path | None  # None when nothing was written
     written: list[Path] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # one line per failed section
     cancelled: bool = False

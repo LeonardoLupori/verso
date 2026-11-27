@@ -15,6 +15,7 @@ upscale would show.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,15 @@ import cv2
 import numpy as np
 
 from verso.engine.atlas import AtlasVolume
+from verso.engine.export_rules import (
+    ExportRules,
+    ExportRun,
+    Step,
+    check_sections,
+    make_export_dir,
+    run_per_section,
+    write_export_info,
+)
 from verso.engine.io.image_io import (
     _resize_multichannel,
     _stretch_per_channel,
@@ -383,3 +393,53 @@ def export_section(
         written.extend([section_path, overlay_path])
 
     return written
+
+
+# Images with overlay depend on the alignment and the warp, not on the mask.
+OVERLAY_USES = frozenset({Step.ALIGNMENT, Step.CONTROL_POINTS})
+
+
+def export_images_with_overlay(
+    sections: list[Section],
+    project: Project,
+    atlas: AtlasVolume,
+    options: ExportOptions,
+    exports_dir: Path,
+    *,
+    rules: ExportRules | None = None,
+    on_progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+) -> ExportRun:
+    """Write each section with its atlas overlay into ``images_with_overlay_<ts>/``.
+
+    Sections are chosen by the export rules. A section that fails is reported in
+    ``ExportRun.errors`` and the run goes on. Nothing is written when every
+    section is skipped (``ExportRun.out_dir`` is then ``None``).
+
+    Args:
+        sections: Sections to export, in output order.
+        project: Owning project.
+        atlas: Atlas volume for the overlay.
+        options: Rendering options.
+        exports_dir: Folder the timestamped output folder is created in.
+        rules: Export rules to apply; ``None`` uses ``project.export_rules``.
+        on_progress: Called as ``(done, total, image_name)`` before each section.
+        should_cancel: Polled before each section; returning True stops the run.
+
+    Raises:
+        ExportStopped: When the export rules stop the export.
+    """
+    plan = check_sections(sections, rules or project.export_rules, OVERLAY_USES)
+    if not plan.sections:
+        return ExportRun(plan, None)
+    out_dir = make_export_dir(exports_dir, "images_with_overlay")
+    written, errors, cancelled = run_per_section(
+        plan.sections,
+        lambda section: export_section(section, project, atlas, options, out_dir),
+        on_progress=on_progress,
+        should_cancel=should_cancel,
+    )
+    if not cancelled:
+        write_export_info(out_dir, plan)
+    files = [path for paths in written for path in paths]
+    return ExportRun(plan, out_dir, files, errors, cancelled)

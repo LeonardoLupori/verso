@@ -119,11 +119,7 @@ class ExportController:
 
     def export_images_with_overlay(self) -> None:
         """Open the export dialog and write the requested PNGs to disk."""
-        from datetime import datetime
-
-        from PyQt6.QtWidgets import QApplication
-
-        from verso.engine.io.export_images import export_section
+        from verso.engine.io.export_images import OVERLAY_USES, export_images_with_overlay
         from verso.gui.dialogs.export_images import ExportImagesDialog
 
         preflight = self._export_preflight()
@@ -138,62 +134,31 @@ class ExportController:
         )
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
-
         sections = self._select_export_sections(dlg, project)
-        if sections is None:
+        if sections is None or self._check_rules(project, sections, OVERLAY_USES) is None:
             return
-
         options = dlg.options()
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        out_dir = project_path.parent / "exports" / f"images_with_overlay_{timestamp}"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        _log.info("Exporting %d section(s) with overlay → %s", len(sections), out_dir)
 
-        progress = self._make_progress(
+        run = self._run_export(
+            lambda tick, cancelled: export_images_with_overlay(
+                sections,
+                project,
+                atlas,
+                options,
+                project_path.parent / "exports",
+                on_progress=tick,
+                should_cancel=cancelled,
+            ),
             "Exporting images...",
             "Export images with atlas overlay",
             len(sections),
-            cancellable=True,
         )
-        tick = self._progress_tick(progress)
-
-        errors: list[str] = []
-        for idx, section in enumerate(sections):
-            if progress.wasCanceled():
-                break
-            tick(idx, len(sections), Path(section.original_path).name)
-            try:
-                export_section(section, project, atlas, options, out_dir)
-            except Exception as exc:
-                _log.exception("Overlay export failed for %s", section.original_path)
-                errors.append(f"{Path(section.original_path).name}: {exc}")
-            progress.setValue(idx + 1)
-            QApplication.processEvents()
-
-        progress.close()
-
-        if errors:
-            warn_errors(
-                self._window,
-                "Export finished with errors",
-                errors,
-                f"Wrote some images to:\n{out_dir}\n\nErrors:",
-            )
-        else:
-            _log.info("Overlay export finished: %d section(s) → %s", len(sections), out_dir)
-            self._show_export_done(out_dir, f"Wrote {len(sections)} sections to:\n{out_dir}")
+        if run is not None:
+            self._report_run(run, "Wrote the images to:")
 
     def export_aligned_stack(self) -> None:
         """Open the aligned-stack dialog and write the un-warped TIFF stack."""
-        from datetime import datetime
-
-        from PyQt6.QtWidgets import QApplication
-
-        from verso.engine.io.export_stack import (
-            export_section_aligned,
-            finalize_aligned_pages,
-            write_aligned_stack,
-        )
+        from verso.engine.io.export_stack import export_aligned_stack, stack_uses
         from verso.gui.dialogs.export_stack import ExportStackDialog
 
         preflight = self._export_preflight()
@@ -208,92 +173,81 @@ class ExportController:
         )
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
-
         sections = self._select_export_sections(dlg, project)
-        if sections is None:
+        options = dlg.options()
+        if sections is None or self._check_rules(project, sections, stack_uses(options)) is None:
             return
 
-        options = dlg.options()
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        out_dir = project_path.parent / "exports"
-        out_path = out_dir / f"aligned_stack_{timestamp}.ome.tif"
-
-        progress = self._make_progress(
+        run = self._run_export(
+            lambda tick, cancelled: export_aligned_stack(
+                sections,
+                project,
+                atlas,
+                options,
+                project_path.parent / "exports",
+                on_progress=tick,
+                should_cancel=cancelled,
+            ),
             "Resampling sections...",
             "Export aligned section stack",
             len(sections),
-            cancellable=True,
         )
-        tick = self._progress_tick(progress)
+        if run is not None:
+            self._report_run(run, "Wrote the aligned stack to:")
 
-        entries: list = []
-        skipped: list[str] = []
-        errors: list[str] = []
-        canceled = False
-        for idx, section in enumerate(sections):
-            if progress.wasCanceled():
-                canceled = True
-                break
-            tick(idx, len(sections), Path(section.original_path).name)
-            try:
-                result = export_section_aligned(
-                    section,
-                    project,
-                    atlas,
-                    options.scale,
-                    apply_slice_mask=options.background is not None,
-                )
-                if result is None:
-                    skipped.append(Path(section.original_path).name)
-                else:
-                    page, valid = result
-                    entries.append((section.slice_index, page, valid))
-            except Exception as exc:
-                _log.exception("Aligned-stack resample failed for %s", section.original_path)
-                errors.append(f"{Path(section.original_path).name}: {exc}")
-            progress.setValue(idx + 1)
-            QApplication.processEvents()
+    def _check_rules(self, project, sections, uses):
+        """Check the export rules before starting; explain and return None if they stop it.
 
-        if canceled:
+        Returns the :class:`~verso.engine.export_rules.ExportPlan`. The engine
+        export repeats this check; doing it here first shows the reason at once,
+        before any progress dialog or background job.
+        """
+        from verso.engine.export_rules import ExportStopped, check_sections
+
+        try:
+            return check_sections(sections, project.export_rules, uses)
+        except ExportStopped as exc:
+            QMessageBox.warning(self._window, "Export stopped", str(exc))
+            return None
+
+    def _run_export(self, export, message: str, title: str, total: int):
+        """Run an engine export behind a cancellable progress dialog.
+
+        ``export(on_progress, should_cancel)`` calls the engine driver. Returns its
+        :class:`~verso.engine.export_rules.ExportRun`, or None when it was
+        cancelled or failed (after saying why).
+        """
+        progress = self._make_progress(message, title, total, cancellable=True)
+        try:
+            run = export(self._progress_tick(progress), progress.wasCanceled)
+        except Exception as exc:
+            _log.exception("%s failed", title)
+            QMessageBox.warning(self._window, title, f"The export failed:\n{exc}")
+            return None
+        finally:
             progress.close()
+        return None if run.cancelled else run
+
+    def _report_run(self, run, done_message: str) -> None:
+        """Tell the user how an export went: where it was written, errors, fallbacks."""
+        if run.out_dir is None and not run.errors:
+            QMessageBox.information(
+                self._window,
+                "Nothing exported",
+                "Every section was skipped by the export rules, so nothing was written.",
+            )
             return
-
-        pages = finalize_aligned_pages(entries, options) if entries else []
-        if pages:
-            try:
-                channel_names = [c.name for c in project.channels] or [
-                    f"Ch {i}" for i in range(pages[0].shape[2])
-                ]
-                write_aligned_stack(pages, channel_names, out_path)
-            except Exception as exc:
-                _log.exception("Cannot write aligned stack to %s", out_path)
-                errors.append(f"writing stack: {exc}")
-
-        progress.close()
-
-        notes: list[str] = []
-        if skipped:
-            notes.append(f"Skipped {len(skipped)} section(s) without alignment.")
-        if errors:
+        if run.errors:
+            where = f"Wrote the other sections to:\n{run.out_dir}" if run.out_dir else ""
             warn_errors(
-                self._window,
-                "Export finished with errors",
-                errors,
-                "\n".join(notes) + "\n\nErrors:",
+                self._window, "Export finished with errors", run.errors, f"{where}\n\nErrors:"
             )
             return
-        if not pages:
-            QMessageBox.warning(
-                self._window,
-                "Export",
-                "No sections had a usable alignment, so no stack was written.",
-            )
-            return
-
-        msg = f"Wrote a {len(pages)}-section stack to:\n{out_path}"
+        message = f"{done_message}\n{run.out_dir}"
+        notes = run.plan.fallback_notes()
         if notes:
-            msg += "\n\n" + "\n".join(notes)
-        self._show_export_done(out_dir, msg)
+            message += "\n\n" + "\n".join(notes)
+        self._show_export_done(run.out_dir, message)
 
     # ------------------------------------------------------------------
     # Shared progress dialogs
@@ -331,6 +285,7 @@ class ExportController:
         message = progress.labelText()
 
         def tick(done: int, total: int, name: str) -> None:
+            progress.setMaximum(total)
             progress.setValue(min(done, total))
             if name:
                 progress.setLabelText(f"{message}\n{name}")
@@ -397,6 +352,7 @@ class ExportController:
 
     def _quantify(self, kind: str) -> None:
         from verso.engine import quantify_area, quantify_dots, quantify_intensity
+        from verso.engine.quantification import QUANTIFY_USES
         from verso.gui.dialogs.quantify_dialog import QuantifyDialog
 
         preflight = self._export_preflight()
@@ -404,6 +360,9 @@ class ExportController:
             return
         project, atlas, project_path = preflight
         project_dir = project_path.parent
+        plan = self._check_rules(project, project.sections, QUANTIFY_USES)
+        if plan is None:
+            return
 
         titles = None
         if kind in ("area", "dots"):
@@ -476,9 +435,9 @@ class ExportController:
                     on_progress=on_progress,
                 )
 
-        self._launch_quantify(run_fn, out_base, kind)
+        self._launch_quantify(run_fn, out_base, kind, plan.fallback_notes())
 
-    def _launch_quantify(self, run_fn, out_base: Path, kind: str) -> None:
+    def _launch_quantify(self, run_fn, out_base: Path, kind: str, notes: list[str]) -> None:
         from verso.gui.jobs import BackgroundJob, QuantifyWorker
 
         _log.info("Starting %s quantification → %s", kind, out_base)
@@ -496,7 +455,8 @@ class ExportController:
             lambda _result: self._show_export_done(
                 out_base,
                 f"{kind.capitalize()} quantification complete.\n\n"
-                f"CSV files were written under:\n{out_base}",
+                f"CSV files were written under:\n{out_base}"
+                + "".join(f"\n\n{note}" for note in notes),
             ),
             self._on_quantify_finished,
             self._on_quantify_error,

@@ -10,7 +10,6 @@ so the only reconciliation is a nearest-neighbour resolution rescale of the
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -70,15 +69,16 @@ def slice_scope(section: Section, shape: tuple[int, int]) -> np.ndarray:
 
     The Prep **slice mask** is the only silent filter (see plan §2). If the
     section has a saved slice mask it is loaded and nearest-upsampled to full
-    resolution; otherwise the scope is the whole frame (all True) — the caller's
-    precondition gate decides whether an unmasked section is allowed at all.
+    resolution; otherwise the scope is the whole frame (all True) — the export
+    rules decide whether an unmasked section is allowed at all.
     """
+    from verso.engine.export_rules import has_slice_mask
+
     h, w = int(shape[0]), int(shape[1])
-    mask_path = section.preprocessing.slice_mask_path
-    if mask_path and Path(mask_path).exists():
+    if has_slice_mask(section):
         from verso.engine.preprocessing import load_mask
 
-        return load_mask(mask_path, (h, w))
+        return load_mask(section.preprocessing.slice_mask_path, (h, w))
     return np.ones((h, w), dtype=bool)
 
 

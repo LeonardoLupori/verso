@@ -119,7 +119,6 @@ class ExportStackDialog(QDialog):
             background = None
         return ExportStackOptions(
             scale=float(self._scale_spin.value()),
-            all_sections=self._radio_all.isChecked(),
             background=background,
             merge_by_slice_index=self._merge_check.isChecked(),
         )

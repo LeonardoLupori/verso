@@ -19,6 +19,7 @@ import pytest
 import tifffile
 
 from verso.engine.atlas import AtlasVolume
+from verso.engine.export_rules import ExportRules, ExportStopped, Step
 from verso.engine.io import export_stack
 from verso.engine.io.export_stack import (
     ExportStackOptions,
@@ -26,6 +27,7 @@ from verso.engine.io.export_stack import (
     export_aligned_stack,
     export_section_aligned,
     finalize_aligned_pages,
+    stack_uses,
     write_aligned_stack,
 )
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
@@ -346,26 +348,48 @@ def test_write_aligned_stack_rejects_empty():
 # --- export_aligned_stack (driver) -------------------------------------------
 
 
-def test_export_aligned_stack_skips_unaligned_and_writes(monkeypatch, tmp_path):
+def _stack_project(rules: ExportRules) -> SimpleNamespace:
+    return SimpleNamespace(
+        working_scale=0.2,
+        interpolation_axis_index=1,
+        channels=[SimpleNamespace(name="c0")],
+        export_rules=rules,
+    )
+
+
+def test_export_aligned_stack_follows_the_rules_and_writes(monkeypatch, tmp_path):
     atlas = _fake_atlas()
     img = np.full((12, 20, 1), 100, dtype=np.uint8)
     monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: img.copy())
 
     good = _canonical_section(atlas, slice_index=1)
-    good.id = "good"
     bad = _canonical_section(atlas, slice_index=2)
-    bad.id = "bad"
+    bad.id, bad.original_path = "bad", "bad.tif"
     bad.alignment = Alignment()  # no saved alignment
-    project = SimpleNamespace(
-        working_scale=0.2,
-        interpolation_axis_index=1,
-        channels=[SimpleNamespace(name="c0")],
-    )
-    out = tmp_path / "out.ome.tif"
+    project = _stack_project(ExportRules(no_alignment="skip", no_control_points="alignment_only"))
 
-    written, skipped = export_aligned_stack([good, bad], project, atlas, ExportStackOptions(), out)
-    assert written == out and out.exists()
-    assert skipped == ["bad"]  # the unaligned section, by id
+    run = export_aligned_stack([good, bad], project, atlas, ExportStackOptions(), tmp_path)
+
+    (out,) = run.written
+    assert out.name == "aligned_stack.ome.tif" and out.parent.name.startswith("aligned_stack_")
+    assert [s.id for s in run.plan.skipped] == ["bad"]
+    assert (out.parent / "export_info.json").exists()
     # Only the good section made a page (tifffile squeezes the singleton Z/C).
     with tifffile.TiffFile(str(out)) as tf:
         assert len(tf.pages) == 1
+
+
+def test_export_aligned_stack_stops_by_default(tmp_path):
+    # The default rules stop on a section without control points: nothing is written.
+    atlas = _fake_atlas()
+    project = _stack_project(ExportRules())
+    with pytest.raises(ExportStopped, match="no warp control points"):
+        export_aligned_stack(
+            [_canonical_section(atlas)], project, atlas, ExportStackOptions(), tmp_path
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_stack_needs_the_mask_only_with_a_background_colour():
+    assert Step.MASK not in stack_uses(ExportStackOptions(background=None))
+    assert Step.MASK in stack_uses(ExportStackOptions(background="black"))
