@@ -359,6 +359,11 @@ classdef VersoRegistration < handle
             grid = reshape(coords, [], 1, 3);
             [gray, inBounds] = sampleReferenceAt(atlas, grid);
         end
+
+        function out = zstdDecompressForTesting(src)
+            % Exposes the pure-MATLAB zstd decoder to matlab/tests/tZstd.m.
+            out = zstdDecompress(src);
+        end
     end
 
     methods (Access = private)

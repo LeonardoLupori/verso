@@ -1,0 +1,378 @@
+[
+  {
+    "name": "zeros_0",
+    "file": "zeros_0.zst",
+    "parts": [
+      {
+        "generator": "zeros",
+        "n": 0
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "zeros_1",
+    "file": "zeros_1.zst",
+    "parts": [
+      {
+        "generator": "zeros",
+        "n": 1
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "zeros_1000",
+    "file": "zeros_1000.zst",
+    "parts": [
+      {
+        "generator": "zeros",
+        "n": 1000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "zeros_300000",
+    "file": "zeros_300000.zst",
+    "parts": [
+      {
+        "generator": "zeros",
+        "n": 300000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "ramp_300",
+    "file": "ramp_300.zst",
+    "parts": [
+      {
+        "generator": "ramp",
+        "n": 300
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "ramp_70000_l1",
+    "file": "ramp_70000_l1.zst",
+    "parts": [
+      {
+        "generator": "ramp",
+        "n": 70000
+      }
+    ],
+    "level": 1,
+    "checksum": false
+  },
+  {
+    "name": "ramp_70000_l19",
+    "file": "ramp_70000_l19.zst",
+    "parts": [
+      {
+        "generator": "ramp",
+        "n": 70000
+      }
+    ],
+    "level": 19,
+    "checksum": false
+  },
+  {
+    "name": "noise_1",
+    "file": "noise_1.zst",
+    "parts": [
+      {
+        "generator": "noise",
+        "n": 1
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "noise_200",
+    "file": "noise_200.zst",
+    "parts": [
+      {
+        "generator": "noise",
+        "n": 200
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "noise_20000",
+    "file": "noise_20000.zst",
+    "parts": [
+      {
+        "generator": "noise",
+        "n": 20000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "noise_20000_fast",
+    "file": "noise_20000_fast.zst",
+    "parts": [
+      {
+        "generator": "noise",
+        "n": 20000
+      }
+    ],
+    "level": -5,
+    "checksum": false
+  },
+  {
+    "name": "words_50",
+    "file": "words_50.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 50
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "words_5000",
+    "file": "words_5000.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 5000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "words_5000_l19",
+    "file": "words_5000_l19.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 5000
+      }
+    ],
+    "level": 19,
+    "checksum": false
+  },
+  {
+    "name": "words_5000_checksum",
+    "file": "words_5000_checksum.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 5000
+      }
+    ],
+    "level": 3,
+    "checksum": true
+  },
+  {
+    "name": "words_300000_l1",
+    "file": "words_300000_l1.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 300000
+      }
+    ],
+    "level": 1,
+    "checksum": false
+  },
+  {
+    "name": "words_300000_l3",
+    "file": "words_300000_l3.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 300000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "words_300000_l19",
+    "file": "words_300000_l19.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 300000
+      }
+    ],
+    "level": 19,
+    "checksum": false
+  },
+  {
+    "name": "labels_200000_l3",
+    "file": "labels_200000_l3.zst",
+    "parts": [
+      {
+        "generator": "labels",
+        "n": 200000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "labels_200000_l19",
+    "file": "labels_200000_l19.zst",
+    "parts": [
+      {
+        "generator": "labels",
+        "n": 200000
+      }
+    ],
+    "level": 19,
+    "checksum": false
+  },
+  {
+    "name": "concat_skippable",
+    "file": "concat_skippable.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 500
+      },
+      {
+        "generator": "zeros",
+        "n": 10
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "zeros_3000000",
+    "file": "zeros_3000000.zst",
+    "parts": [
+      {
+        "generator": "zeros",
+        "n": 3000000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "labels_2000000_l3",
+    "file": "labels_2000000_l3.zst",
+    "parts": [
+      {
+        "generator": "labels",
+        "n": 2000000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "skewed_200",
+    "file": "skewed_200.zst",
+    "parts": [
+      {
+        "generator": "skewed",
+        "n": 200
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "skewed_100000_l3",
+    "file": "skewed_100000_l3.zst",
+    "parts": [
+      {
+        "generator": "skewed",
+        "n": 100000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "skewed_100000_l19",
+    "file": "skewed_100000_l19.zst",
+    "parts": [
+      {
+        "generator": "skewed",
+        "n": 100000
+      }
+    ],
+    "level": 19,
+    "checksum": false
+  },
+  {
+    "name": "noisyrepeat_10000",
+    "file": "noisyrepeat_10000.zst",
+    "parts": [
+      {
+        "generator": "noisyrepeat",
+        "n": 10000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "runs_200000_l19",
+    "file": "runs_200000_l19.zst",
+    "parts": [
+      {
+        "generator": "runs",
+        "n": 200000
+      }
+    ],
+    "level": 19,
+    "checksum": false
+  },
+  {
+    "name": "debruijn_256",
+    "file": "debruijn_256.zst",
+    "parts": [
+      {
+        "generator": "debruijn",
+        "n": 256
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "zeros_300000_nosize",
+    "file": "zeros_300000_nosize.zst",
+    "parts": [
+      {
+        "generator": "zeros",
+        "n": 300000
+      }
+    ],
+    "level": 3,
+    "checksum": false
+  },
+  {
+    "name": "words_5000_nosize",
+    "file": "words_5000_nosize.zst",
+    "parts": [
+      {
+        "generator": "words",
+        "n": 5000
+      }
+    ],
+    "level": 3,
+    "checksum": true
+  }
+]
