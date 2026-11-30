@@ -423,6 +423,15 @@ class MainWindow(QMainWindow):
 
         self._set_project_views_enabled(True)
 
+        # Sections added before Add images recorded image sizes (#75) have none;
+        # fill them in so registration and quantification work.
+        if self._state.project_path is not None:
+            from verso.engine.io.project_metadata import fill_section_dimensions
+
+            fill_section_dimensions(
+                project.sections, self._state.project_path.parent, project.working_scale
+            )
+
         self._align.set_interpolation_axis(project.interpolation_axis_index)
         self._props.align.slicing_position.set_axis_name(project.interpolation_axis)
 

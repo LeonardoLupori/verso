@@ -8,6 +8,8 @@ This module holds helpers that augment a project: populating derived metadata
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +17,9 @@ from verso.engine.model.project import Project
 
 if TYPE_CHECKING:
     from verso.engine.atlas import AtlasVolume
+    from verso.engine.model.project import Section
+
+_log = logging.getLogger(__name__)
 
 
 class AtlasUnavailableError(RuntimeError):
@@ -58,31 +63,9 @@ def populate_metadata(
         AtlasUnavailableError: If the atlas metadata cannot be obtained (e.g. the
             atlas is not cached locally and cannot be downloaded).
     """
-    from verso.engine.io.image_io import ensure_working_copy, image_dimensions
-
     project_dir = Path(project_dir)
-
     for section in project.sections:
-        if min(section.resolution_original_wh) <= 0:
-            orig = _resolve(section.original_path, project_dir)
-            if not orig.exists():
-                raise FileNotFoundError(
-                    f"Cannot populate dimensions for section {section.id!r}: "
-                    f"original image not found at {orig}"
-                )
-            section.resolution_original_wh = image_dimensions(orig, section.scene_index)
-        if min(section.resolution_thumbnail_wh) <= 0:
-            thumb = _resolve(section.thumbnail_path, project_dir)
-            if not thumb.exists():  # noqa: SIM102 — keep the regeneration side effect explicit
-                # Regenerate the working copy from the original if the thumbnail
-                # is absent (e.g. generation was skipped at import).
-                if ensure_working_copy(section, project.working_scale) is None:
-                    raise FileNotFoundError(
-                        f"Cannot populate dimensions for section {section.id!r}: "
-                        f"thumbnail missing and could not be regenerated from "
-                        f"{_resolve(section.original_path, project_dir)}"
-                    )
-            section.resolution_thumbnail_wh = image_dimensions(thumb)
+        _fill_dimensions(section, project_dir, project.working_scale)
 
     ref = project.atlas
     if ref.resolution_um <= 0 or any(d <= 0 for d in ref.shape):
@@ -97,6 +80,65 @@ def populate_metadata(
                 ) from exc
         ref.resolution_um = float(atlas.resolution_um)
         ref.shape = tuple(int(v) for v in atlas.shape)  # type: ignore[assignment]
+
+
+def fill_section_dimensions(
+    sections: Iterable[Section], project_dir: Path, working_scale: float
+) -> list[str]:
+    """Record the original and working image sizes of sections that lack them.
+
+    Like the dimension part of :func:`populate_metadata`, but section by
+    section: one image that can't be read doesn't stop the others. Sections
+    whose sizes are already set are left alone, so this is cheap to call on
+    every project load.
+
+    Args:
+        sections: Sections to fill in place.
+        project_dir: Directory containing the project file.
+        working_scale: The project's ``working_scale``, used if a working copy
+            has to be regenerated.
+
+    Returns:
+        Ids of the sections that still lack a size (image missing or unreadable).
+    """
+    failed: list[str] = []
+    for section in sections:
+        try:
+            _fill_dimensions(section, Path(project_dir), working_scale)
+        except Exception:
+            _log.warning("Cannot read the image size of section %s", section.id, exc_info=True)
+            failed.append(section.id)
+    return failed
+
+
+def _fill_dimensions(section: Section, project_dir: Path, working_scale: float) -> None:
+    """Fill one section's unset image sizes; raise if an image can't be read."""
+    from verso.engine.io.image_io import ensure_working_copy, image_dimensions
+
+    if min(section.resolution_original_wh) <= 0:
+        orig = _resolve(section.original_path, project_dir)
+        if not orig.exists():
+            raise FileNotFoundError(
+                f"Cannot populate dimensions for section {section.id!r}: "
+                f"original image not found at {orig}"
+            )
+        section.resolution_original_wh = image_dimensions(orig, section.scene_index)
+    if min(section.resolution_thumbnail_wh) <= 0:
+        thumb = _resolve(section.thumbnail_path, project_dir)
+        if thumb.exists():
+            section.resolution_thumbnail_wh = image_dimensions(thumb)
+            return
+        # Regenerate the working copy from the original if the thumbnail is
+        # absent (e.g. generation was skipped at import). It may land at a
+        # different (canonical) path, so take the size from the image itself.
+        working = ensure_working_copy(section, working_scale)
+        if working is None:
+            raise FileNotFoundError(
+                f"Cannot populate dimensions for section {section.id!r}: "
+                f"thumbnail missing and could not be regenerated from "
+                f"{_resolve(section.original_path, project_dir)}"
+            )
+        section.resolution_thumbnail_wh = (int(working.shape[1]), int(working.shape[0]))
 
 
 def import_project_styling(target: Project, source: Project) -> None:

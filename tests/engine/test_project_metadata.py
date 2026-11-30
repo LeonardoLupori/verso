@@ -114,3 +114,25 @@ def test_populate_metadata_missing_image_raises_file_not_found(tmp_path: Path) -
     project = Project.from_dict(json.loads(project_path.read_text()))
     with pytest.raises(FileNotFoundError):
         populate_metadata(project, tmp_path, atlas=_StubAtlas("allen_mouse_25um"))
+
+
+def test_fill_section_dimensions_fills_each_section_it_can(tmp_path: Path) -> None:
+    """Add images relies on this (#75): one bad image doesn't stop the rest."""
+    from fakes import make_section
+    from verso.engine.io.project_metadata import fill_section_dimensions
+
+    _write_tiff(tmp_path / "a.tif", 300, 200)
+    good = make_section(
+        "s001",
+        original_path=str(tmp_path / "a.tif"),
+        thumbnail_path=str(tmp_path / "thumbnails" / "a.ome.tif"),
+    )
+    missing = make_section("s002", original_path=str(tmp_path / "gone.tif"))
+    done = make_section("s003", original_path="never-read.tif", work=(5, 4), full=(50, 40))
+
+    failed = fill_section_dimensions([good, missing, done], tmp_path, 0.5)
+
+    assert failed == ["s002"]
+    assert good.resolution_original_wh == (300, 200)
+    assert good.resolution_thumbnail_wh == (150, 100)
+    assert done.resolution_thumbnail_wh == (5, 4)
