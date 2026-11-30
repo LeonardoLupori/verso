@@ -28,4 +28,4 @@ def test_allen_shapes_scale_with_resolution():
 
 def test_is_allen_mouse():
     assert is_allen_mouse("allen_mouse_10um")
-    assert not is_allen_mouse("allen_rat_25um")
+    assert not is_allen_mouse("whs_sd_rat_39um")
