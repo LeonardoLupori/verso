@@ -1,0 +1,4 @@
+identifier,parent_identifier,annotation_value,name,abbreviation,color_hex_triplet,root_identifier_path
+997,,997,root,root,#FFFFFF,[997]
+8,997,8,"Grey matter, basic",grey,#BFDAE3,"[997, 8]"
+614454277,8,614454277,Big id region,BIG,#19399,"[997, 8, 614454277]"

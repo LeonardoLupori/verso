@@ -1,0 +1,57 @@
+{
+  "name": "verso_fixture_mouse",
+  "location": "/atlases/verso_fixture_mouse_50um/3_1",
+  "citation": "VERSO test fixture",
+  "atlas_link": "",
+  "species": "Mus musculus",
+  "symmetric": true,
+  "resolution": [
+    50.0,
+    50.0,
+    50.0
+  ],
+  "orientation": "asr",
+  "version": "3.1",
+  "shape": [
+    6,
+    4,
+    5
+  ],
+  "additional_references": [],
+  "atlas_packager": null,
+  "coordinate_space": {
+    "name": "verso_fixture-space",
+    "version": "3.1",
+    "location": "/coordinate-spaces/verso_fixture-space/3_1",
+    "template": {
+      "name": "verso_fixture-template",
+      "version": "3.1",
+      "location": "/templates/verso_fixture-template/3_1"
+    }
+  },
+  "terminology": {
+    "name": "verso_fixture-terminology",
+    "version": "3.1",
+    "location": "/terminologies/verso_fixture-terminology/3_1"
+  },
+  "annotation_set": {
+    "name": "verso_fixture-annotation",
+    "version": "3.1",
+    "location": "/annotation-sets/verso_fixture-annotation/3_1",
+    "template": {
+      "name": "verso_fixture-template",
+      "version": "3.1",
+      "location": "/templates/verso_fixture-template/3_1"
+    },
+    "terminology": {
+      "name": "verso_fixture-terminology",
+      "version": "3.1",
+      "location": "/terminologies/verso_fixture-terminology/3_1"
+    }
+  },
+  "template": {
+    "name": "verso_fixture-template",
+    "version": "3.1",
+    "location": "/templates/verso_fixture-template/3_1"
+  }
+}

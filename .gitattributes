@@ -1,3 +1,4 @@
 # Golden fixtures for the MATLAB zstd/Zarr readers are byte-exact binaries.
 matlab/tests/fixtures/zstd/*.zst binary
 matlab/tests/fixtures/zarr/** binary
+matlab/tests/fixtures/brainglobe/** binary

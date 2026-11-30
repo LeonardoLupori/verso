@@ -12,18 +12,18 @@ classdef VersoRegistration < handle
     %   A slice is addressed by its section id, or by the original image's
     %   file stem or basename (same resolution rules as the Python side).
     %
-    %   Atlas volumes (annotation/reference) are read from a local BrainGlobe
-    %   atlas cache folder, resolved (and downloaded if necessary) the first
-    %   time image_to_atlas is called -- see the AtlasDir constructor
-    %   argument and .claude/matlab-port.md.
+    %   Atlas volumes (annotation/reference) are read from the BrainGlobe v3
+    %   atlas cache shared with Python's brainglobe_atlasapi, and downloaded
+    %   into it if necessary, the first time image_to_atlas is called -- see
+    %   the BrainglobeDir constructor argument and .claude/matlab-port.md.
     %
-    %   Requires MATLAB with the Image Processing Toolbox (tiffreadVolume).
+    %   Requires base MATLAB only (no toolboxes).
 
     properties (Access = private)
         ResolutionUm
         AtlasShapeVal
         AtlasNameVal
-        AtlasDirOverride
+        BrainglobeDirOverride
         Snapshots       % 1xN struct array of snapshots, project order (parallel to IdsList)
         IdsList         % cellstr, project order
         AtlasVol        % [] until first needed by image_to_atlas
@@ -36,13 +36,22 @@ classdef VersoRegistration < handle
             %   R = VERSO.VERSOREGISTRATION(PROJECTPATH) loads
             %   project-verso.json and builds the coordinate snapshot.
             %
-            %   R = VERSO.VERSOREGISTRATION(PROJECTPATH, "AtlasDir", DIR)
-            %   uses DIR (a folder containing annotation.tiff/reference.tiff/
-            %   structures.json/metadata.json) instead of the default
-            %   BrainGlobe cache lookup/download.
+            %   R = VERSO.VERSOREGISTRATION(PROJECTPATH, "BrainglobeDir", DIR)
+            %   uses DIR as the BrainGlobe directory -- the folder holding
+            %   brainglobe-atlasapi/, like Python's BrainGlobeAtlas(...,
+            %   brainglobe_dir=DIR) -- instead of the one configured in
+            %   bg_config.conf (default ~/.brainglobe).
             arguments
                 projectPath (1, 1) string
+                opts.BrainglobeDir (1, 1) string = ""
                 opts.AtlasDir (1, 1) string = ""
+            end
+            if strlength(opts.AtlasDir) > 0
+                error("verso:VersoRegistration:atlasDirRemoved", ...
+                    "The AtlasDir option pointed to a BrainGlobe v2 atlas " + ...
+                    "folder (annotation.tiff, ...), a format brainglobe-atlasapi " + ...
+                    "v3 no longer uses. Pass ""BrainglobeDir"" instead: the " + ...
+                    "folder that contains brainglobe-atlasapi/.");
             end
             proj = loadProjectJson(projectPath);
             obj.ResolutionUm = proj.ResolutionUm;
@@ -50,7 +59,7 @@ classdef VersoRegistration < handle
             obj.AtlasNameVal = proj.AtlasName;
             obj.Snapshots = proj.Snapshots;
             obj.IdsList = proj.Ids;
-            obj.AtlasDirOverride = opts.AtlasDir;
+            obj.BrainglobeDirOverride = opts.BrainglobeDir;
             obj.AtlasVol = [];
         end
 
@@ -308,7 +317,7 @@ classdef VersoRegistration < handle
     methods (Hidden)
         function setAtlasVolumeForTesting(obj, atlasVol)
             %SETATLASVOLUMEFORTESTING Inject a fake atlas volume (test-only).
-            %   Bypasses resolveAtlasDir/loadAtlasVolume (and therefore any
+            %   Bypasses resolveAtlasManifest/loadAtlasVolume (and therefore any
             %   network access) so unit tests can exercise image_to_atlas
             %   offline against a small synthetic atlas. ATLASVOL must have
             %   the same fields as loadAtlasVolume's return value (Annotation,
@@ -369,6 +378,13 @@ classdef VersoRegistration < handle
             % Exposes the Zarr v3 reader to matlab/tests/tZarr.m.
             arr = readZarrArray(arrayDir);
         end
+
+        function vol = loadAtlasForTesting(atlasName, brainglobeDir)
+            % Resolves (downloading if needed) and loads a BrainGlobe atlas
+            % exactly as image_to_atlas does, without needing a project.
+            [manifestPath, cacheRoot] = resolveAtlasManifest(atlasName, brainglobeDir);
+            vol = loadAtlasVolume(manifestPath, cacheRoot);
+        end
     end
 
     methods (Access = private)
@@ -417,8 +433,9 @@ classdef VersoRegistration < handle
 
         function atlas = getAtlasVolume(obj)
             if isempty(obj.AtlasVol)
-                atlasDir = resolveAtlasDir(obj.AtlasNameVal, obj.AtlasDirOverride);
-                obj.AtlasVol = loadAtlasVolume(atlasDir);
+                [manifestPath, cacheRoot] = resolveAtlasManifest( ...
+                    obj.AtlasNameVal, obj.BrainglobeDirOverride);
+                obj.AtlasVol = loadAtlasVolume(manifestPath, cacheRoot);
             end
             atlas = obj.AtlasVol;
         end
