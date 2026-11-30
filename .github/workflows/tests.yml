@@ -43,3 +43,24 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: uv run pytest tests/gui/
+
+  # The MATLAB mirror of registration.py (matlab/+verso). tParity checks it
+  # against matlab/tests/fixtures/parity.json, which the Python suite
+  # regenerates and verifies, so the two stay numerically in step. The tests use
+  # synthetic atlases: no toolbox and no atlas download needed.
+  matlab:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MATLAB
+        uses: matlab-actions/setup-matlab@v2
+        with:
+          release: R2025b
+
+      - name: MATLAB tests
+        uses: matlab-actions/run-tests@v2
+        with:
+          source-folder: matlab
+          select-by-folder: matlab/tests

@@ -41,6 +41,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from verso.engine.constants import KNOWN_ATLASES
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, enumerate_scenes
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project, Section
@@ -57,14 +58,6 @@ from verso.gui import file_dialogs
 from verso.gui.utils import require
 
 _log = logging.getLogger(__name__)
-
-_KNOWN_ATLASES = [
-    "allen_mouse_25um",
-    "allen_mouse_10um",
-    "allen_mouse_50um",
-    "allen_rat_25um",
-    "kim_mouse_25um",
-]
 
 _IMAGE_FILTER = (
     "Images (" + " ".join(f"*{ext}" for ext in SUPPORTED_IMAGE_EXTENSIONS) + ");;All files (*)"
@@ -257,7 +250,7 @@ class NewProjectDialog(QDialog):
         self._location_edit.textChanged.connect(self._update_path_preview)
 
         self._atlas_combo = QComboBox()
-        self._atlas_combo.addItems(_KNOWN_ATLASES)
+        self._atlas_combo.addItems(KNOWN_ATLASES)
         self._atlas_combo.setEditable(True)
         form.addRow("Atlas:", self._atlas_combo)
 

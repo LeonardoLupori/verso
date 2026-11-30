@@ -38,6 +38,10 @@ come from reviewer reading with file and line references.
 >   (`warping._piecewise_affine`) for the point warps and the overlay remap,
 >   no `[0, 1]` clipping anywhere (#88, also in MATLAB), and one atlas → plane
 >   inverse (`anchoring.project_onto_plane`). Step 4 of the suggested order.
+> - Branch `constants-module`: `engine/constants.py` holds the atlas table,
+>   default atlas, folder names and the fallback working scale;
+>   `tests/fakes.py` holds the shared fake atlas and section builders; CI runs
+>   the MATLAB tests. Step 6 is done except step names and GUI constants.
 > - Branch `engine-create-project`: `engine/project_setup.py`
 >   (`create_project`, `create_project_from_quint`) builds and writes a new
 >   project; New Project and Import only collect input and show progress.
@@ -225,14 +229,24 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 
 ## 4. Hardcoded values
 
-- **Allen 25 µm shape `(528, 320, 456)`:** hardcoded in `quint_io`,
-  `deepslice`, `_elastix_worker` and `navigator`, although the project stores
-  the atlas shape.
-- **Atlas lists:** three separate copies (`_KNOWN_ATLASES`, `_BG_ATLAS_SHAPE`,
-  `startswith("allen_mouse")`).
-- **Model defaults written twice,** in the field and again in `from_dict`:
-  `0.2`, `"#fff500"`, `10`, `"AP"`, and others. The control-point colour
-  default has four different representations (`"#fff500"`, `(255,245,0)`,
+- ~~**Allen 25 µm shape `(528, 320, 456)`:** hardcoded in `quint_io`,
+  `deepslice`, `_elastix_worker` and `navigator`.~~ **Solved (branch
+  `constants-module`):** one `ALLEN_MOUSE_25UM_SHAPE` in `engine/constants.py`.
+  DeepSlice's grid and the elastix prewarm really are Allen 25 µm; the
+  navigator uses it only until `set_atlas` passes the real shape. The QuickNII
+  writers still look the shape up by atlas name rather than reading
+  `project.atlas.shape`, on purpose: the reader can only convert atlases it
+  knows by name, so using the project's shape for other atlases would make
+  export and import disagree.
+- ~~**Atlas lists:** three separate copies (`_KNOWN_ATLASES`, `_BG_ATLAS_SHAPE`,
+  `startswith("allen_mouse")`).~~ **Solved:** `KNOWN_ATLASES`,
+  `KNOWN_ATLAS_SHAPES` / `known_atlas_shape` and `is_allen_mouse` in
+  `engine/constants.py`.
+- ~~**Model defaults written twice,** in the field and again in `from_dict`:
+  `0.2`, `"#fff500"`, `10`, `"AP"`, and others.~~ **Solved:** `Project`,
+  `AtlasRef` and `ChannelSpec.from_dict` read the field defaults; the
+  `working_scale` default is `constants.WORKING_SCALE`. The control-point colour
+  still has four GUI-side representations (`"#fff500"`, `(255,245,0)`,
   `"Yellow"`, `"Orange"`).
 - [#91](https://github.com/LeonardoLupori/verso/issues/91) · **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
   in `section_canvas_panel` therefore shows a coronal plane in sagittal
@@ -246,7 +260,8 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   what sizes the working copy, and the overlay export's own scale is part of
   #71.)
 - **GUI constants scattered across files:** brush limits (7 places), z-values,
-  step names as bare strings, folder names `"thumbnails"`/`"exports"`/`"masks"`.
+  step names as bare strings. ~~Folder names `"thumbnails"`/`"exports"`/`"masks"`.~~
+  **Folder names solved:** `constants.THUMBNAILS_DIRNAME` and friends.
 - **Two timestamp formats:** `%Y-%m-%d_%H%M%S` in the GUI, `%Y%m%d-%H%M%S` in
   quantification.
 - **Channel-axis heuristics disagree:** threshold 4 in one place, 8 in two
@@ -311,14 +326,19 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
     sections are not covered yet.
   - MATLAB never checks that its atlas shape matches the project, and keeps
     sections in JSON order while Python sorts them.
-  - MATLAB tests are not in CI.
+  - ~~MATLAB tests are not in CI.~~ **Solved:** a `matlab` job in
+    `.github/workflows/tests.yml` runs `matlab/tests` on R2025b.
 - **Untested:**
   - `save_controller`, `export_controller`, `job_controller`,
     `quantify_dialog`.
   - `export_section` and `render_section_rgb`.
   - The Python `image_to_atlas` multi-chunk path and its flip handling.
-- **Test helpers duplicated:** `_qapp` ×9, `_fake_atlas` ×4, `_make_section` in
-  about 13 files. `conftest.py` is nearly empty.
+- ~~**Test helpers duplicated:** `_qapp` ×9, `_fake_atlas` ×4, `_make_section` in
+  about 13 files.~~ **Solved:** one session `QApplication` in
+  `tests/gui/conftest.py`; `tests/fakes.py` (`fake_atlas`, `make_section`,
+  `CORONAL_25UM`) replaces six fake-atlas constructions and the section builders
+  of ten files. A few one-line `_section` helpers with positional signatures
+  remain.
 - **TODO/FIXME:** none anywhere in the repo.
 
 ## Suggested order of work
@@ -345,3 +365,5 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
    `engine-create-project`).
 6. **One constants module** (atlas shape from the project, folder names, step
    names, defaults), shared test fixtures, and MATLAB in CI.
+   **Done (branch `constants-module`)** except step names and the GUI constants
+   (brush limits, z-values, control-point colour), which are left for later.

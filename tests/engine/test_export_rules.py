@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from fakes import CORONAL_25UM, make_section
 from verso.engine.export_rules import (
     RULE_FOR,
     RULES,
@@ -20,10 +21,10 @@ from verso.engine.export_rules import (
     section_verdict,
     write_export_info,
 )
-from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
-from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
+from verso.engine.model.alignment import ControlPoint
+from verso.engine.model.project import AtlasRef, Project, Section
 
-_PLANE = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+_PLANE = CORONAL_25UM
 _ALL = frozenset(Step)
 
 
@@ -34,20 +35,13 @@ def _section(
     cps: bool = True,
     mask_path: str | None = None,
 ) -> Section:
-    if saved:
-        alignment = Alignment.from_plane(_PLANE)
-    else:
-        alignment = Alignment()
-        alignment.set_auto_proposal(list(_PLANE), source="series_interpolation")
-    warp = WarpState(control_points=[ControlPoint(1.0, 2.0, 3.0, 4.0)] if cps else [])
-    return Section(
-        id=name,
-        slice_index=1,
-        original_path=f"{name}.tif",
+    return make_section(
+        name,
         thumbnail_path=f"{name}.tif",
-        preprocessing=Preprocessing(slice_mask_path=mask_path),
-        alignment=alignment,
-        warp=warp,
+        mask_path=mask_path,
+        plane=_PLANE,
+        saved=saved,
+        cps=[ControlPoint(1.0, 2.0, 3.0, 4.0)] if cps else [],
     )
 
 

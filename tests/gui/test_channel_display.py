@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from verso.engine.model.project import ChannelSpec, Preprocessing, Section
+from fakes import make_section
+from verso.engine.model.project import ChannelSpec, Section
 from verso.gui.widgets.channel_display import push_channel_display
 
 
@@ -35,13 +36,7 @@ class _FakeCanvas:
 
 
 def _section(flip_h=False, flip_v=False) -> Section:
-    return Section(
-        id="s0",
-        slice_index=0,
-        original_path="s0.png",
-        thumbnail_path="thumbnails/s0.tif",
-        preprocessing=Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v),
-    )
+    return make_section("s0", 0, original_path="s0.png", flip_h=flip_h, flip_v=flip_v)
 
 
 def _channels(n: int):

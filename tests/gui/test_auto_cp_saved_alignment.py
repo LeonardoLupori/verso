@@ -9,26 +9,17 @@ from types import SimpleNamespace
 
 from PyQt6.QtWidgets import QMessageBox
 
-from verso.engine.model.alignment import Alignment
+from fakes import CORONAL_25UM, make_section
 from verso.engine.model.project import AtlasRef, Project, Section
 from verso.gui.controllers import job_controller
 from verso.gui.controllers.job_controller import JobController
 
-_PLANE = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+_PLANE = CORONAL_25UM
 
 
 def _section(sid: str, *, saved: bool) -> Section:
-    if saved:
-        alignment = Alignment.from_plane(_PLANE)
-    else:
-        alignment = Alignment()
-        alignment.set_auto_proposal(list(_PLANE), source="series_interpolation")
-    return Section(
-        id=sid,
-        slice_index=1,
-        original_path=f"{sid}.png",
-        thumbnail_path=f"{sid}.png",
-        alignment=alignment,
+    return make_section(
+        sid, original_path=f"{sid}.png", thumbnail_path=f"{sid}.png", plane=_PLANE, saved=saved
     )
 
 

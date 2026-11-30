@@ -105,12 +105,16 @@ Key points:
 - Type hints on all public functions
 - Docstrings on all public functions (Google style)
 - Dataclasses (or `@dataclass`) for data model types, not dicts
+- Shared constants (atlas table, project folder names) live in
+  `engine/constants.py`; don't hardcode them
 
 ### Testing
 
 - Engine tests go in `tests/engine/` — these must run headless (no display server)
 - GUI tests go in `tests/gui/` — these need a display
-- Use `conftest.py` for shared fixtures (sample projects, test images)
+- Use `conftest.py` for shared fixtures (sample projects, test images); build fake
+  atlases and sections with `tests/fakes.py` (`from fakes import fake_atlas,
+  make_section`) instead of a per-file helper
 - Every engine function gets a unit test before moving on
 
 ### Git

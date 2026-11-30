@@ -9,10 +9,11 @@ anchorings (its helpers read ``annotation.shape`` only).
 import numpy as np
 import pytest
 
+from fakes import fake_atlas, make_section
 from verso.engine.anchoring import anchoring_center, make_atlas_sample_grid, normalized_to_atlas
 from verso.engine.atlas import AtlasVolume
-from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
-from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
+from verso.engine.model.alignment import Alignment, ControlPoint
+from verso.engine.model.project import AtlasRef, Project, Section
 from verso.engine.registration import VersoRegistration
 
 # Fake atlas dimensions (AP, DV, LR) and resolution.
@@ -21,9 +22,7 @@ _RES_UM = 25.0
 
 
 def _fake_atlas() -> AtlasVolume:
-    atlas = object.__new__(AtlasVolume)
-    atlas._annotation = np.zeros((_AP, _DV, _LR), dtype=np.int32)
-    return atlas
+    return fake_atlas(shape=(_AP, _DV, _LR))
 
 
 def _anchoring(position: float, axis: int = 1) -> list[float]:
@@ -42,16 +41,17 @@ def _section(
     full: tuple[int, int] = (96, 64),
     original_path: str | None = None,
 ) -> Section:
-    return Section(
-        id=sid,
-        slice_index=int(position),
-        original_path=original_path or f"{sid}.tif",
+    return make_section(
+        sid,
+        int(position),
+        original_path=original_path,
         thumbnail_path=f"{sid}.ome.tif",
-        resolution_original_wh=full,
-        resolution_thumbnail_wh=work,
-        preprocessing=Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v),
-        alignment=Alignment.from_plane(_anchoring(position, axis)),
-        warp=WarpState(control_points=cps or []),
+        flip_h=flip_h,
+        flip_v=flip_v,
+        plane=_anchoring(position, axis),
+        cps=cps or [],
+        work=work,
+        full=full,
     )
 
 
@@ -311,15 +311,13 @@ def _fake_atlas_full() -> AtlasVolume:
     Two regions split along the LR (x) axis at the midpoint, so warping and
     flipping visibly change which region a given pixel samples.
     """
-    atlas = object.__new__(AtlasVolume)
     ann = np.ones((_AP, _DV, _LR), dtype=np.int32)
     ann[:, :, _LR // 2 :] = 2
-    atlas._annotation = ann
-    atlas._reference = np.arange(_AP * _DV * _LR, dtype=np.float64).reshape(_AP, _DV, _LR)
-    ref_max = float(atlas._reference.max())
-    atlas._reference_scale = 255.0 / ref_max if ref_max > 0 else 1.0
-    atlas._color_dict = {0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0)}
-    return atlas
+    return fake_atlas(
+        ann,
+        reference=np.arange(_AP * _DV * _LR, dtype=np.float64).reshape(_AP, _DV, _LR),
+        color_dict={0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0)},
+    )
 
 
 def _reg_with_fake_volume(sections: list[Section]) -> VersoRegistration:

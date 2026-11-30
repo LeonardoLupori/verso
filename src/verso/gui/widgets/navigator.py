@@ -49,6 +49,7 @@ from verso.engine.anchoring import (
     clamp_rotation_to_max_tilt,
     tilt_plane_about_atlas_axis,
 )
+from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE
 from verso.gui.utils import require
 from verso.gui.widgets.properties._common import colored_icon
 
@@ -648,7 +649,8 @@ class NavigatorPanel(QWidget):
         sep.setStyleSheet("background: #333; border: none;")
         layout.addWidget(sep)
 
-        dims = (528, 320, 456)
+        # Placeholder until set_atlas() passes the real shape.
+        dims = ALLEN_MOUSE_25UM_SHAPE
         self._sag = _SliceView(0, dims)
         self._cor = _SliceView(1, dims)
         self._hor = _SliceView(2, dims)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from fakes import make_section
 from verso.engine.model.alignment import ControlPoint, WarpState
 from verso.engine.model.project import AtlasRef, Project, Section
 from verso.gui.state import AppState
@@ -17,13 +18,7 @@ from verso.gui.views.warp_view import WarpView
 
 
 def _section() -> Section:
-    return Section(
-        id="s0",
-        slice_index=0,
-        original_path="s0.png",
-        thumbnail_path="thumbnails/s0.tif",
-        warp=WarpState(control_points=[]),
-    )
+    return make_section("s0", 0, original_path="s0.png")
 
 
 def _make_warp_mock(section: Section, state: AppState) -> SimpleNamespace:

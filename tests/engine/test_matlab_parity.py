@@ -32,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
+from fakes import fake_atlas
 from verso.engine.anchoring import anchoring_to_vectors
 from verso.engine.atlas import AtlasVolume, _sample_voxel_indices
 from verso.engine.registration import VersoRegistration
@@ -230,9 +231,7 @@ def _reference_cases() -> list[dict]:
     """
     shape = (4, 11, 12)  # (AP, DV, LR): 528 voxels >= 517 values
     reference = (np.arange(np.prod(shape)) % 517).astype(np.uint16).reshape(shape)
-    atlas = object.__new__(AtlasVolume)
-    atlas._reference = reference
-    atlas._reference_scale = 255.0 / float(reference.max())
+    atlas = fake_atlas(reference=reference)
 
     # One point inside each voxel: lr -> floor, ap/dv -> ceil (see
     # _sample_voxel_indices), so lr = i + 0.5, ap = j - 0.5, dv = k - 0.5.
@@ -261,12 +260,11 @@ def _image_atlas() -> AtlasVolume:
     """Fake atlas for whole-image parity: regions change on integer voxel
     boundaries along every axis, and the template spans 0..516."""
     ap, dv, lr = np.meshgrid(np.arange(_AP), np.arange(_DV), np.arange(_LR), indexing="ij")
-    atlas = object.__new__(AtlasVolume)
-    atlas._annotation = _LABEL_TABLE[(lr // 3 + 2 * (dv // 2) + 3 * (ap // 5)) % 7]
-    atlas._reference = (np.arange(_AP * _DV * _LR) % 517).astype(np.uint16).reshape(_AP, _DV, _LR)
-    atlas._reference_scale = 255.0 / float(atlas._reference.max())
-    atlas._color_dict = {int(v): (0, 0, 0) for v in _LABEL_TABLE}
-    return atlas
+    return fake_atlas(
+        _LABEL_TABLE[(lr // 3 + 2 * (dv // 2) + 3 * (ap // 5)) % 7],
+        reference=(np.arange(_AP * _DV * _LR) % 517).astype(np.uint16).reshape(_AP, _DV, _LR),
+        color_dict={int(v): (0, 0, 0) for v in _LABEL_TABLE},
+    )
 
 
 def _image_atlas_payload() -> dict:

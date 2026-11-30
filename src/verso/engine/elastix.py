@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from verso.engine.anchoring import anchoring_to_vectors, atlas_to_normalized
+from verso.engine.constants import is_allen_mouse
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.elastix import ElastixParams
 from verso.engine.preprocessing import morph_mask
@@ -62,7 +63,7 @@ def is_supported_atlas(atlas_name: str) -> bool:
     The curated anchor lines were traced in Allen mouse CCF space, so only Allen
     mouse atlases (any resolution) are supported.
     """
-    return atlas_name.startswith("allen_mouse")
+    return is_allen_mouse(atlas_name)
 
 
 @lru_cache(maxsize=1)

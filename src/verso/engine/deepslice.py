@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from verso.engine.anchoring import is_valid_plane
+from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE
 from verso.engine.frames import flip_array
 from verso.engine.model.project import Project, Section
 
@@ -44,7 +45,7 @@ _DEEPSLICE_INPUT_SIDE = 299
 # :func:`_rescale_anchoring_between_atlases`).  Skipping that rescale placed a
 # 25 µm plane straight into e.g. a 10 µm project, landing it at the wrong depth
 # and 2.5× too small.
-_DEEPSLICE_REFERENCE_SHAPE: tuple[int, int, int] = (528, 320, 456)
+_DEEPSLICE_REFERENCE_SHAPE: tuple[int, int, int] = ALLEN_MOUSE_25UM_SHAPE
 
 
 @dataclass

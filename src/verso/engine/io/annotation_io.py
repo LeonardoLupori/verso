@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from verso.engine.constants import ANNOTATIONS_DIRNAME
 from verso.engine.model.annotation import (
     AREA,
     POINT_SERIES,
@@ -39,7 +40,6 @@ from verso.engine.model.annotation import (
     PointSeries,
 )
 
-_ANNOTATIONS_DIRNAME = "annotations"
 _METADATA_FILENAME = "annotation.json"
 _POINTS_FILENAME = "points.csv"
 _MASKS_DIRNAME = "masks"
@@ -57,7 +57,7 @@ _IMAGE_ALIASES = ("image", "img", "file", "filename", "file_name", "section", "s
 
 def annotations_dir(project_dir: str | Path) -> Path:
     """Return the ``annotations/`` folder for a project directory."""
-    return Path(project_dir) / _ANNOTATIONS_DIRNAME
+    return Path(project_dir) / ANNOTATIONS_DIRNAME
 
 
 def slugify(title: str, fallback: str = "annotation") -> str:

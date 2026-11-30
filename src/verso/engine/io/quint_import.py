@@ -34,6 +34,7 @@ import difflib
 import logging
 from pathlib import Path
 
+from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.io.image_io import (
     compute_working_scale,
     image_dimensions,
@@ -284,7 +285,7 @@ def build_quint_project(
         ValueError: If a section has no resolved image.
     """
     json_path = Path(json_path)
-    thumbnails_dir = Path(project_dir) / "thumbnails"
+    thumbnails_dir = Path(project_dir) / THUMBNAILS_DIRNAME
     raw_sections = _read_slice_entries(json_path)
     original_paths = original_paths or {}
 

@@ -42,6 +42,7 @@ def _prewarm() -> None:
     try:
         import numpy as np
 
+        from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE
         from verso.engine.elastix import auto_control_points
         from verso.engine.model.elastix import ElastixParams
 
@@ -53,7 +54,7 @@ def _prewarm() -> None:
             img,
             img,
             anchoring,
-            (528, 320, 456),
+            ALLEN_MOUSE_25UM_SHAPE,
             params=ElastixParams(n_resolutions=1, max_iterations=5, n_samples=128),
         )
     except Exception:

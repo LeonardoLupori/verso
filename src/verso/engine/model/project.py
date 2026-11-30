@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from verso.engine.constants import WORKING_SCALE
 from verso.engine.export_rules import ExportRules
 from verso.engine.model.alignment import Alignment, WarpState
 from verso.engine.model.elastix import ElastixParams
@@ -31,6 +32,15 @@ SLICING_ORIENTATION_TO_AXIS: dict[str, str] = {
 AXIS_TO_SLICING_ORIENTATION: dict[str, str] = {v: k for k, v in SLICING_ORIENTATION_TO_AXIS.items()}
 
 
+def _default(cls: type, name: str) -> Any:
+    """Return the declared default of dataclass field ``name`` of ``cls``.
+
+    ``from_dict`` methods use this for keys missing from older project files, so
+    each default is written once, on the field.
+    """
+    return cls.__dataclass_fields__[name].default
+
+
 @dataclass
 class AtlasRef:
     """Reference to a brainglobe atlas.
@@ -55,8 +65,8 @@ class AtlasRef:
         raw_shape = d.get("shape") or (0, 0, 0)
         return cls(
             name=d["name"],
-            source=d.get("source", "brainglobe"),
-            resolution_um=float(d.get("resolution_um", 0.0)),
+            source=d.get("source", _default(cls, "source")),
+            resolution_um=float(d.get("resolution_um", _default(cls, "resolution_um"))),
             shape=(int(raw_shape[0]), int(raw_shape[1]), int(raw_shape[2])),
         )
 
@@ -76,13 +86,13 @@ class ChannelSpec:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ChannelSpec:
-        color = d.get("color", [255, 255, 255])
+        color = d.get("color", _default(cls, "color"))
         return cls(
             name=d["name"],
             color=(int(color[0]), int(color[1]), int(color[2])),
-            scale=float(d.get("scale", 1.0)),
-            gamma=float(d.get("gamma", 1.0)),
-            visible=bool(d.get("visible", True)),
+            scale=float(d.get("scale", _default(cls, "scale"))),
+            gamma=float(d.get("gamma", _default(cls, "gamma"))),
+            visible=bool(d.get("visible", _default(cls, "visible"))),
         )
 
 
@@ -209,7 +219,7 @@ class Project:
     cp_color: str = "#fff500"
     interpolation_axis: str = "AP"
     # Derived once at import from the largest image (see compute_working_scale);
-    working_scale: float = 0.2
+    working_scale: float = WORKING_SCALE
     # Per-project parameters for automatic elastix control-point generation.
     # None means "use the built-in ElastixParams defaults" until edited.
     elastix_params: ElastixParams | None = None
@@ -257,9 +267,9 @@ class Project:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Project:
-        cp_color = str(d.get("cp_color", "#fff500"))
-        raw_axis = str(d.get("interpolation_axis", "AP")).upper()
-        interpolation_axis = raw_axis if raw_axis in AXIS_NAME_TO_INDEX else "AP"
+        default_axis = _default(cls, "interpolation_axis")
+        raw_axis = str(d.get("interpolation_axis", default_axis)).upper()
+        interpolation_axis = raw_axis if raw_axis in AXIS_NAME_TO_INDEX else default_axis
         raw_elastix = d.get("elastix_params")
         elastix_params = ElastixParams.from_dict(raw_elastix) if raw_elastix else None
         project = cls(
@@ -267,11 +277,11 @@ class Project:
             atlas=AtlasRef.from_dict(d["atlas"]),
             sections=[Section.from_dict(s) for s in d.get("sections", [])],
             channels=[ChannelSpec.from_dict(c) for c in d.get("channels", [])],
-            cp_size=int(d.get("cp_size", 10)),
-            cp_shape=str(d.get("cp_shape", "Circle")),
-            cp_color=cp_color,
+            cp_size=int(d.get("cp_size", _default(cls, "cp_size"))),
+            cp_shape=str(d.get("cp_shape", _default(cls, "cp_shape"))),
+            cp_color=str(d.get("cp_color", _default(cls, "cp_color"))),
             interpolation_axis=interpolation_axis,
-            working_scale=float(d.get("working_scale", 0.2)),
+            working_scale=float(d.get("working_scale", _default(cls, "working_scale"))),
             elastix_params=elastix_params,
             export_rules=ExportRules.from_dict(d.get("export_rules", {})),
             dialog_prefs=DialogPrefs.from_dict(d.get("dialog_prefs", {})),

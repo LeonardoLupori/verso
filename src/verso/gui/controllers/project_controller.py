@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, cast
 
 from PyQt6.QtWidgets import QMessageBox
 
+from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.model.alignment import AlignmentStatus
 from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
@@ -592,7 +593,7 @@ class ProjectController:
         if not paths:
             return
 
-        thumbnails_dir = project_path.parent / "thumbnails"
+        thumbnails_dir = project_path.parent / THUMBNAILS_DIRNAME
         thumbnails_dir.mkdir(parents=True, exist_ok=True)
         new_sections, skipped = make_added_sections(project.sections, paths, thumbnails_dir)
 

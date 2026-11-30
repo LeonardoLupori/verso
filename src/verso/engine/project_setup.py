@@ -26,6 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.io.annotation_io import slugify
 from verso.engine.io.image_io import (
     compute_working_scale,
@@ -306,7 +307,7 @@ def create_project(
         ((str(p), int(scene), int(idx)) for p, scene, idx in images),
         key=lambda e: (e[2], natural_name_key(e[0]), e[1]),
     )
-    thumbnails = folder / "thumbnails"
+    thumbnails = folder / THUMBNAILS_DIRNAME
     sections = [
         Section(
             id=f"s{i + 1:03d}",
