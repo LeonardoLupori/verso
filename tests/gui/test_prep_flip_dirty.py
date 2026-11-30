@@ -11,19 +11,14 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from fakes import make_section
 from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
 from verso.gui.state import AppState
 from verso.gui.views.prep_view import PrepView
 
 
 def _section() -> Section:
-    return Section(
-        id="s0",
-        slice_index=0,
-        original_path="s0.png",
-        thumbnail_path="thumbnails/s0.tif",
-        preprocessing=Preprocessing(),
-    )
+    return make_section("s0", 0, original_path="s0.png")
 
 
 def _make_prep_mock(section: Section, state: AppState) -> SimpleNamespace:

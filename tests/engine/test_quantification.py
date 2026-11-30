@@ -8,12 +8,12 @@ without downloading an atlas.
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import tifffile
 
+from fakes import fake_atlas
 from verso.engine.atlas import AtlasVolume
 from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io.annotation_io import save_annotations
@@ -65,13 +65,11 @@ _STRUCTURES = {
 
 
 def _fake_atlas() -> AtlasVolume:
-    atlas = object.__new__(AtlasVolume)
     ann = np.zeros((_AP, _DV, _LR), dtype=np.int32)
     # Paint a coronal-ish partition: left LR half = 10, right half = 20, a strip = 0.
     ann[:, :, :4] = 10
     ann[:, :, 4:] = 20
     ann[:, 0, :] = 0  # a background strip (spans all LR → straddles both hemispheres)
-    atlas._annotation = ann
     # Hemisphere volume, matching the real brainglobe Allen "asr" orientation: the
     # LOW-LR half (index < 4) is brainglobe's RIGHT value (2), the HIGH-LR half is
     # its LEFT value (1) — i.e. brainglobe's raw values run opposite to VERSO's
@@ -79,11 +77,8 @@ def _fake_atlas() -> AtlasVolume:
     # low-LR region 10 sits on brainglobe-right (reported user-facing as 'l', the
     # screen-left side) and the high-LR region 20 on brainglobe-left (user 'r').
     hemi_row = np.where(np.arange(_LR) < _LR // 2, 2, 1).astype(np.uint8)
-    atlas._hemispheres = np.broadcast_to(hemi_row, (_AP, _DV, _LR)).copy()
-    atlas._left_val = 1
-    atlas._right_val = 2
-    atlas._bg = SimpleNamespace(structures=_STRUCTURES)
-    return atlas
+    hemispheres = np.broadcast_to(hemi_row, (_AP, _DV, _LR)).copy()
+    return fake_atlas(ann, hemispheres=hemispheres, structures=_STRUCTURES)
 
 
 def _anchoring(position: float) -> list[float]:

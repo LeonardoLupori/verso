@@ -7,28 +7,26 @@ from types import SimpleNamespace
 import pytest
 from PyQt6.QtWidgets import QGroupBox
 
+from fakes import CORONAL_25UM, make_section
 from verso.engine.export_rules import RULES, ExportRules, Step
-from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
-from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
+from verso.engine.model.alignment import ControlPoint
+from verso.engine.model.project import AtlasRef, Project, Section
 from verso.engine.quantification import QUANTIFY_USES
 from verso.gui.controllers.export_controller import ExportController
 from verso.gui.dialogs import export_rules as rules_ui
 from verso.gui.dialogs.export_rules import ExportRulesDialog, RulesSummary
 from verso.gui.views.overview_view import _ICON_ROLE, _ready_cell
 
-_PLANE = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+_PLANE = CORONAL_25UM
 
 
 def _section(sid: str, *, saved: bool = True, cps: bool = True, mask: bool = True) -> Section:
-    alignment = Alignment.from_plane(_PLANE) if saved else Alignment()
-    return Section(
-        id=sid,
-        slice_index=1,
-        original_path=f"{sid}.tif",
+    return make_section(
+        sid,
         thumbnail_path=f"{sid}.tif",
-        preprocessing=Preprocessing(slice_mask_path=f"{sid}-mask.png" if mask else None),
-        alignment=alignment,
-        warp=WarpState(control_points=[ControlPoint(1.0, 2.0, 3.0, 4.0)] if cps else []),
+        mask_path=f"{sid}-mask.png" if mask else None,
+        plane=_PLANE if saved else None,
+        cps=[ControlPoint(1.0, 2.0, 3.0, 4.0)] if cps else [],
     )
 
 

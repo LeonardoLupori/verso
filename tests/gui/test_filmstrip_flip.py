@@ -10,18 +10,13 @@ from __future__ import annotations
 import numpy as np
 from PyQt6.QtGui import QImage, QPixmap
 
-from verso.engine.model.project import Preprocessing, Section
+from fakes import make_section
+from verso.engine.model.project import Section
 from verso.gui.widgets.filmstrip import Filmstrip
 
 
 def _section(sid: str, flip_h: bool = False, flip_v: bool = False) -> Section:
-    return Section(
-        id=sid,
-        slice_index=0,
-        original_path=f"{sid}.png",
-        thumbnail_path=f"thumbnails/{sid}.tif",
-        preprocessing=Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v),
-    )
+    return make_section(sid, 0, original_path=f"{sid}.png", flip_h=flip_h, flip_v=flip_v)
 
 
 def _asymmetric_pixmap() -> QPixmap:

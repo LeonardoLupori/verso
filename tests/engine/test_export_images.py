@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from scipy import ndimage
 
+from fakes import CORONAL_25UM, make_section
 from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io import export_images
 from verso.engine.io.export_images import (
@@ -15,8 +16,8 @@ from verso.engine.io.export_images import (
     export_images_with_overlay,
     render_overlay_rgba,
 )
-from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
-from verso.engine.model.project import Preprocessing, Section
+from verso.engine.model.alignment import ControlPoint
+from verso.engine.model.project import Section
 
 
 class _StubAtlas:
@@ -44,15 +45,13 @@ class _StubAtlas:
 
 def _make_section(*, flip_h: bool = False, flip_v: bool = False) -> Section:
     """Section anchored to the atlas with a single off-centre control point."""
-    anchoring = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
-    return Section(
-        id="s1",
-        slice_index=1,
+    return make_section(
         original_path="img.tif",
         thumbnail_path="thumb.png",
-        preprocessing=Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v),
-        alignment=Alignment.from_plane(anchoring),
-        warp=WarpState(control_points=[ControlPoint(60.0, 45.0, 110.0, 67.5)]),
+        flip_h=flip_h,
+        flip_v=flip_v,
+        plane=CORONAL_25UM,
+        cps=[ControlPoint(60.0, 45.0, 110.0, 67.5)],
     )
 
 

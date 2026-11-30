@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from fakes import fake_atlas, make_section
 from verso.engine.atlas import AtlasVolume
 from verso.engine.export_rules import ExportRules, ExportStopped, Step
 from verso.engine.io import export_stack
@@ -30,19 +31,16 @@ from verso.engine.io.export_stack import (
     stack_uses,
     write_aligned_stack,
 )
-from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
-from verso.engine.model.project import Preprocessing, Section
+from verso.engine.model.alignment import Alignment, ControlPoint
+from verso.engine.model.project import Section
 from verso.engine.preprocessing import save_mask
 
 # Fake atlas dimensions (AP, DV, LR) — small so grids are cheap to reason about.
 _AP, _DV, _LR = 8, 6, 10
 
 
-def _fake_atlas(ap: int = _AP, dv: int = _DV, lr: int = _LR) -> AtlasVolume:
-    """An AtlasVolume whose canonical-plane helpers work without brainglobe."""
-    atlas = object.__new__(AtlasVolume)
-    atlas._annotation = np.zeros((ap, dv, lr), dtype=np.int32)
-    return atlas
+def _fake_atlas() -> AtlasVolume:
+    return fake_atlas(shape=(_AP, _DV, _LR))
 
 
 def _canonical_section(
@@ -57,17 +55,16 @@ def _canonical_section(
     slice_index: int = 1,
 ) -> Section:
     """Section whose anchoring *is* the canonical plane → identity inverse-affine."""
-    anchoring = atlas.canonical_plane_anchoring(position, axis)
-    return Section(
-        id="s1",
-        slice_index=slice_index,
+    return make_section(
+        "s1",
+        slice_index,
         original_path="img.tif",
         thumbnail_path="thumb.png",
-        preprocessing=Preprocessing(
-            flip_horizontal=flip_h, flip_vertical=flip_v, slice_mask_path=mask_path
-        ),
-        alignment=Alignment.from_plane(anchoring),
-        warp=WarpState(control_points=cps or []),
+        flip_h=flip_h,
+        flip_v=flip_v,
+        mask_path=mask_path,
+        plane=atlas.canonical_plane_anchoring(position, axis),
+        cps=cps or [],
     )
 
 
