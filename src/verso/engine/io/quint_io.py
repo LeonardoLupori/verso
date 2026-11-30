@@ -256,8 +256,9 @@ def read_quint_document(path: Path) -> dict[str, Any]:
 # ``stored_anchoring``; markers are the stored control points as-is. No flip is
 # applied to either, so save → load is an identity round-trip regardless of a
 # section's flip flag.
-# Horizontal/vertical flips are represented outside the alignment (e.g. baked
-# into the exported images), never by mirroring the saved coordinates.
+# Horizontal/vertical flips are represented outside the alignment: they are baked
+# into the exported PNGs (``write_section_pngs``), never by mirroring the saved
+# coordinates.
 
 
 def load_quicknii(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
@@ -439,21 +440,23 @@ def write_section_pngs(
 ) -> None:
     """Write RGB PNG copies of each section's working image into *output_dir*.
 
-    Only sections whose PNG is not already present are written.  Uses the
-    project channel specs to composite multichannel images to RGB.
+    Each PNG is written in the displayed frame (the section's Prep flips
+    applied), the frame the exported anchoring and markers live in, and uses
+    the project channel specs to composite multichannel images to RGB. PNGs
+    already in *output_dir* are overwritten, so a re-export picks up flip and
+    channel changes.
 
     Args:
         project: VERSO project whose sections will be exported.
         output_dir: Folder that will receive the PNG files.
-        on_progress: Called as ``(done, total, image_name)`` before each section
-            (including ones skipped as already present), for driving a progress
-            bar. Optional.
+        on_progress: Called as ``(done, total, image_name)`` before each section,
+            for driving a progress bar. Optional.
     """
     import numpy as np
     from PIL import Image
 
     from verso.engine.io.image_io import ensure_working_copy
-    from verso.engine.preprocessing import composite_channels
+    from verso.engine.preprocessing import apply_flip, composite_channels
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -463,11 +466,10 @@ def write_section_pngs(
         if on_progress is not None:
             on_progress(done, total, png_path.name)
         png_path.parent.mkdir(parents=True, exist_ok=True)
-        if png_path.exists():
-            continue
         img = ensure_working_copy(section, project.working_scale)
         if img is None:
             continue
+        img = apply_flip(img, section.preprocessing)
         if project.channels:
             rgb = composite_channels(img, project.channels)
         else:

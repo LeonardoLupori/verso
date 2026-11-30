@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import sys
 import types
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -20,9 +22,9 @@ from verso.engine.elastix import (
     is_supported_atlas,
     load_anchor_lines,
 )
-from verso.engine.model.alignment import ControlPoint
+from verso.engine.model.alignment import Alignment, ControlPoint
 from verso.engine.model.elastix import ElastixParams
-from verso.engine.model.project import AtlasRef, Project
+from verso.engine.model.project import AtlasRef, Preprocessing, Project
 
 # A centered coronal plane for the 25 µm Allen atlas (shape AP=528, DV=320, LR=456):
 # origin at mid-AP, u spans the full ML width, v spans the full DV height.
@@ -328,3 +330,44 @@ def test_prepare_registration_inputs_refuses_proposals_and_unsaved_plane_edits()
         "proposal.tif: no saved alignment",
         "edited.tif: the alignment has unsaved edits; save or discard them",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Flipped sections (issue #73)
+# ---------------------------------------------------------------------------
+
+
+class _FakeAtlas:
+    def slice_reference(self, anchoring, w, h):
+        return np.zeros((h, w, 3), dtype=np.uint8)
+
+
+def test_prepare_registration_inputs_uses_displayed_frame(monkeypatch, tmp_path: Path):
+    """Elastix registers the flipped image and mask, the frame the template is in."""
+    from verso.engine import elastix
+    from verso.engine.io import image_io
+    from verso.engine.preprocessing import save_mask
+
+    image = np.zeros((4, 6, 1), dtype=np.uint8)
+    image[0, 0, 0] = 200  # top-left on disk
+    mask = np.zeros((4, 6), dtype=bool)
+    mask[0, 0] = True
+    mask_path = tmp_path / "m.png"
+    save_mask(mask, mask_path)
+    monkeypatch.setattr(image_io, "ensure_working_copy", lambda section, scale: image)
+
+    section = SimpleNamespace(
+        id="s",
+        original_path="/tmp/s.tif",
+        alignment=Alignment.from_plane(_CORONAL_25UM),
+        preprocessing=Preprocessing(
+            flip_horizontal=True, flip_vertical=True, slice_mask_path=str(mask_path)
+        ),
+        warp=SimpleNamespace(control_points=[]),
+    )
+    inputs, errors = elastix.prepare_registration_inputs([section], _FakeAtlas(), 1.0)
+
+    assert errors == []
+    assert inputs[0]["section"][3, 5, 0] == 200  # bottom-right once displayed
+    assert inputs[0]["section"][0, 0, 0] == 0
+    assert inputs[0]["mask"][3, 5] and not inputs[0]["mask"][0, 0]

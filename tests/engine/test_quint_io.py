@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import numpy as np
+
 from verso.engine.io.quint_io import (
     _control_points_to_markers,
     _markers_to_control_points,
@@ -17,7 +19,7 @@ from verso.engine.io.quint_io import (
     save_visualign,
 )
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
 
 # Native QuickNII/VisuAlign format uses "slices" key.
 # Anchoring values here are in QuickNII convention (component 1 = AP, 0 = posterior).
@@ -515,3 +517,43 @@ def test_visualign_save_load_round_trip(tmp_path: Path):
             assert abs(cp_orig.src_y - cp_rel.src_y) < 1e-4
             assert abs(cp_orig.dst_x - cp_rel.dst_x) < 1e-4
             assert abs(cp_orig.dst_y - cp_rel.dst_y) < 1e-4
+
+
+# --- QuickNII/VisuAlign PNGs (issue #74) ------------------------------------
+
+
+def _png_project(tmp_path: Path, flip_h: bool):
+
+    section = Section(
+        id="s",
+        slice_index=1,
+        original_path=str(tmp_path / "slice.tif"),
+        thumbnail_path=str(tmp_path / "thumbnails" / "slice.ome.tif"),
+        preprocessing=Preprocessing(flip_horizontal=flip_h),
+    )
+    atlas = AtlasRef(name="allen_mouse_25um")
+    return Project(name="p", atlas=atlas, sections=[section], working_scale=1.0)
+
+
+def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
+    from PIL import Image
+
+    from verso.engine.io import image_io
+    from verso.engine.io.quint_io import _export_image_filename, write_section_pngs
+
+    image = np.zeros((3, 5), dtype=np.uint8)
+    image[1, 0] = 255  # left edge on disk
+    monkeypatch.setattr(image_io, "ensure_working_copy", lambda section, scale: image)
+    out = tmp_path / "export"
+
+    project = _png_project(tmp_path, flip_h=False)
+    write_section_pngs(project, out)
+    png = out / _export_image_filename(project.sections[0])
+    assert np.asarray(Image.open(png))[1, 0, 0] == 255
+
+    # Flip, export again into the same folder: the stale PNG is replaced.
+    project.sections[0].preprocessing.flip_horizontal = True
+    write_section_pngs(project, out)
+    rgb = np.asarray(Image.open(png))
+    assert rgb[1, 4, 0] == 255
+    assert rgb[1, 0, 0] == 0

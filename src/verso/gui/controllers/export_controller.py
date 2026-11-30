@@ -87,7 +87,11 @@ class ExportController:
         self._maybe_create_pngs(path)
 
     def _maybe_create_pngs(self, export_path: str) -> None:
-        """Offer to create PNG copies if any are missing next to the export."""
+        """Offer to write the PNG copies QuickNII/VisuAlign read next to the export.
+
+        Existing PNGs may predate a flip or channel change, so the offer is made
+        even when none is missing, and writing replaces them.
+        """
         project = self._state.project
         if project is None:
             return
@@ -97,15 +101,27 @@ class ExportController:
         missing = [
             s for s in project.sections if not (out_dir / _export_image_filename(s)).exists()
         ]
-        if not missing:
-            return
+        total = len(project.sections)
+        if missing:
+            title = "PNG images required"
+            text = (
+                f"QuickNII and VisuAlign require PNG image files.\n\n"
+                f"{len(missing)} of {total} section images are not present as PNG "
+                f"in the export folder.\n\n"
+                f"Create PNG copies now? Existing copies are replaced."
+            )
+        else:
+            title = "Update PNG images"
+            text = (
+                f"PNG copies of all {total} section images are already in the "
+                f"export folder. They may be out of date if flips or channel "
+                f"settings changed since they were written.\n\n"
+                f"Replace them with fresh copies?"
+            )
         reply = QMessageBox.question(
             self._window,
-            "PNG images required",
-            f"QuickNII and VisuAlign require PNG image files.\n\n"
-            f"{len(missing)} of {len(project.sections)} section images are not "
-            f"present as PNG in the export folder.\n\n"
-            f"Create PNG copies now?",
+            title,
+            text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:

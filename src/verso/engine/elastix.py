@@ -342,6 +342,9 @@ def prepare_registration_inputs(
 
     Loads each section's working image, slices the atlas template at its saved
     anchoring, loads its tissue mask, and collects its manual control points.
+    The image and mask are mirrored into the displayed frame (the section's
+    Prep flips), the frame the anchoring and control points live in, so the
+    registration and the control points it returns are in display space.
     Sections without a saved alignment, or whose alignment was edited since it
     was saved, are reported as errors and skipped.
     This is the *non-itk* preparation step: it is safe to run in a host worker
@@ -358,7 +361,7 @@ def prepare_registration_inputs(
     Per-section failures are collected rather than raised.
     """
     from verso.engine.io.image_io import ensure_working_copy
-    from verso.engine.preprocessing import load_mask
+    from verso.engine.preprocessing import apply_flip, load_mask
 
     inputs: list[dict] = []
     errors: list[str] = []
@@ -378,12 +381,13 @@ def prepare_registration_inputs(
             if image is None:
                 errors.append(f"{name}: no readable image")
                 continue
+            image = apply_flip(image, section.preprocessing)
             h, w = image.shape[:2]
             template = atlas.slice_reference(anchoring, w, h)
             mask = None
             mask_path = section.preprocessing.slice_mask_path
             if mask_path and Path(mask_path).exists():
-                mask = load_mask(mask_path, (h, w))
+                mask = apply_flip(load_mask(mask_path, (h, w)), section.preprocessing)
             inputs.append(
                 {
                     "id": section.id,
