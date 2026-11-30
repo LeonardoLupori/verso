@@ -124,6 +124,14 @@ def test_unsaved_plane_edits_always_stop():
     assert section_verdict(section, rules, _ALL, has_mask=True).unsaved_plane_edits
 
 
+def test_unsaved_plane_edits_still_report_the_missing_steps():
+    section = _section("a", cps=False)
+    section.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
+    verdict = section_verdict(section, ExportRules(), _ALL, has_mask=True)
+    assert verdict.unsaved_plane_edits
+    assert verdict.stops == (Step.CONTROL_POINTS,)
+
+
 # --- check_sections ----------------------------------------------------------
 
 

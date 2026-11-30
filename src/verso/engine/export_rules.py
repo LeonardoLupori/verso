@@ -166,7 +166,7 @@ class SectionVerdict:
 
     stops: tuple[Step, ...] = ()  # missing steps whose rule is "stop"
     fallbacks: tuple[Step, ...] = ()  # missing steps handled by the rule's fallback
-    unsaved_plane_edits: bool = False
+    unsaved_plane_edits: bool = False  # always stops, until the edits are saved or discarded
 
     @property
     def stops_export(self) -> bool:
@@ -184,20 +184,23 @@ def section_verdict(
 
     No disk access: ``has_mask`` says whether the slice-mask file exists (see
     :func:`has_slice_mask`). A section without a saved alignment is judged on
-    that alone — its other steps don't matter if it isn't used.
+    that alone — its other steps don't matter if it isn't used. Unsaved edits to
+    a saved alignment are flagged on their own: saving or discarding them leaves
+    the missing steps unchanged.
     """
     uses = set(uses)
     alignment = section.alignment
+    unsaved = False
     if Step.ALIGNMENT in uses and not alignment.is_registered:
         missing = [Step.ALIGNMENT]
-    elif alignment.has_unsaved_plane_edits:
-        return SectionVerdict(unsaved_plane_edits=True)
     else:
+        unsaved = alignment.has_unsaved_plane_edits
         present = {Step.CONTROL_POINTS: bool(section.warp.control_points), Step.MASK: has_mask}
         missing = [step for step, ok in present.items() if step in uses and not ok]
     return SectionVerdict(
         stops=tuple(step for step in missing if rules.stops(step)),
         fallbacks=tuple(step for step in missing if not rules.stops(step)),
+        unsaved_plane_edits=unsaved,
     )
 
 

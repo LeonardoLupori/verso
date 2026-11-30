@@ -14,7 +14,7 @@ from verso.engine.quantification import QUANTIFY_USES
 from verso.gui.controllers.export_controller import ExportController
 from verso.gui.dialogs import export_rules as rules_ui
 from verso.gui.dialogs.export_rules import ExportRulesDialog, RulesSummary
-from verso.gui.views.overview_view import _ready_cell
+from verso.gui.views.overview_view import _ICON_ROLE, _ready_cell
 
 _PLANE = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
 
@@ -137,36 +137,47 @@ def test_overview_shows_a_ready_column_that_follows_the_rules(_qapp):
     view.show()
     view.load_project(project)
 
-    def ready_texts():
-        return [view._table.item(row, _COL_READY).text() for row in range(2)]
+    def ready_icons():
+        return [view._table.item(row, _COL_READY).data(_ICON_ROLE) for row in range(2)]
 
     assert view._table.horizontalHeaderItem(_COL_READY).text() == "Ready"
-    assert ready_texts() == ["Ready", "Stops export"]
+    assert ready_icons() == ["check.svg", "x.svg"]
 
     project.export_rules = ExportRules(no_alignment="skip")
     view.refresh()
-    assert ready_texts() == ["Ready", "Skipped"]
+    assert ready_icons() == ["check.svg", "minus.svg"]
+    # An icon column, as narrow as the other status columns.
+    assert view._table.item(0, _COL_READY).text() == ""
+    view.grab()  # paints every icon through the delegate
     view.close()
 
 
 @pytest.mark.parametrize(
-    ("section", "rules", "text"),
+    ("section", "rules", "icon", "tip"),
     [
-        (_section("a"), ExportRules(), "Ready"),
-        (_section("a", cps=False), ExportRules(), "Stops export"),
-        (_section("a", saved=False), ExportRules(no_alignment="skip"), "Skipped"),
+        (_section("a"), ExportRules(), "check.svg", "every step"),
+        (_section("a", cps=False), ExportRules(), "x.svg", "no warp control points"),
+        (_section("a", saved=False), ExportRules(no_alignment="skip"), "minus.svg", "left out"),
         (
             _section("a", cps=False, mask=False),
             ExportRules(no_control_points="alignment_only", no_mask="whole_image"),
-            "Alignment only, whole image",
+            "triangle-alert.svg",
+            "no warp control points → use the alignment only (no warp)\n"
+            "no slice mask → use the whole image",
         ),
     ],
 )
-def test_ready_cell_follows_the_export_verdict(section, rules, text):
-    assert _ready_cell(section, rules)[0] == text
+def test_ready_cell_follows_the_export_verdict(section, rules, icon, tip):
+    cell_icon, _color, tooltip = _ready_cell(section, rules)
+    assert cell_icon == icon
+    assert tip in tooltip.lower()
 
 
-def test_ready_cell_flags_unsaved_alignment_edits():
-    section = _section("a")
+def test_ready_cell_ignores_unsaved_alignment_edits():
+    """The Align dot shows unsaved edits; saving or discarding them keeps this icon."""
+    section = _section("a", cps=False)
     section.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
-    assert _ready_cell(section, ExportRules())[0] == "Unsaved"
+    assert _ready_cell(section, ExportRules())[0] == "x.svg"
+    assert _ready_cell(section, ExportRules(no_control_points="alignment_only"))[0] == (
+        "triangle-alert.svg"
+    )
