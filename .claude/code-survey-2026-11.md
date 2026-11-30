@@ -38,6 +38,11 @@ come from reviewer reading with file and line references.
 >   (`warping._piecewise_affine`) for the point warps and the overlay remap,
 >   no `[0, 1]` clipping anywhere (#88, also in MATLAB), and one atlas → plane
 >   inverse (`anchoring.project_onto_plane`). Step 4 of the suggested order.
+> - Branch `engine-create-project`: `engine/project_setup.py`
+>   (`create_project`, `create_project_from_quint`) builds and writes a new
+>   project; New Project and Import only collect input and show progress.
+>   Channel seeding, slugify and the natural-sort key have one copy each.
+>   Step 5 is done.
 > - Dead-code cleanup (`8a938ab`, `45c24da`, `246dde9`, `34a2d6a`): the quint_io
 >   copy of the anchoring flip helpers and `ExportStackOptions.all_sections`.
 >
@@ -187,8 +192,10 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 - [#80](https://github.com/LeonardoLupori/verso/issues/80) · `-scene{NN}` naming is coded three times. Three places ignore
   `scene_index`, so sections from one multi-scene CZI can overwrite each
   other's output files.
-- `slugify` and the natural-sort key are copied into the GUI. The "slices or
-  sections" JSON parsing appears four times.
+- ~~`slugify` and the natural-sort key are copied into the GUI.~~ **Solved
+  (branch `engine-create-project`):** `project_setup.slugify_project_name` wraps
+  `annotation_io.slugify`; the GUI uses `sections.natural_name_key`. The "slices
+  or sections" JSON parsing still appears four times.
 
 **Inside quantification:**
 
@@ -209,9 +216,12 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   **Solved (`34a2d6a`):** `export_aligned_stack` and the new
   `export_images_with_overlay` own their loops (progress, cancel, per-section
   errors); the controller only runs them.
-- New Project and Import each build the project themselves.
-- Channel seeding appears three times, and there are three hand-built progress
-  dialogs.
+- ~~New Project and Import each build the project themselves.~~ **Solved
+  (branch `engine-create-project`):** both call `engine/project_setup.py`
+  (`create_project`, `create_project_from_quint`).
+- ~~Channel seeding appears three times~~ (**solved:** `project_setup.seed_channels`).
+  There are still three hand-built progress dialogs (export controller, jobs,
+  `ThumbnailProgress` in the New Project dialog).
 
 ## 4. Hardcoded values
 
@@ -330,7 +340,8 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
    parity fixture regenerated.
 5. **Engine batch functions with progress and cancel** (overlay export, aligned
    stack, `create_project`), so the GUI makes exactly the calls a script makes.
-   **Partly done (`34a2d6a`):** overlay export and aligned stack; `create_project`
-   is still open.
+   **Done:** overlay export and aligned stack (`34a2d6a`); `create_project` and
+   `create_project_from_quint` in `engine/project_setup.py` (branch
+   `engine-create-project`).
 6. **One constants module** (atlas shape from the project, folder names, step
    names, defaults), shared test fixtures, and MATLAB in CI.

@@ -56,6 +56,9 @@ _EXPORTS = {
     # io.quint_import
     "build_quint_project": "verso.engine.io.quint_import",
     "match_registration_images": "verso.engine.io.quint_import",
+    # project_setup
+    "create_project": "verso.engine.project_setup",
+    "create_project_from_quint": "verso.engine.project_setup",
     # io.quint_io
     "load_deepslice": "verso.engine.io.quint_io",
     "load_quicknii": "verso.engine.io.quint_io",
@@ -127,6 +130,8 @@ __all__ = [
     "annotation_images",
     "annotations_dir",
     "build_quint_project",
+    "create_project",
+    "create_project_from_quint",
     "export_aligned_stack",
     "export_images_with_overlay",
     "export_section",
@@ -216,6 +221,7 @@ if TYPE_CHECKING:
         Project,
         Section,
     )
+    from verso.engine.project_setup import create_project, create_project_from_quint
     from verso.engine.quantification import (
         QuantificationError,
         QuantifyOptions,

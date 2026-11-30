@@ -22,7 +22,7 @@ from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
 from verso.engine.model.project import Section
 
 
-def _natural_name_key(path: str) -> list[object]:
+def natural_name_key(path: str) -> list[object]:
     """Order filenames with embedded numbers numerically (``s2`` before ``s10``)."""
     stem = Path(path).stem
     return [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", stem)]
@@ -121,7 +121,7 @@ def make_added_sections(
     if not kept:
         return [], skipped
 
-    kept.sort(key=lambda e: (_natural_name_key(e[0]), e[1]))
+    kept.sort(key=lambda e: (natural_name_key(e[0]), e[1]))
     base_index = max((s.slice_index for s in existing_sections), default=0)
     new_ids = next_section_ids([s.id for s in existing_sections], len(kept))
 

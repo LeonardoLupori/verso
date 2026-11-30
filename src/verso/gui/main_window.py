@@ -474,27 +474,9 @@ class MainWindow(QMainWindow):
 
     def _seed_channels_from_first_section(self, project) -> None:
         """Populate project.channels when loading an old project that lacks them."""
-        from pathlib import Path
+        from verso.engine.project_setup import seed_channels
 
-        from verso.engine.io.image_io import probe_channels
-        from verso.gui.dialogs.new_project import _default_channel_specs
-
-        for section in project.sections:
-            # Prefer the canonical thumbnail (fast metadata read); fall back to original.
-            candidates = [
-                Path(section.thumbnail_path) if section.thumbnail_path else None,
-                Path(section.original_path),
-            ]
-            for probe_path in candidates:
-                if probe_path and probe_path.exists():
-                    try:
-                        names = probe_channels(probe_path)
-                    except Exception:
-                        names = ["Ch 0"]
-                    project.channels = _default_channel_specs(
-                        names, Path(section.original_path).suffix
-                    )
-                    return
+        seed_channels(project)
 
     def _on_atlas_loaded(self) -> None:
         atlas = self._state.atlas

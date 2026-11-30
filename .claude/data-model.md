@@ -40,7 +40,9 @@ must `mkdir(parents=True, exist_ok=True)` its own parent, and every reader must
 tolerate the folder being absent (`.exists()` guard).
 
 In practice `thumbnails/` always exists once a project is successfully created:
-both the New Project and Import QUINT dialogs run `generate_thumbnails`, and the
+both the New Project and Import QUINT dialogs call `engine/project_setup.py`
+(`create_project` / `create_project_from_quint`), which runs
+`generate_working_copies`, and the
 `populate_metadata` pass that follows regenerates any thumbnail still missing
 (including when the user hit Skip) because it needs `resolution_thumbnail_wh`.
 Skip therefore only forgoes the progress dialog, not the work. Missing thumbnails
