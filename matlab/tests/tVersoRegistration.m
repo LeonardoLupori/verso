@@ -335,9 +335,11 @@ classdef tVersoRegistration < matlab.unittest.TestCase
             testCase.verifyEqual(labelsFlip, fliplr(labelsFlat));
 
             % And each output pixel still agrees with a pointwise coordinate lookup.
+            % A flipped pixel samples its display left edge, i.e. the mirror of
+            % its on-disk *right* edge, so it is queried at col + 1.
             cols = [5, 50, 90];
             rows = [5, 10, 60];
-            pts = [cols', rows'];
+            pts = [cols' + 1, rows'];
             xyz = regFlip.coord_image_to_atlas("s1", pts);
             expected = testCase.expectedLabelsAt(xyz);
             actual = zeros(1, 3, "int32");
