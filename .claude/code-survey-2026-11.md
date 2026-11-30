@@ -226,7 +226,11 @@ Reported by reviewers, not re-checked by hand:
 - **Parity gaps:**
   - The parity test only checks that the committed fixture projects exist, not
     that they match.
-  - `image_to_atlas` is not parity-tested at all.
+  - ~~`image_to_atlas` is not parity-tested at all.~~ **Fixed:** the parity
+    fixture now runs whole-image `image_to_atlas` (annotation, template,
+    boundary; with and without control points) on a fake atlas, and MATLAB
+    must match pixel for pixel. It would have caught bugs 8 and 12. Flipped
+    sections are not covered yet.
   - MATLAB never checks that its atlas shape matches the project, and keeps
     sections in JSON order while Python sorts them.
   - MATLAB tests are not in CI.

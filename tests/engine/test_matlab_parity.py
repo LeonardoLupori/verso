@@ -253,6 +253,80 @@ def _reference_cases() -> list[dict]:
     ]
 
 
+# Region ids for the image_to_atlas fake atlas, incl. one above 2^16.
+_LABEL_TABLE = np.array([0, 997, 8, 567, 614454277, 1009, 315], dtype=np.uint32)
+
+
+def _image_atlas() -> AtlasVolume:
+    """Fake atlas for whole-image parity: regions change on integer voxel
+    boundaries along every axis, and the template spans 0..516."""
+    ap, dv, lr = np.meshgrid(np.arange(_AP), np.arange(_DV), np.arange(_LR), indexing="ij")
+    atlas = object.__new__(AtlasVolume)
+    atlas._annotation = _LABEL_TABLE[(lr // 3 + 2 * (dv // 2) + 3 * (ap // 5)) % 7]
+    atlas._reference = (np.arange(_AP * _DV * _LR) % 517).astype(np.uint16).reshape(_AP, _DV, _LR)
+    atlas._reference_scale = 255.0 / float(atlas._reference.max())
+    atlas._color_dict = {int(v): (0, 0, 0) for v in _LABEL_TABLE}
+    return atlas
+
+
+def _image_atlas_payload() -> dict:
+    atlas = _image_atlas()
+    return {
+        "shape": [_AP, _DV, _LR],
+        "annotation": atlas._annotation.ravel().tolist(),  # flat, C order
+        "reference": atlas._reference.ravel().tolist(),
+        "ref_scale": atlas._reference_scale,
+    }
+
+
+def _image_cases(projects: dict[str, dict]) -> list[dict]:
+    """Whole-image ``image_to_atlas`` on the fake atlas, every kind.
+
+    The section is 2 px per voxel, so pixel edges hit voxel boundaries, and
+    the control points sit on round working pixels: many warped coordinates
+    are integers up to float noise, which the two languages must resolve to
+    the same voxel. Flipped sections are covered by the coordinate cases.
+    """
+    specs = [
+        ("plain", _section("s1", 10.0, work=(48, 32), full=(48, 32))),
+        (
+            "warp_cps",
+            _section(
+                "s1",
+                10.0,
+                control_points=[
+                    {"src_x": 12.0, "src_y": 8.0, "dst_x": 16.0, "dst_y": 8.0},
+                    {"src_x": 36.0, "src_y": 24.0, "dst_x": 32.0, "dst_y": 20.0},
+                    {"src_x": 24.0, "src_y": 16.0, "dst_x": 24.0, "dst_y": 12.0},
+                    {"src_x": 8.0, "src_y": 28.0, "dst_x": 10.0, "dst_y": 26.0},
+                ],
+                work=(48, 32),
+                full=(48, 32),
+            ),
+        ),
+    ]
+    cases = []
+    for name, sec in specs:
+        project = _project([sec])
+        rel = f"projects/image_{name}.json"
+        projects[rel] = project
+        reg = _reg(project)
+        reg._atlas_volume = _image_atlas()
+        for kind in ("annotation", "template", "boundary"):
+            img = reg.image_to_atlas("s1", kind=kind)
+            expected = img.tolist() if kind == "boundary" else img.astype(int).tolist()
+            cases.append(
+                {
+                    "name": f"{name}_{kind}",
+                    "project_file": rel,
+                    "slice": "s1",
+                    "kind": kind,
+                    "expected": expected,  # (H, W) rows
+                }
+            )
+    return cases
+
+
 def _image_to_atlas_cases(projects: dict[str, dict]) -> list[dict]:
     specs = [
         ("plain_voxel", _section("s1", 10.0), [[30.0, 20.0], [70.0, 50.0]], "full", "voxel"),
@@ -368,6 +442,8 @@ def build_cases() -> tuple[dict, dict[str, dict]]:
         "sample_reference_at": _reference_cases(),
         "coord_image_to_atlas": _image_to_atlas_cases(projects),
         "coord_atlas_to_image": _atlas_to_image_cases(projects),
+        "image_to_atlas_atlas": _image_atlas_payload(),
+        "image_to_atlas": _image_cases(projects),
     }
     return cases, projects
 

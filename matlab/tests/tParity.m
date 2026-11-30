@@ -74,6 +74,27 @@ classdef tParity < matlab.unittest.TestCase
             end
         end
 
+        function imageToAtlas(testCase)
+            % Whole images, every kind, must match Python pixel for pixel.
+            atlas = tParity.imageAtlas(testCase.Cases.image_to_atlas_atlas);
+            cases = testCase.Cases.image_to_atlas;
+            for k = 1:numel(cases)
+                c = cases(k);
+                reg = testCase.regFor(c.project_file);
+                reg.setAtlasVolumeForTesting(atlas);
+                img = reg.image_to_atlas(string(c.slice), "Kind", string(c.kind));
+                switch c.kind
+                    case "annotation"
+                        expected = int32(c.expected);
+                    case "template"
+                        expected = uint8(c.expected);
+                    otherwise
+                        expected = logical(c.expected);
+                end
+                testCase.verifyEqual(img, expected, c.name);
+            end
+        end
+
         function coordImageToAtlas(testCase)
             cases = testCase.Cases.coord_image_to_atlas;
             for k = 1:numel(cases)
@@ -105,6 +126,21 @@ classdef tParity < matlab.unittest.TestCase
                         "AbsTol", testCase.Tol, c.name);
                 end
             end
+        end
+    end
+
+    methods (Static, Access = private)
+        function atlas = imageAtlas(payload)
+            % The fixture's fake atlas, in loadAtlasVolume's struct layout.
+            shape = payload.shape(:)';
+            toVolume = @(flat) permute(reshape(flat, fliplr(shape)), [3 2 1]);
+            atlas = struct( ...
+                "Annotation", int32(toVolume(payload.annotation)), ...
+                "Reference", double(toVolume(payload.reference)), ...
+                "RefScale", payload.ref_scale, ...
+                "ColorTable", containers.Map("KeyType", "double", "ValueType", "any"), ...
+                "ResolutionUm", 25.0, ...
+                "Shape", shape);
         end
     end
 
