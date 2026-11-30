@@ -40,14 +40,8 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.anchoring import infer_interpolation_axis
-from verso.engine.io.image_io import (
-    SUPPORTED_IMAGE_EXTENSIONS,
-    image_dimensions,
-    probe_channels,
-)
-from verso.engine.io.project_metadata import AtlasUnavailableError, populate_metadata
+from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, image_dimensions
 from verso.engine.io.quint_import import (
-    build_quint_project,
     filenames_are_thumbnails,
     match_originals_by_similarity,
     match_registration_images,
@@ -59,14 +53,14 @@ from verso.engine.model.project import (
     SLICING_ORIENTATION_TO_AXIS,
     Project,
 )
+from verso.engine.project_setup import create_project_from_quint, folder_is_free, project_paths
 from verso.engine.settings import DIR_IMAGES, DIR_IMPORT, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.dialogs.new_project import (
     _KNOWN_ATLASES,
     _TABLE_STYLE,
-    _default_channel_specs,
-    _slugify_project_name,
-    generate_thumbnails,
+    ThumbnailProgress,
+    show_creation_error,
 )
 from verso.gui.utils import require
 
@@ -288,8 +282,8 @@ class ImportQuintDialog(QDialog):
         if not location:
             self._path_preview.setText("")
             return
-        slug = _slugify_project_name(self._name_edit.text())
-        self._path_preview.setText(f"Creates:  {Path(location) / slug}{os.sep}")
+        folder, _ = project_paths(location, self._name_edit.text())
+        self._path_preview.setText(f"Creates:  {folder}{os.sep}")
 
     def _browse_json(self) -> None:
         path = file_dialogs.open_file(
@@ -600,14 +594,13 @@ class ImportQuintDialog(QDialog):
             QMessageBox.warning(self, "Missing field", "Please set a project name and location.")
             return
 
-        slug = _slugify_project_name(name)
-        folder_path = Path(location) / slug
-        if folder_path.exists() and any(folder_path.iterdir()):
+        folder_path, _ = project_paths(location, name)
+        if not folder_is_free(folder_path):
             QMessageBox.warning(
                 self,
                 "Folder already exists",
-                f"A non-empty folder named “{slug}” already exists in this location.\n\n"
-                "Choose a different name or location.",
+                f"A non-empty folder named “{folder_path.name}” already exists in this "
+                "location.\n\nChoose a different name or location.",
             )
             return
 
@@ -616,66 +609,29 @@ class ImportQuintDialog(QDialog):
         if not self._confirm_aspect_ratios(original_paths):
             return
 
-        # Only the project folder itself is created here; thumbnails/, masks/ and
-        # exports/ are each made by whatever first writes into them (thumbnails/ by
-        # the generate_thumbnails call below), so no empty folders are left behind.
-        folder_path.mkdir(parents=True, exist_ok=True)
-        project_path = folder_path / f"{slug}_verso.json"
-
         orientation = self._orientation_combo.currentData() or "coronal"
+        progress = ThumbnailProgress(len(self._reg), self, "Import")
         try:
-            project = build_quint_project(
+            project, project_path = create_project_from_quint(
                 self._json_path,
-                folder_path,
+                name,
+                location,
                 registration_paths=dict(self._reg),
                 original_paths=original_paths,
                 atlas_name=self._atlas_combo.currentText().strip() or None,
                 interpolation_axis=SLICING_ORIENTATION_TO_AXIS.get(orientation),
+                on_progress=progress.tick,
+                should_cancel=progress.skipped,
             )
         except Exception as exc:
-            _log.exception("QuickNII import failed to build project from %s", self._json_path)
-            QMessageBox.critical(self, "Could not import", f"Failed to build the project:\n\n{exc}")
+            progress.close()
+            show_creation_error(self, "Could not import", folder_path, exc)
             return
-
-        self._seed_channels(project)
-        project.save(project_path)
-
-        generate_thumbnails(project.sections, project.working_scale, self, title="Import")
-
-        try:
-            populate_metadata(project, folder_path)
-        except AtlasUnavailableError as exc:
-            _log.exception("Atlas unavailable while populating metadata for %s", folder_path)
-            QMessageBox.critical(
-                self,
-                "Atlas download failed",
-                "Could not download the reference atlas. An internet connection is required "
-                f"the first time an atlas is used.\n\nDetails: {exc}",
-            )
-            return
-        except Exception as exc:
-            _log.exception("Cannot read image metadata for %s", folder_path)
-            QMessageBox.critical(
-                self, "Could not import", f"Failed to read image metadata:\n\n{exc}"
-            )
-            return
-        project.save(project_path)
+        progress.close()
 
         self._project = project
         self._project_path = project_path
         self.accept()
-
-    def _seed_channels(self, project: Project) -> None:
-        """Seed display channels from the first section's original (like New Project)."""
-        if not project.sections:
-            return
-        first = project.sections[0]
-        first_path = Path(first.original_path)
-        try:
-            channel_names = probe_channels(first_path, first.scene_index)
-        except Exception:
-            channel_names = ["Ch 0"]
-        project.channels = _default_channel_specs(channel_names, first_path.suffix)
 
     def _confirm_aspect_ratios(self, original_paths: dict[int, Path] | None) -> bool:
         """Warn when separate originals differ in aspect ratio from the JSON dims.

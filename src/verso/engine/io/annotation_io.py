@@ -60,10 +60,15 @@ def annotations_dir(project_dir: str | Path) -> Path:
     return Path(project_dir) / _ANNOTATIONS_DIRNAME
 
 
-def slugify(title: str) -> str:
-    """Turn an annotation title into a filesystem-safe folder name."""
+def slugify(title: str, fallback: str = "annotation") -> str:
+    """Turn a title into a filesystem-safe name.
+
+    Every run of characters outside ``[A-Za-z0-9_-]`` becomes one underscore and
+    stray underscores are trimmed. Returns ``fallback`` when nothing usable
+    remains.
+    """
     slug = re.sub(r"[^\w\-]+", "_", title.strip()).strip("_")
-    return slug or "annotation"
+    return slug or fallback
 
 
 def _unique_slug(base: str, used: set[str]) -> str:

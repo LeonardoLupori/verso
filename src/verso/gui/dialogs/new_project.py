@@ -11,7 +11,6 @@ On accept, call result() to get the configured Project object.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 from pathlib import Path
@@ -20,6 +19,7 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QStyle,
     QStyledItemDelegate,
@@ -40,70 +41,22 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from verso.engine.io.image_io import (
-    SUPPORTED_IMAGE_EXTENSIONS,
-    compute_working_scale,
-    enumerate_scenes,
-    guess_slice_indices,
-    probe_channels,
-    thumbnail_filename,
+from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, enumerate_scenes
+from verso.engine.io.project_metadata import AtlasUnavailableError
+from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project, Section
+from verso.engine.project_setup import (
+    create_project,
+    folder_is_free,
+    generate_working_copies,
+    project_paths,
+    seed_slice_indices,
 )
-from verso.engine.io.project_metadata import AtlasUnavailableError, populate_metadata
-from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
-from verso.engine.model.project import (
-    SLICING_ORIENTATION_TO_AXIS,
-    AtlasRef,
-    ChannelSpec,
-    Project,
-    Section,
-)
+from verso.engine.sections import natural_name_key
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.utils import require
 
 _log = logging.getLogger(__name__)
-
-# Default per-channel pseudo-color palettes used when seeding Project.channels
-# at project creation time.
-_FLUORESCENCE_PALETTE: list[tuple[int, int, int]] = [
-    (255, 0, 0),  # Ch 0 — red
-    (0, 255, 0),  # Ch 1 — green
-    (0, 100, 255),  # Ch 2 — blue / DAPI
-    (255, 0, 200),  # Ch 3 — far-red / magenta
-    (255, 255, 255),  # Ch 4 — white
-    (255, 255, 0),  # Ch 5 — yellow
-    (0, 255, 255),  # Ch 6 — cyan
-]
-
-_RGB_IDENTITY_PALETTE: list[tuple[int, int, int]] = [
-    (255, 0, 0),
-    (0, 255, 0),
-    (0, 0, 255),
-]
-
-
-def _default_channel_specs(channel_names: list[str], source_ext: str) -> list[ChannelSpec]:
-    """Pick the per-channel color palette based on the source file extension.
-
-    Single-channel inputs default to white. JPG/PNG inputs use the identity
-    RGB palette so a regular photo renders correctly. TIFFs (assumed
-    scientific) use the fluorescence palette.
-    """
-    n = len(channel_names)
-    if n == 0:
-        return []
-    if n == 1:
-        return [ChannelSpec(name=channel_names[0], color=(255, 255, 255))]
-
-    ext = source_ext.lower().lstrip(".")
-    palette = _RGB_IDENTITY_PALETTE if ext in ("jpg", "jpeg", "png") else _FLUORESCENCE_PALETTE
-
-    specs: list[ChannelSpec] = []
-    for i, name in enumerate(channel_names):
-        color = palette[i] if i < len(palette) else (255, 255, 255)
-        specs.append(ChannelSpec(name=name, color=color))
-    return specs
-
 
 _KNOWN_ATLASES = [
     "allen_mouse_25um",
@@ -194,46 +147,47 @@ class _SliceIndexDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-def _slugify_project_name(name: str) -> str:
-    """Turn a project name into a filesystem-safe slug for the folder and JSON file.
+def show_creation_error(parent: QWidget, title: str, folder: Path, exc: Exception) -> None:
+    """Explain why :func:`create_project` (or its QuickNII variant) failed."""
+    if isinstance(exc, AtlasUnavailableError):
+        _log.exception("Atlas unavailable while populating metadata for %s", folder)
+        QMessageBox.critical(
+            parent,
+            "Atlas download failed",
+            "Could not download the reference atlas. An internet connection is "
+            f"required the first time an atlas is used.\n\nDetails: {exc}",
+        )
+        return
+    _log.exception("%s: %s", title, folder)
+    QMessageBox.critical(parent, title, f"Failed to create the project.\n\nDetails: {exc}")
 
-    Collapses every run of non-word characters to a single underscore and trims
-    stray underscores, so only ``[A-Za-z0-9_-]`` survive. No-space slugs keep the
-    project path friendly for the MATLAB/scripting entry point. Falls back to
-    ``"project"`` when nothing usable remains. (Mirrors ``slugify`` in
-    ``engine/io/annotation_io.py`` — kept as a small local duplicate rather than
-    a shared import.)
+
+class ThumbnailProgress:
+    """Modal, skippable progress dialog for :func:`generate_working_copies`.
+
+    Pass :meth:`tick` as ``on_progress`` and :meth:`skipped` as
+    ``should_cancel``; call :meth:`close` when the engine call returns.
     """
-    import re
 
-    slug = re.sub(r"[^\w\-]+", "_", name.strip()).strip("_")
-    return slug or "project"
+    def __init__(self, total: int, parent: QWidget | None, title: str) -> None:
+        self._dialog = QProgressDialog("Generating thumbnails…", "Skip", 0, total, parent)
+        self._dialog.setWindowTitle(title)
+        self._dialog.setMinimumWidth(300)
+        self._dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        self._dialog.setMinimumDuration(0)
+        self._dialog.setValue(0)
 
+    def tick(self, done: int, total: int, name: str) -> None:
+        self._dialog.setLabelText(f"Generating thumbnails… ({done + 1}/{total})\n{name}")
+        self._dialog.setValue(done)
+        QApplication.processEvents()
 
-def _natural_name_key(path: str) -> list[object]:
-    """Order filenames with embedded numbers numerically (tiebreak for equal index)."""
-    import re
+    def skipped(self) -> bool:
+        return self._dialog.wasCanceled()
 
-    stem = Path(path).stem
-    return [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", stem)]
-
-
-def _seed_slice_indices(entries: list[tuple[str, int, str]]) -> list[int]:
-    """Guess a slice index per ``(path, scene_index, display)`` entry.
-
-    Single-scene files behave exactly like before (the heuristic sees the plain
-    filename stems). For a file contributing several scenes, a ``_scene{NN}``
-    label suffix lets the filename heuristic discriminate scenes within a file
-    while still ordering across files. Users can correct any index in the table.
-    """
-    from collections import Counter
-
-    counts = Counter(path for path, _, _ in entries)
-    labels: list[str] = []
-    for path, scene_index, _ in entries:
-        stem = Path(path).stem
-        labels.append(f"{stem}_scene{scene_index:04d}" if counts[path] > 1 else stem)
-    return guess_slice_indices(labels)
+    def close(self) -> None:
+        self._dialog.setValue(self._dialog.maximum())
+        self._dialog.close()
 
 
 def generate_thumbnails(
@@ -242,37 +196,18 @@ def generate_thumbnails(
     parent: QWidget | None = None,
     title: str = "VERSO",
 ) -> None:
-    """Generate working-resolution OME-TIFF thumbnails for ``sections``.
+    """Generate working-resolution thumbnails behind a skippable progress dialog.
 
-    Every section is downscaled by the project's single ``scale`` factor. Shown
-    behind a modal progress dialog; failures fall back to lazy generation on
-    first view. Shared by the New Project dialog and the Add-images action.
+    Runs :func:`~verso.engine.project_setup.generate_working_copies`; failed or
+    skipped thumbnails are generated lazily on first view. Used by Add images.
     """
-    from PyQt6.QtWidgets import QApplication, QProgressDialog
-
-    from verso.engine.io.image_io import ensure_working_copy
-
-    n = len(sections)
-    progress = QProgressDialog("Generating thumbnails…", "Skip", 0, n, parent)
-    progress.setWindowTitle(title)
-    progress.setMinimumWidth(300)
-    progress.setWindowModality(Qt.WindowModality.WindowModal)
-    progress.setMinimumDuration(0)
-    progress.setValue(0)
-
-    for i, section in enumerate(sections):
-        if progress.wasCanceled():
-            break
-        progress.setLabelText(
-            f"Generating thumbnails… ({i + 1}/{n})\n{os.path.basename(section.original_path)}"
+    progress = ThumbnailProgress(len(sections), parent, title)
+    try:
+        generate_working_copies(
+            sections, scale, on_progress=progress.tick, should_cancel=progress.skipped
         )
-        progress.setValue(i)
-        QApplication.processEvents()
-        # On failure the working copy is generated lazily on first view.
-        with contextlib.suppress(Exception):
-            ensure_working_copy(section, scale)
-
-    progress.setValue(n)
+    finally:
+        progress.close()
 
 
 class NewProjectDialog(QDialog):
@@ -417,8 +352,7 @@ class NewProjectDialog(QDialog):
         if not location:
             self._path_preview.setText("")
             return
-        slug = _slugify_project_name(self._name_edit.text())
-        folder = Path(location) / slug
+        folder, _ = project_paths(location, self._name_edit.text())
         self._path_preview.setText(f"Creates:  {folder}{os.sep}")
 
     def _current_entries(self) -> list[tuple[str, int, str, int]]:
@@ -434,7 +368,7 @@ class NewProjectDialog(QDialog):
 
     def _set_entries(self, entries: list[tuple[str, int, str, int]]) -> None:
         """Rebuild the table from entries, sorted by slice index then file/scene."""
-        ordered = sorted(entries, key=lambda e: (e[3], _natural_name_key(e[0]), e[1]))
+        ordered = sorted(entries, key=lambda e: (e[3], natural_name_key(e[0]), e[1]))
         self._file_table.blockSignals(True)
         self._file_table.setRowCount(len(ordered))
         for row, (path, scene_index, display, index) in enumerate(ordered):
@@ -497,7 +431,7 @@ class NewProjectDialog(QDialog):
 
     def _set_seeded(self, entries: list[tuple[str, int, str]]) -> None:
         """Seed slice indices for scene entries and rebuild the table."""
-        indices = _seed_slice_indices(entries)
+        indices = seed_slice_indices([(p, s) for p, s, _ in entries])
         self._set_entries([(p, s, d, idx) for (p, s, d), idx in zip(entries, indices, strict=True)])
 
     def _remove_selected(self) -> None:
@@ -548,109 +482,40 @@ class NewProjectDialog(QDialog):
             QMessageBox.warning(self, "No images", "Please add at least one section image.")
             return
 
-        # A project is a self-contained folder named after the project, created
-        # inside the location the user picked. The JSON lives inside it and the
-        # user never names the file directly. Subfolders (thumbnails/, masks/,
-        # exports/, annotations/) are not scaffolded here: each is created by
-        # whatever writes the first file into it, so a project never carries an
-        # empty folder for a step the user has not reached.
-        slug = _slugify_project_name(name)
-        folder_path = Path(location) / slug
-        if folder_path.exists() and any(folder_path.iterdir()):
+        # A project is a folder named after the project, inside the chosen
+        # location; subfolders are created on demand by whatever writes into them.
+        folder_path, _ = project_paths(location, name)
+        if not folder_is_free(folder_path):
             QMessageBox.warning(
                 self,
                 "Folder already exists",
-                f"A non-empty folder named “{slug}” already exists in this location.\n\n"
-                "Choose a different name or location so the new project does not "
-                "overwrite existing files.",
+                f"A non-empty folder named “{folder_path.name}” already exists in this "
+                "location.\n\nChoose a different name or location so the new project "
+                "does not overwrite existing files.",
             )
             return
-        folder_path.mkdir(parents=True, exist_ok=True)
 
-        project_path = folder_path / f"{slug}_verso.json"
-
-        # Build sections in increasing slice-index order so ``id`` (s001, s002…)
-        # follows the physical series; sort_sections keeps the same order later.
-        # Entries are (path, scene_index, display_name, slice_index).
-        entries = sorted(
-            self._current_entries(), key=lambda e: (e[3], _natural_name_key(e[0]), e[1])
-        )
-        thumbnails = folder_path / "thumbnails"
-        sections: list[Section] = []
-        for i, (orig_path, scene_index, _display, slice_index) in enumerate(entries):
-            sections.append(
-                Section(
-                    id=f"s{i + 1:03d}",
-                    slice_index=slice_index,
-                    original_path=orig_path,
-                    scene_index=scene_index,
-                    thumbnail_path=str(thumbnails / thumbnail_filename(orig_path, scene_index)),
-                    alignment=Alignment(status=AlignmentStatus.NOT_STARTED),
-                    warp=WarpState(status=AlignmentStatus.NOT_STARTED),
-                )
-            )
-
-        # Probe channels from the first source scene to seed Project.channels
-        # with sensible defaults. The user can edit these in the Adjust
-        # brightness panel afterwards.
-        first = sections[0]
-        first_path = Path(first.original_path)
+        images = [(path, scene, index) for path, scene, _display, index in self._current_entries()]
+        progress = ThumbnailProgress(len(images), self, "New Project")
         try:
-            channel_names = probe_channels(first_path, first.scene_index)
-        except Exception:
-            channel_names = ["Ch 0"]
-        project_channels = _default_channel_specs(channel_names, first_path.suffix)
-
-        # One working scale for the whole batch, derived from the largest scene
-        # so its longest side fits within THUMBNAIL_MAX_SIDE.
-        working_scale = compute_working_scale([(s.original_path, s.scene_index) for s in sections])
-
-        self._project = Project(
-            name=name,
-            atlas=AtlasRef(name=atlas),
-            sections=sections,
-            channels=project_channels,
-            interpolation_axis=interpolation_axis,
-            working_scale=working_scale,
-        )
-        self._project.sort_sections()
-        self._project_path = project_path
-        self._project.save(self._project_path)
-
-        # Generate working-resolution thumbnails now so all views load quickly.
-        self._generate_thumbnails(self._project.sections, self._project.working_scale)
-
-        # Cache image dimensions and atlas resolution/shape so the saved project
-        # is self-contained for pixel <-> atlas voxel mapping. This needs the
-        # atlas, which is downloaded from brainglobe on first use; fail loudly if
-        # it cannot be fetched rather than writing an unusable project.
-        try:
-            populate_metadata(self._project, folder_path)
-        except AtlasUnavailableError as exc:
-            _log.exception("Atlas unavailable while populating metadata for %s", folder_path)
-            QMessageBox.critical(
-                self,
-                "Atlas download failed",
-                "Could not download the reference atlas. An internet connection is "
-                "required the first time an atlas is used.\n\n"
-                f"Details: {exc}",
+            project, project_path = create_project(
+                name,
+                location,
+                images,
+                atlas_name=atlas,
+                interpolation_axis=interpolation_axis,
+                on_progress=progress.tick,
+                should_cancel=progress.skipped,
             )
-            return
         except Exception as exc:
-            _log.exception("Cannot read image metadata for %s", folder_path)
-            QMessageBox.critical(
-                self,
-                "Could not create project",
-                f"Failed to read image metadata while creating the project.\n\nDetails: {exc}",
-            )
+            progress.close()
+            show_creation_error(self, "Could not create project", folder_path, exc)
             return
-        self._project.save(self._project_path)
+        progress.close()
 
+        self._project = project
+        self._project_path = project_path
         self.accept()
-
-    def _generate_thumbnails(self, sections: list[Section], scale: float) -> None:
-        """Generate working-resolution OME-TIFF thumbnails for all sections."""
-        generate_thumbnails(sections, scale, self, title="New Project")
 
     # ------------------------------------------------------------------
     # Result
