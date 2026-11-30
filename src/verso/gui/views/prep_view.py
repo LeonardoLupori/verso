@@ -64,6 +64,12 @@ class PrepView(BaseCanvasView):
     # dirty flags + refresh.
     alignment_invalidated = pyqtSignal()
 
+    _UNREADABLE_HINT = (
+        "Mask editing is turned off for this section so the file is not "
+        "overwritten. Fix or restore the file and open the section again, or use "
+        "Reset to start a new mask."
+    )
+
     _DRAW_COLOR = (80, 160, 255)
     _ERASE_COLOR = (255, 90, 90)
 
@@ -89,6 +95,9 @@ class PrepView(BaseCanvasView):
         self._channel_planes_key: tuple | None = None
         self._planes_version: int = 0
         self._stroke_points: list[tuple[float, float]] = []
+        # Set when the section's saved mask exists but can't be read. Editing is
+        # then refused, so a Save can't overwrite the file with a new mask (#89).
+        self._unreadable_mask: str | None = None
         self._stroke_active = False
         # Latched at stroke start from the Shift modifier — releasing Shift
         # mid-stroke does not flip add/erase, matching the cursor color the
@@ -167,6 +176,7 @@ class PrepView(BaseCanvasView):
         self._raw_image = None
         self._current_mask = None
         self._saved_mask = None
+        self._unreadable_mask = None
         self._undo_stack.clear()
         self._stroke_points.clear()
         self._stroke_active = False
@@ -196,6 +206,13 @@ class PrepView(BaseCanvasView):
         # The saved mask comes from disk; a resident working payload (an unsaved
         # edit carried across navigation) overrides it for display.
         self._saved_mask = self._load_saved_mask()
+        if self._unreadable_mask is not None:
+            QMessageBox.warning(
+                self,
+                "Cannot read slice mask",
+                f"The saved slice mask of {os.path.basename(section.original_path)} "
+                f"could not be read:\n{self._unreadable_mask}\n\n{self._UNREADABLE_HINT}",
+            )
         working = self._state.get_working(section.id, "prep")
         self._current_mask = working if isinstance(working, np.ndarray) else self._saved_mask
         # Sync the last-saved Preprocessing baseline into AppState (a no-op while
@@ -264,7 +281,7 @@ class PrepView(BaseCanvasView):
         self._display_image()
 
     def autodetect_mask(self) -> None:
-        if self._raw_image is None:
+        if self._raw_image is None or not self._mask_editable():
             return
         self._ensure_mask()
         self._push_undo()
@@ -279,7 +296,7 @@ class PrepView(BaseCanvasView):
         self._update_mask_overlay()
 
     def clear_mask(self) -> None:
-        if self._raw_image is None:
+        if self._raw_image is None or not self._mask_editable():
             return
         self._ensure_mask()
         self._push_undo()
@@ -288,7 +305,7 @@ class PrepView(BaseCanvasView):
         self._update_mask_overlay()
 
     def apply_morph(self, pixels: int, operation: str) -> None:
-        if self._current_mask is None or self._raw_image is None:
+        if self._current_mask is None or self._raw_image is None or not self._mask_editable():
             return
         self._ensure_mask()
         self._push_undo()
@@ -450,7 +467,12 @@ class PrepView(BaseCanvasView):
         )
 
     def _load_saved_mask(self) -> np.ndarray | None:
-        """Load the last-saved slice mask from disk (or zeros if none)."""
+        """Load the last-saved slice mask from disk (or zeros if none).
+
+        A mask file that exists but can't be read also gives zeros, and sets
+        ``_unreadable_mask`` so editing stays off (see :meth:`_mask_editable`).
+        """
+        self._unreadable_mask = None
         if self._section is None or self._raw_image is None:
             return None
         shape = self._raw_image.shape[:2]
@@ -458,9 +480,17 @@ class PrepView(BaseCanvasView):
         if path and Path(path).exists():
             try:
                 return load_mask(path, shape)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.exception("Cannot read slice mask %s", path)
+                self._unreadable_mask = str(exc) or type(exc).__name__
         return np.zeros(shape, dtype=bool)
+
+    def _mask_editable(self) -> bool:
+        """False, with a status message, while the saved mask can't be read."""
+        if self._unreadable_mask is None:
+            return True
+        self._state.show_status("Slice mask can't be read; editing is off for this section")
+        return False
 
     def _wipe_alignment_for_flip(self) -> None:
         if self._section is None:
@@ -518,7 +548,7 @@ class PrepView(BaseCanvasView):
     def _on_canvas_clicked(self, x: float, y: float) -> None:
         if self._raw_image is None or self._section is None:
             return
-        if self._draw_mode != "brush":
+        if self._draw_mode != "brush" or not self._mask_editable():
             return
         mods = QGuiApplication.keyboardModifiers()
         self._stroke_erase = bool(mods & Qt.KeyboardModifier.ShiftModifier)
@@ -528,7 +558,7 @@ class PrepView(BaseCanvasView):
         self._paint_brush_segment([point])
 
     def _on_canvas_drag_started(self, x: float, y: float) -> None:
-        if self._raw_image is None or self._section is None:
+        if self._raw_image is None or self._section is None or not self._mask_editable():
             return
         mods = QGuiApplication.keyboardModifiers()
         self._stroke_erase = bool(mods & Qt.KeyboardModifier.ShiftModifier)
