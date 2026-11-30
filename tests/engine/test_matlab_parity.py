@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from verso.engine.anchoring import anchoring_to_vectors
-from verso.engine.atlas import _sample_voxel_indices
+from verso.engine.atlas import AtlasVolume, _sample_voxel_indices
 from verso.engine.registration import VersoRegistration
 from verso.engine.warping import (
     warp_points_atlas_to_section,
@@ -209,6 +209,38 @@ def _voxel_cases() -> list[dict]:
     return cases
 
 
+def _reference_cases() -> list[dict]:
+    """Template gray levels: every value 0..516 (the Allen template's max).
+
+    Python multiplies in float32 and truncates; rounding instead changes 256 of
+    these 517 values, so every off-by-one gray level shows up. Also covers the
+    maximum (255) and out-of-bounds points.
+    """
+    shape = (4, 11, 12)  # (AP, DV, LR): 528 voxels >= 517 values
+    reference = (np.arange(np.prod(shape)) % 517).astype(np.uint16).reshape(shape)
+    atlas = object.__new__(AtlasVolume)
+    atlas._reference = reference
+    atlas._reference_scale = 255.0 / float(reference.max())
+
+    # One point inside each voxel: lr -> floor, ap/dv -> ceil (see
+    # _sample_voxel_indices), so lr = i + 0.5, ap = j - 0.5, dv = k - 0.5.
+    ap, dv, lr = np.meshgrid(*(np.arange(n) for n in shape), indexing="ij")
+    coords = np.column_stack([lr.ravel() + 0.5, ap.ravel() - 0.5, dv.ravel() - 0.5])
+    coords = np.vstack([coords, [[-1.0, 1.0, 1.0], [5.0, 4.5, 1.0], [5.0, 1.0, 11.5]]])
+    gray, inside = atlas.sample_reference_at(coords)
+    return [
+        {
+            "name": "all_values_0_to_516",
+            "shape": list(shape),
+            "reference": reference.ravel().tolist(),  # flat, C order
+            "ref_scale": atlas._reference_scale,
+            "coords_lr_ap_dv": coords.tolist(),
+            "expected_gray": gray.astype(int).tolist(),
+            "expected_in_bounds": inside.tolist(),
+        }
+    ]
+
+
 def _image_to_atlas_cases(projects: dict[str, dict]) -> list[dict]:
     specs = [
         ("plain_voxel", _section("s1", 10.0), [[30.0, 20.0], [70.0, 50.0]], "full", "voxel"),
@@ -321,6 +353,7 @@ def build_cases() -> tuple[dict, dict[str, dict]]:
         "warp_atlas_to_section": _warp_cases(warp_points_atlas_to_section),
         "anchoring_to_vectors": _anchoring_cases(),
         "sample_voxel_indices": _voxel_cases(),
+        "sample_reference_at": _reference_cases(),
         "coord_image_to_atlas": _image_to_atlas_cases(projects),
         "coord_atlas_to_image": _atlas_to_image_cases(projects),
     }

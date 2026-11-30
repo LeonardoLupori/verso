@@ -60,6 +60,20 @@ classdef tParity < matlab.unittest.TestCase
             end
         end
 
+        function sampleReferenceAt(testCase)
+            % Template gray levels must match Python exactly (no tolerance).
+            cases = testCase.Cases.sample_reference_at;
+            for k = 1:numel(cases)
+                c = cases(k);
+                shape = c.shape(:)';
+                reference = permute(reshape(c.reference, fliplr(shape)), [3 2 1]);
+                [gray, inBounds] = verso.VersoRegistration.sampleReferenceAtForTesting( ...
+                    reference, c.ref_scale, c.coords_lr_ap_dv);
+                testCase.verifyEqual(gray, uint8(c.expected_gray), c.name);
+                testCase.verifyEqual(inBounds, logical(c.expected_in_bounds), c.name);
+            end
+        end
+
         function coordImageToAtlas(testCase)
             cases = testCase.Cases.coord_image_to_atlas;
             for k = 1:numel(cases)

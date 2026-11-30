@@ -342,6 +342,14 @@ classdef VersoRegistration < handle
             [lr, ap, dv] = sampleVoxelIndices(coords(:, 1), coords(:, 2), coords(:, 3));
             idx = [lr, ap, dv];
         end
+
+        function [gray, inBounds] = sampleReferenceAtForTesting(reference, refScale, coords)
+            % reference: (AP,DV,LR) volume; coords: (M,3) continuous [lr ap dv].
+            % Returns (M,1) uint8 gray levels and (M,1) in-bounds flags.
+            atlas = struct("Reference", double(reference), "RefScale", refScale);
+            grid = reshape(coords, [], 1, 3);
+            [gray, inBounds] = sampleReferenceAt(atlas, grid);
+        end
     end
 
     methods (Access = private)
