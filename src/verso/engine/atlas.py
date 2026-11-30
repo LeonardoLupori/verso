@@ -18,6 +18,18 @@ from verso.engine.anchoring import make_atlas_sample_grid
 _log = logging.getLogger(__name__)
 
 
+# Coordinates this close to an integer are treated as exactly on that voxel
+# boundary (1e-9 voxel is 1e-5 um even at 10 um), see _sample_voxel_indices.
+_VOXEL_SNAP_TOL = 1e-9
+
+
+def _snap_to_integer(c: np.ndarray) -> np.ndarray:
+    """Return C with values within ``_VOXEL_SNAP_TOL`` of an integer set to it."""
+    c = np.asarray(c, dtype=np.float64)
+    r = np.rint(c)
+    return np.where(np.abs(c - r) <= _VOXEL_SNAP_TOL, r, c)
+
+
 def _sample_voxel_indices(
     lr_c: np.ndarray, ap_c: np.ndarray, dv_c: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -36,10 +48,21 @@ def _sample_voxel_indices(
     100% on the stock ABA cutlas) to what VisuAlign/PyNutil quantify, instead of
     the ~0.5-voxel boundary offset a plain ``round`` introduces.
 
+    A coordinate that is mathematically on a voxel boundary (an integer) often
+    arrives a few ulps off it after the warp's arithmetic, on either side, so
+    ``floor``/``ceil`` would pick a neighbouring voxel at random -- and
+    differently from the MATLAB port, whose arithmetic differs. Coordinates
+    within ``_VOXEL_SNAP_TOL`` of an integer are therefore snapped to it first
+    (``sampleVoxelIndices.m`` does the same).
+
     Returns the ``(lr, ap, dv)`` index arrays (still float; caller bounds-checks
     and casts).
     """
-    return np.floor(lr_c), np.ceil(ap_c), np.ceil(dv_c)
+    return (
+        np.floor(_snap_to_integer(lr_c)),
+        np.ceil(_snap_to_integer(ap_c)),
+        np.ceil(_snap_to_integer(dv_c)),
+    )
 
 
 def boundary_mask(labels: np.ndarray, in_bounds: np.ndarray) -> np.ndarray:

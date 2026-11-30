@@ -65,6 +65,25 @@ def test_sample_voxel_indices_scalar():
     assert (float(lr_i), float(ap_i), float(dv_i)) == (3.0, 11.0, 6.0)
 
 
+def test_sample_voxel_indices_snaps_float_noise_on_voxel_boundaries():
+    """A coordinate a few ulps off an integer is on that voxel boundary.
+
+    Without snapping, floor/ceil pick a neighbouring voxel depending on the
+    side the warp's rounding error falls -- e.g. 32.999999999999993 instead of
+    33 (seen on a real atlas, and differently in the MATLAB port).
+    """
+    lr = np.array([32.999999999999993, 51.000000000000007, 33.0 - 1e-6])
+    ap = np.array([10.000000000000002, 9.9999999999999982, 10.0 + 1e-6])
+    dv = np.array([52.000000000000014, 51.999999999999986, 52.0 - 1e-6])
+
+    lr_i, ap_i, dv_i = _sample_voxel_indices(lr, ap, dv)
+
+    # Noise-sized offsets snap to the integer; a real 1e-6 offset does not.
+    np.testing.assert_array_equal(lr_i, [33.0, 51.0, 32.0])  # floor (LR)
+    np.testing.assert_array_equal(ap_i, [10.0, 10.0, 11.0])  # ceil (AP)
+    np.testing.assert_array_equal(dv_i, [52.0, 52.0, 52.0])  # ceil (DV)
+
+
 def test_ceil_equals_floor_in_reversed_axis():
     """The rationale: ceil(c) == (N-1) - floor((N-1) - c), i.e. ceiling a
     BrainGlobe coordinate equals flooring it in the reversed anchoring axis."""

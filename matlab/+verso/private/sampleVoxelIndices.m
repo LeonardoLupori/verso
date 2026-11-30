@@ -11,10 +11,23 @@ function [lrIdx, apIdx, dvIdx] = sampleVoxelIndices(lrC, apC, dvC)
 %   boundary offset otherwise). See .claude/matlab-port.md and
 %   engine/atlas.py::_sample_voxel_indices for the full derivation.
 %
+%   A coordinate that is mathematically on a voxel boundary (an integer)
+%   often arrives a few ulps off it after the warp's arithmetic, on either
+%   side, and MATLAB's and Python's arithmetic land on different sides. So
+%   coordinates within 1e-9 voxel of an integer are snapped to it before the
+%   floor/ceil, exactly as engine/atlas.py::_sample_voxel_indices does.
+%
 %   Outputs are still 0-based, continuous-valued doubles (not yet clipped
 %   or cast to integer array subscripts) — callers bounds-check, clip, and
 %   add 1 before indexing into a MATLAB array.
-    lrIdx = floor(lrC);
-    apIdx = ceil(apC);
-    dvIdx = ceil(dvC);
+    lrIdx = floor(iSnapToInteger(lrC));
+    apIdx = ceil(iSnapToInteger(apC));
+    dvIdx = ceil(iSnapToInteger(dvC));
+end
+
+function c = iSnapToInteger(c)
+    snapTol = 1e-9;   % engine/atlas.py::_VOXEL_SNAP_TOL
+    r = round(c);
+    near = abs(c - r) <= snapTol;
+    c(near) = r(near);
 end

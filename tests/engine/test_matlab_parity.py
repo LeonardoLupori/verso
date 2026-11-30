@@ -159,6 +159,18 @@ _ANCHORING_INPUTS = [
 _VOXEL_INPUTS = [
     ("boundaries", [[3.0, 4.0, 5.0], [3.5, 4.5, 5.5], [3.9, 4.1, 5.0]]),
     ("negatives", [[-0.5, -0.5, -0.5], [0.0, 0.0, 0.0], [11.2, 8.9, 7.1]]),
+    # Warped coordinates that are exactly on a voxel boundary but arrive a few
+    # ulps off it -- below in one language, above in the other (seen on a real
+    # atlas). Both must snap to the integer; a real 1e-6 offset must not.
+    (
+        "boundary_float_noise",
+        [
+            [32.999999999999993, 52.000000000000014, 51.999999999999986],
+            [33.0, 9.9999999999999982, 10.000000000000002],
+            [51.000000000000007, 4.0, 4.0],
+            [33.0 - 1e-6, 10.0 + 1e-6, 52.0 - 1e-6],
+        ],
+    ),
 ]
 
 
