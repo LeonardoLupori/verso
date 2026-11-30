@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from verso.engine.anchoring import anchoring_to_vectors
-from verso.engine.atlas import _sample_voxel_indices
+from verso.engine.atlas import AtlasVolume, _sample_voxel_indices
 from verso.engine.registration import VersoRegistration
 from verso.engine.warping import (
     warp_points_atlas_to_section,
@@ -159,6 +159,18 @@ _ANCHORING_INPUTS = [
 _VOXEL_INPUTS = [
     ("boundaries", [[3.0, 4.0, 5.0], [3.5, 4.5, 5.5], [3.9, 4.1, 5.0]]),
     ("negatives", [[-0.5, -0.5, -0.5], [0.0, 0.0, 0.0], [11.2, 8.9, 7.1]]),
+    # Warped coordinates that are exactly on a voxel boundary but arrive a few
+    # ulps off it -- below in one language, above in the other (seen on a real
+    # atlas). Both must snap to the integer; a real 1e-6 offset must not.
+    (
+        "boundary_float_noise",
+        [
+            [32.999999999999993, 52.000000000000014, 51.999999999999986],
+            [33.0, 9.9999999999999982, 10.000000000000002],
+            [51.000000000000007, 4.0, 4.0],
+            [33.0 - 1e-6, 10.0 + 1e-6, 52.0 - 1e-6],
+        ],
+    ),
 ]
 
 
@@ -206,6 +218,112 @@ def _voxel_cases() -> list[dict]:
                 "expected_idx": np.column_stack([lr, ap, dv]).tolist(),
             }
         )
+    return cases
+
+
+def _reference_cases() -> list[dict]:
+    """Template gray levels: every value 0..516 (the Allen template's max).
+
+    Python multiplies in float32 and truncates; rounding instead changes 256 of
+    these 517 values, so every off-by-one gray level shows up. Also covers the
+    maximum (255) and out-of-bounds points.
+    """
+    shape = (4, 11, 12)  # (AP, DV, LR): 528 voxels >= 517 values
+    reference = (np.arange(np.prod(shape)) % 517).astype(np.uint16).reshape(shape)
+    atlas = object.__new__(AtlasVolume)
+    atlas._reference = reference
+    atlas._reference_scale = 255.0 / float(reference.max())
+
+    # One point inside each voxel: lr -> floor, ap/dv -> ceil (see
+    # _sample_voxel_indices), so lr = i + 0.5, ap = j - 0.5, dv = k - 0.5.
+    ap, dv, lr = np.meshgrid(*(np.arange(n) for n in shape), indexing="ij")
+    coords = np.column_stack([lr.ravel() + 0.5, ap.ravel() - 0.5, dv.ravel() - 0.5])
+    coords = np.vstack([coords, [[-1.0, 1.0, 1.0], [5.0, 4.5, 1.0], [5.0, 1.0, 11.5]]])
+    gray, inside = atlas.sample_reference_at(coords)
+    return [
+        {
+            "name": "all_values_0_to_516",
+            "shape": list(shape),
+            "reference": reference.ravel().tolist(),  # flat, C order
+            "ref_scale": atlas._reference_scale,
+            "coords_lr_ap_dv": coords.tolist(),
+            "expected_gray": gray.astype(int).tolist(),
+            "expected_in_bounds": inside.tolist(),
+        }
+    ]
+
+
+# Region ids for the image_to_atlas fake atlas, incl. one above 2^16.
+_LABEL_TABLE = np.array([0, 997, 8, 567, 614454277, 1009, 315], dtype=np.uint32)
+
+
+def _image_atlas() -> AtlasVolume:
+    """Fake atlas for whole-image parity: regions change on integer voxel
+    boundaries along every axis, and the template spans 0..516."""
+    ap, dv, lr = np.meshgrid(np.arange(_AP), np.arange(_DV), np.arange(_LR), indexing="ij")
+    atlas = object.__new__(AtlasVolume)
+    atlas._annotation = _LABEL_TABLE[(lr // 3 + 2 * (dv // 2) + 3 * (ap // 5)) % 7]
+    atlas._reference = (np.arange(_AP * _DV * _LR) % 517).astype(np.uint16).reshape(_AP, _DV, _LR)
+    atlas._reference_scale = 255.0 / float(atlas._reference.max())
+    atlas._color_dict = {int(v): (0, 0, 0) for v in _LABEL_TABLE}
+    return atlas
+
+
+def _image_atlas_payload() -> dict:
+    atlas = _image_atlas()
+    return {
+        "shape": [_AP, _DV, _LR],
+        "annotation": atlas._annotation.ravel().tolist(),  # flat, C order
+        "reference": atlas._reference.ravel().tolist(),
+        "ref_scale": atlas._reference_scale,
+    }
+
+
+def _image_cases(projects: dict[str, dict]) -> list[dict]:
+    """Whole-image ``image_to_atlas`` on the fake atlas, every kind.
+
+    The section is 2 px per voxel, so pixel edges hit voxel boundaries, and
+    the control points sit on round working pixels: many warped coordinates
+    are integers up to float noise, which the two languages must resolve to
+    the same voxel. Flipped sections are covered by the coordinate cases.
+    """
+    specs = [
+        ("plain", _section("s1", 10.0, work=(48, 32), full=(48, 32))),
+        (
+            "warp_cps",
+            _section(
+                "s1",
+                10.0,
+                control_points=[
+                    {"src_x": 12.0, "src_y": 8.0, "dst_x": 16.0, "dst_y": 8.0},
+                    {"src_x": 36.0, "src_y": 24.0, "dst_x": 32.0, "dst_y": 20.0},
+                    {"src_x": 24.0, "src_y": 16.0, "dst_x": 24.0, "dst_y": 12.0},
+                    {"src_x": 8.0, "src_y": 28.0, "dst_x": 10.0, "dst_y": 26.0},
+                ],
+                work=(48, 32),
+                full=(48, 32),
+            ),
+        ),
+    ]
+    cases = []
+    for name, sec in specs:
+        project = _project([sec])
+        rel = f"projects/image_{name}.json"
+        projects[rel] = project
+        reg = _reg(project)
+        reg._atlas_volume = _image_atlas()
+        for kind in ("annotation", "template", "boundary"):
+            img = reg.image_to_atlas("s1", kind=kind)
+            expected = img.tolist() if kind == "boundary" else img.astype(int).tolist()
+            cases.append(
+                {
+                    "name": f"{name}_{kind}",
+                    "project_file": rel,
+                    "slice": "s1",
+                    "kind": kind,
+                    "expected": expected,  # (H, W) rows
+                }
+            )
     return cases
 
 
@@ -321,8 +439,11 @@ def build_cases() -> tuple[dict, dict[str, dict]]:
         "warp_atlas_to_section": _warp_cases(warp_points_atlas_to_section),
         "anchoring_to_vectors": _anchoring_cases(),
         "sample_voxel_indices": _voxel_cases(),
+        "sample_reference_at": _reference_cases(),
         "coord_image_to_atlas": _image_to_atlas_cases(projects),
         "coord_atlas_to_image": _atlas_to_image_cases(projects),
+        "image_to_atlas_atlas": _image_atlas_payload(),
+        "image_to_atlas": _image_cases(projects),
     }
     return cases, projects
 

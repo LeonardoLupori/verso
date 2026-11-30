@@ -163,11 +163,15 @@ JSON is the language-neutral boundary — MATLAB never runs Python. Transitively
 `python == fixture` and `matlab == fixture` give `python == matlab`.
 
 Coverage: both warp directions, `anchoringToVectors`, `sampleVoxelIndices`
-(the floor/ceil convention), and the public `coord_image_to_atlas` /
-`coord_atlas_to_image` end-to-end. The private numeric primitives are reached
-from the test via `Hidden, Static` `*ForTesting` forwarders on
+(the floor/ceil convention, including coordinates a few ulps off a voxel
+boundary, which both sides snap to the integer), `sampleReferenceAt` (template
+gray levels: float32 product, truncated), the public `coord_image_to_atlas` /
+`coord_atlas_to_image` end-to-end, and whole-image `image_to_atlas` (all three
+kinds, with and without control points, on a fake atlas stored in the fixture;
+compared exactly, not within `AbsTol`). The private numeric primitives are
+reached from the test via `Hidden, Static` `*ForTesting` forwarders on
 `VersoRegistration` (same pattern as `setAtlasVolumeForTesting`) — they are not
-public API. `image_to_atlas` (array output) is not yet covered.
+public API. Flipped sections are not yet covered by the `image_to_atlas` cases.
 
 **Workflow after an intentional numeric change** (either language):
 

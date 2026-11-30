@@ -22,7 +22,10 @@ function [gray, inBounds] = sampleReferenceAt(atlas, grid)
     lrC = min(max(lrIdx, 0), lrMax - 1);
 
     linIdx = sub2ind(sz, apC + 1, dvC + 1, lrC + 1);
-    grayVals = min(max(atlas.Reference(linIdx) * atlas.RefScale, 0), 255);
-    gray = uint8(grayVals);
+    % Exactly as Python: a float32 product, clipped, then *truncated* to
+    % uint8 (numpy's astype). MATLAB's uint8() rounds instead, which made
+    % about half the gray levels one too high -- hence the explicit floor.
+    grayVals = min(max(single(atlas.Reference(linIdx)) * single(atlas.RefScale), 0), 255);
+    gray = uint8(floor(grayVals));
     gray(~inBounds) = 0;
 end
