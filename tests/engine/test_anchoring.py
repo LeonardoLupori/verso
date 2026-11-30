@@ -10,16 +10,13 @@ from verso.engine.anchoring import (
     atlas_to_normalized,
     clamp_inplane_rotation,
     clamp_rotation_to_max_tilt,
-    flip_anchoring_horizontal,
     infer_interpolation_axis,
     initialize_default_anchorings,
     interpolate_anchorings,
     is_valid_plane,
     make_atlas_sample_grid,
     normalized_to_atlas,
-    normalized_to_pixel,
     pack_series_anchoring,
-    pixel_to_normalized,
     plane_tilt_deg,
     propagate_series_anchorings,
     rotate_anchoring,
@@ -129,20 +126,6 @@ def test_round_trip_normalized_atlas():
 
 
 # ---------------------------------------------------------------------------
-# pixel_to_normalized / normalized_to_pixel
-# ---------------------------------------------------------------------------
-
-
-def test_pixel_normalized_round_trip():
-    w, h = 456, 320
-    for px, py in [(0, 0), (228, 160), (455, 319)]:
-        s, t = pixel_to_normalized(px, py, w, h)
-        px2, py2 = normalized_to_pixel(s, t, w, h)
-        assert abs(px2 - px) < 1e-9
-        assert abs(py2 - py) < 1e-9
-
-
-# ---------------------------------------------------------------------------
 # set_position_along_axis
 # ---------------------------------------------------------------------------
 
@@ -231,19 +214,6 @@ def test_scale_preserves_pivot():
     pivot_after = so + pivot_s * su + pivot_t * sv
 
     np.testing.assert_allclose(pivot_after, pivot_before, atol=1e-9)
-
-
-def test_flip_anchoring_horizontal_is_involutive():
-    flipped = flip_anchoring_horizontal(SAMPLE_ANCHORING)
-    restored = flip_anchoring_horizontal(flipped)
-
-    o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    fo, fu, fv = anchoring_to_vectors(flipped)
-
-    np.testing.assert_allclose(fo, o + u)
-    np.testing.assert_allclose(fu, -u)
-    np.testing.assert_allclose(fv, v)
-    np.testing.assert_allclose(restored, SAMPLE_ANCHORING)
 
 
 # ---------------------------------------------------------------------------

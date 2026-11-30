@@ -165,21 +165,6 @@ def anchoring_center(anchoring: list[float]) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Pixel ↔ Normalised (convenience wrappers for the GUI)
-# ---------------------------------------------------------------------------
-
-
-def pixel_to_normalized(px: float, py: float, width: int, height: int) -> tuple[float, float]:
-    """Convert working-resolution pixel coords to normalised section coords."""
-    return px / width, py / height
-
-
-def normalized_to_pixel(s: float, t: float, width: int, height: int) -> tuple[float, float]:
-    """Convert normalised section coords to working-resolution pixel coords."""
-    return s * width, t * height
-
-
-# ---------------------------------------------------------------------------
 # Atlas slice sampling grid
 # ---------------------------------------------------------------------------
 

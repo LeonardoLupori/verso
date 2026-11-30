@@ -307,9 +307,12 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   `pixel_to_normalized`/`normalized_to_pixel`, `apply_mask`,
   `series_default_anchoring`, the never-connected `overlay_mode_changed`
   signal, the never-read `ExportStackOptions.all_sections`.
-  **Partly solved:** `ExportStackOptions.all_sections` and the quint_io copy
-  of the flip helpers are removed (`34a2d6a`, `8a938ab`); the others are still
-  present.
+  **Solved:** `ExportStackOptions.all_sections` and the quint_io copy of the
+  flip helpers went first (`34a2d6a`, `8a938ab`); the anchoring flip helpers,
+  `pixel_to_normalized`/`normalized_to_pixel`, `apply_mask` and
+  `overlay_mode_changed` are removed too. `series_default_anchoring` stays: the
+  anchoring tests use it as an independent reference for the default plane
+  that `propagate_series_anchorings` builds.
 - **Private names used across modules:** `_export_image_filename`,
   `_to_quicknii_convention`, `_stretch_per_channel`, `atlas._annotation`.
   Controllers also reach into window internals.

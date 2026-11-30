@@ -8,7 +8,6 @@ from verso.engine.preprocessing import (
     apply_brush_stroke,
     apply_flip,
     apply_freehand_stroke,
-    apply_mask,
     channel_lut,
     composite_channels,
     detect_foreground,
@@ -27,17 +26,6 @@ def test_apply_flip_respects_horizontal_and_vertical_flags() -> None:
 
     np.testing.assert_array_equal(flipped, np.flipud(np.fliplr(image)))
     assert flipped.flags.c_contiguous
-
-
-def test_apply_mask_zeros_background_pixels() -> None:
-    image = np.arange(18, dtype=np.uint8).reshape(3, 2, 3)
-    mask = np.array([[True, False], [False, True], [True, True]])
-
-    masked = apply_mask(image, mask)
-
-    np.testing.assert_array_equal(masked[0, 0], image[0, 0])
-    np.testing.assert_array_equal(masked[0, 1], [0, 0, 0])
-    np.testing.assert_array_equal(masked[1, 0], [0, 0, 0])
 
 
 def test_composite_channels_max_blends_visible_channels() -> None:
@@ -282,34 +270,6 @@ def test_apply_flip_3d_image() -> None:
     out = apply_flip(image, preprocessing)
     np.testing.assert_array_equal(out, np.flipud(np.fliplr(image)))
     assert out.flags.c_contiguous
-
-
-# ---------------------------------------------------------------------------
-# apply_mask — 2-D image, shape mismatch, copy semantics
-# ---------------------------------------------------------------------------
-
-
-def test_apply_mask_2d_image() -> None:
-    image = np.arange(6, dtype=np.uint8).reshape(2, 3)
-    mask = np.array([[True, False, True], [False, True, False]])
-    out = apply_mask(image, mask)
-    assert out[0, 0] == image[0, 0]
-    assert out[0, 1] == 0
-    assert out[1, 2] == 0
-
-
-def test_apply_mask_raises_on_shape_mismatch() -> None:
-    image = np.zeros((4, 4), dtype=np.uint8)
-    mask = np.ones((3, 4), dtype=bool)
-    with pytest.raises(ValueError, match="shape"):
-        apply_mask(image, mask)
-
-
-def test_apply_mask_does_not_mutate_original() -> None:
-    image = np.ones((3, 3), dtype=np.uint8) * 100
-    mask = np.zeros((3, 3), dtype=bool)
-    apply_mask(image, mask)
-    assert (image == 100).all()
 
 
 # ---------------------------------------------------------------------------

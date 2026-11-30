@@ -78,7 +78,6 @@ class SectionCanvasPanel(QWidget):
     section_loaded = pyqtSignal(object)  # Section | None
     atlas_changed = pyqtSignal(object)  # AtlasVolume | None
     overlay_updated = pyqtSignal(list, int, int)  # anchoring, display_w, display_h
-    overlay_mode_changed = pyqtSignal(str)  # "annotation" | "outline" | "reference"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -201,7 +200,6 @@ class SectionCanvasPanel(QWidget):
         if mode == self._overlay_mode:
             return
         self._overlay_mode = mode
-        self.overlay_mode_changed.emit(mode)
         self.update_overlay()
 
     def set_outline_color(self, color: tuple[int, int, int]) -> None:

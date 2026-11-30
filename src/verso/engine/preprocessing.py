@@ -32,29 +32,6 @@ def apply_flip(image: np.ndarray, preprocessing: Preprocessing) -> np.ndarray:
     return flip_array(image, preprocessing.flip_horizontal, preprocessing.flip_vertical)
 
 
-def apply_mask(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Zero out pixels outside *mask*.
-
-    Args:
-        image: H×W or H×W×C uint8 array.
-        mask: Boolean H×W array; True = keep, False = zero.
-
-    Returns:
-        Masked image array.
-    """
-    mask_bool = np.asarray(mask, dtype=bool)
-    if image.shape[:2] != mask_bool.shape:
-        raise ValueError(
-            f"Mask shape {mask_bool.shape} does not match image shape {image.shape[:2]}"
-        )
-    out = image.copy()
-    if out.ndim == 2:
-        out[~mask_bool] = 0
-    else:
-        out[~mask_bool, :] = 0
-    return out
-
-
 def composite_channels(
     image: np.ndarray,
     channels,
