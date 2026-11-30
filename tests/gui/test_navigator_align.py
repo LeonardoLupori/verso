@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from PyQt6.QtWidgets import QApplication
 
 from verso.engine.anchoring import plane_tilt_deg, series_default_anchoring
 from verso.gui.widgets.align_handle import _HANDLE_GRIP_PX, _HANDLE_RING_PX
@@ -20,12 +19,6 @@ from verso.gui.widgets.canvas import ImageCanvas
 from verso.gui.widgets.navigator import NavigatorPanel, _SliceView
 
 _DIMS = (528, 320, 456)  # (AP, DV, LR)
-
-
-@pytest.fixture(scope="module")
-def _qapp():
-    app = QApplication.instance() or QApplication([])
-    yield app
 
 
 def _default_anchoring(axis: int) -> list[float]:
@@ -40,7 +33,7 @@ def _default_anchoring(axis: int) -> list[float]:
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
-def test_navigator_hides_only_parallel_view(_qapp, axis):
+def test_navigator_hides_only_parallel_view(axis):
     panel = NavigatorPanel()
     panel.set_interpolation_axis(axis)
     for ax in (0, 1, 2):
@@ -48,7 +41,7 @@ def test_navigator_hides_only_parallel_view(_qapp, axis):
 
 
 @pytest.mark.parametrize("view_axis", [0, 2])  # the two tilt views for a coronal project
-def test_slice_view_tilt_clamped_to_44(_qapp, view_axis):
+def test_slice_view_tilt_clamped_to_44(view_axis):
     view = _SliceView(view_axis, _DIMS)
     view.set_interpolation_axis(1)  # coronal project
     view._anchoring = _default_anchoring(1)
@@ -66,7 +59,7 @@ def test_slice_view_tilt_clamped_to_44(_qapp, view_axis):
     assert plane_tilt_deg(view._anchoring, 1) == pytest.approx(34.0, abs=1e-3)
 
 
-def test_align_handle_zones_and_visibility(_qapp):
+def test_align_handle_zones_and_visibility():
     canvas = ImageCanvas()
     canvas.set_interaction_mode("align")
     # No overlay yet → hidden.

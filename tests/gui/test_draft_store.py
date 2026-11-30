@@ -2,19 +2,10 @@
 
 from __future__ import annotations
 
-import pytest
-from PyQt6.QtWidgets import QApplication
-
 from verso.gui.draft_store import DraftStore, SectionDraft
 
 
-@pytest.fixture(scope="module")
-def _qapp():
-    app = QApplication.instance() or QApplication([])
-    yield app
-
-
-def test_mark_clear_dirty_idempotent_and_emit(_qapp):
+def test_mark_clear_dirty_idempotent_and_emit():
     store = DraftStore()
     events: list[tuple[str, str]] = []
     store.dirty_changed.connect(lambda sid, step: events.append((sid, step)))
@@ -32,14 +23,14 @@ def test_mark_clear_dirty_idempotent_and_emit(_qapp):
     assert events == [("s0", "align"), ("s0", "align")]
 
 
-def test_set_saved_first_stash_wins(_qapp):
+def test_set_saved_first_stash_wins():
     store = DraftStore()
     store.set_saved("s0", "prep", "saved")
     store.set_saved("s0", "prep", "later")
     assert store.get_saved("s0", "prep") == "saved"
 
 
-def test_sync_saved_refreshes_only_while_clean(_qapp):
+def test_sync_saved_refreshes_only_while_clean():
     store = DraftStore()
     store.sync_saved("s0", "align", "v1")
     assert store.get_saved("s0", "align") == "v1"
@@ -51,7 +42,7 @@ def test_sync_saved_refreshes_only_while_clean(_qapp):
     assert store.get_saved("s0", "align") == "v2"
 
 
-def test_working_payload_roundtrip_and_prune(_qapp):
+def test_working_payload_roundtrip_and_prune():
     store = DraftStore()
     store.set_working("s1", "prep", "mask")
     assert store.has_working("s1", "prep")
@@ -64,7 +55,7 @@ def test_working_payload_roundtrip_and_prune(_qapp):
     assert store.get_saved("s1", "prep") is None
 
 
-def test_pop_saved_keeps_dirty_entry(_qapp):
+def test_pop_saved_keeps_dirty_entry():
     store = DraftStore()
     store.sync_saved("s0", "align", "v1")
     store.mark_dirty("s0", "align")
@@ -75,7 +66,7 @@ def test_pop_saved_keeps_dirty_entry(_qapp):
     assert store.is_dirty("s0", "align")
 
 
-def test_forget_section_drops_all_and_emits_for_dirty(_qapp):
+def test_forget_section_drops_all_and_emits_for_dirty():
     store = DraftStore()
     events: list[tuple[str, str]] = []
     store.dirty_changed.connect(lambda sid, step: events.append((sid, step)))
@@ -96,7 +87,7 @@ def test_forget_section_drops_all_and_emits_for_dirty(_qapp):
     assert sorted(events) == [("s0", "align"), ("s0", "warp")]
 
 
-def test_clear_all_wipes_without_emitting(_qapp):
+def test_clear_all_wipes_without_emitting():
     store = DraftStore()
     events: list[tuple[str, str]] = []
     store.dirty_changed.connect(lambda sid, step: events.append((sid, step)))

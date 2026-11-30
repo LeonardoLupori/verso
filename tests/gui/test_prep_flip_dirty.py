@@ -10,18 +10,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
-from PyQt6.QtWidgets import QApplication
 
 from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
 from verso.gui.state import AppState
 from verso.gui.views.prep_view import PrepView
-
-
-@pytest.fixture(scope="module")
-def _qapp():
-    app = QApplication.instance() or QApplication([])
-    yield app
 
 
 def _section() -> Section:
@@ -59,7 +51,7 @@ def _state_with(section: Section) -> AppState:
     return state
 
 
-def test_flipping_back_clears_the_dirty_flag(_qapp):
+def test_flipping_back_clears_the_dirty_flag():
     section = _section()
     state = _state_with(section)
     mock = _make_prep_mock(section, state)
@@ -73,7 +65,7 @@ def test_flipping_back_clears_the_dirty_flag(_qapp):
     assert state.is_dirty(section.id, "prep") is False
 
 
-def test_flipping_back_stays_dirty_while_a_mask_edit_is_pending(_qapp):
+def test_flipping_back_stays_dirty_while_a_mask_edit_is_pending():
     """The two prep sub-edits are one dirty flag — an unsaved mask still counts."""
     section = _section()
     state = _state_with(section)
@@ -88,7 +80,7 @@ def test_flipping_back_stays_dirty_while_a_mask_edit_is_pending(_qapp):
     assert state.is_dirty(section.id, "prep") is True
 
 
-def test_flip_with_no_baseline_is_dirty(_qapp):
+def test_flip_with_no_baseline_is_dirty():
     """Before a baseline is stashed there is nothing to compare to — treat the
     flip as an edit rather than silently dropping it."""
     section = _section()
@@ -104,7 +96,7 @@ def test_flip_with_no_baseline_is_dirty(_qapp):
     assert state.is_dirty(section.id, "prep") is True
 
 
-def test_second_flip_axis_keeps_it_dirty(_qapp):
+def test_second_flip_axis_keeps_it_dirty():
     """H then V is not a revert — both differ from the baseline."""
     section = _section()
     state = _state_with(section)

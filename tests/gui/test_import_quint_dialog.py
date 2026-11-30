@@ -10,18 +10,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 from PIL import Image
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog
+from PyQt6.QtWidgets import QDialogButtonBox, QFileDialog
 
 from verso.gui.dialogs.import_quint import ImportQuintDialog
-
-
-@pytest.fixture(scope="module")
-def _qapp():
-    app = QApplication.instance() or QApplication([])
-    yield app
 
 
 def _png(path: Path, size: tuple[int, int]) -> None:
@@ -63,7 +56,7 @@ def _ok_enabled(dlg: ImportQuintDialog) -> bool:
     return btn is not None and btn.isEnabled()
 
 
-def test_load_json_populates_table_and_fixes_known_atlas(_qapp, tmp_path: Path):
+def test_load_json_populates_table_and_fixes_known_atlas(tmp_path: Path):
     dlg = ImportQuintDialog()
     dlg._load_json(_write_json(tmp_path))
 
@@ -107,9 +100,7 @@ def _thumbnail_json(tmp_path: Path) -> Path:
     return json_path
 
 
-def test_thumbnail_json_autodetects_reg_and_matches_originals_by_similarity(
-    _qapp, tmp_path, monkeypatch
-):
+def test_thumbnail_json_autodetects_reg_and_matches_originals_by_similarity(tmp_path, monkeypatch):
     """Thumbnails auto-resolve as registration; originals are added as files and fuzzy-matched."""
     json_path = _thumbnail_json(tmp_path)
     dlg = ImportQuintDialog()
@@ -141,7 +132,7 @@ def test_thumbnail_json_autodetects_reg_and_matches_originals_by_similarity(
     assert _ok_enabled(dlg)
 
 
-def test_unset_originals_are_calm_not_alarming(_qapp, tmp_path):
+def test_unset_originals_are_calm_not_alarming(tmp_path):
     """Before any originals are chosen the Full-res column is neutral, not a warning."""
     json_path = _thumbnail_json(tmp_path)
     dlg = ImportQuintDialog()
@@ -157,7 +148,7 @@ def test_unset_originals_are_calm_not_alarming(_qapp, tmp_path):
     assert "add the full-resolution images" in status
 
 
-def test_manual_original_override_moves_file_and_stays_unique(_qapp, tmp_path, monkeypatch):
+def test_manual_original_override_moves_file_and_stays_unique(tmp_path, monkeypatch):
     """Double-clicking a Full-res cell pins a file to that section, keeping 1:1."""
     json_path = _thumbnail_json(tmp_path)
     dlg = ImportQuintDialog()
@@ -180,7 +171,7 @@ def test_manual_original_override_moves_file_and_stays_unique(_qapp, tmp_path, m
     assert len({str(p) for p in dlg._orig.values()}) == len(dlg._orig)  # unique files
 
 
-def test_load_quicknii_xml_alignment(_qapp, tmp_path: Path):
+def test_load_quicknii_xml_alignment(tmp_path: Path):
     """The dialog reads a QuickNII .xml alignment, not only JSON."""
     xml = tmp_path / "AL1A-quicknii.xml"
     xml.write_text(
@@ -203,7 +194,7 @@ def test_load_quicknii_xml_alignment(_qapp, tmp_path: Path):
     assert dlg._orientation_combo.currentData() == "coronal"  # inferred from anchoring
 
 
-def test_load_json_presets_slicing_orientation(_qapp, tmp_path: Path):
+def test_load_json_presets_slicing_orientation(tmp_path: Path):
     """The orientation combo is preset from the anchoring geometry (here: sagittal)."""
     data = {
         "name": "s",
@@ -227,7 +218,7 @@ def test_load_json_presets_slicing_orientation(_qapp, tmp_path: Path):
     assert dlg._orientation_combo.currentData() == "sagittal"
 
 
-def test_unknown_target_enables_atlas_picker_and_warns(_qapp, tmp_path: Path):
+def test_unknown_target_enables_atlas_picker_and_warns(tmp_path: Path):
     dlg = ImportQuintDialog()
     dlg._load_json(_write_json(tmp_path, target="ABA_Custom.cutlas"))
 
@@ -235,7 +226,7 @@ def test_unknown_target_enables_atlas_picker_and_warns(_qapp, tmp_path: Path):
     assert dlg._atlas_warning.isVisibleTo(dlg)
 
 
-def test_ok_enables_once_all_matched(_qapp, tmp_path: Path, monkeypatch):
+def test_ok_enables_once_all_matched(tmp_path: Path, monkeypatch):
     json_path = _write_json(tmp_path)
     imgs = tmp_path / "imgs"
     imgs.mkdir()
@@ -254,7 +245,7 @@ def test_ok_enables_once_all_matched(_qapp, tmp_path: Path, monkeypatch):
     assert _ok_enabled(dlg)  # reuse default → originals are the registration images
 
 
-def test_missing_image_gates_ok_until_manual_assign(_qapp, tmp_path: Path, monkeypatch):
+def test_missing_image_gates_ok_until_manual_assign(tmp_path: Path, monkeypatch):
     json_path = _write_json(tmp_path)
     imgs = tmp_path / "imgs"
     imgs.mkdir()
@@ -277,7 +268,7 @@ def test_missing_image_gates_ok_until_manual_assign(_qapp, tmp_path: Path, monke
     assert _ok_enabled(dlg)
 
 
-def test_reuse_toggle_reveals_originals_row(_qapp, tmp_path: Path):
+def test_reuse_toggle_reveals_originals_row(tmp_path: Path):
     dlg = ImportQuintDialog()
     dlg._load_json(_write_json(tmp_path))
 

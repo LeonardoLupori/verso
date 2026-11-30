@@ -1,10 +1,10 @@
 """Shared fixtures for GUI tests.
 
-One ``QApplication`` lives for the whole GUI test session. Each test module's
-own ``_qapp`` fixture reuses it (``QApplication.instance() or ...``). Without
-this, the first module's application was destroyed when that module finished
-and a second one created later, so widgets made under the first one outlived
-it. Tearing those down at interpreter exit segfaulted the run intermittently,
+One ``QApplication`` lives for the whole GUI test session; the fixture is
+autouse, so tests don't request it. Test modules used to create their own in
+module-scoped fixtures: the first module's application was destroyed when that
+module finished and a second one created later, so widgets made under the first
+one outlived it. Tearing those down at interpreter exit segfaulted the run intermittently,
 after every test had passed (exit code 139 on CI).
 """
 

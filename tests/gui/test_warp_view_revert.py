@@ -10,19 +10,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-from PyQt6.QtWidgets import QApplication
-
 from verso.engine.model.alignment import ControlPoint, WarpState
 from verso.engine.model.project import AtlasRef, Project, Section
 from verso.gui.state import AppState
 from verso.gui.views.warp_view import WarpView
-
-
-@pytest.fixture(scope="module")
-def _qapp():
-    app = QApplication.instance() or QApplication([])
-    yield app
 
 
 def _section() -> Section:
@@ -75,7 +66,7 @@ def _make_warp_mock(section: Section, state: AppState) -> SimpleNamespace:
     return mock
 
 
-def test_clear_edits_discards_cps_after_navigating_away_and_back(_qapp):
+def test_clear_edits_discards_cps_after_navigating_away_and_back():
     section = _section()
     state = AppState()
     state.load_project(
@@ -104,7 +95,7 @@ def test_clear_edits_discards_cps_after_navigating_away_and_back(_qapp):
     assert state.is_dirty(section.id, "warp") is False
 
 
-def test_inactive_view_ignores_shared_panel_section_loaded(_qapp):
+def test_inactive_view_ignores_shared_panel_section_loaded():
     """A section_loaded for another slice must not clobber an inactive view.
 
     The canvas panel is shared, so its section_loaded signal reaches every

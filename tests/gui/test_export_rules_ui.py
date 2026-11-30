@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QGroupBox
+from PyQt6.QtWidgets import QGroupBox
 
 from verso.engine.export_rules import RULES, ExportRules, Step
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
@@ -17,12 +17,6 @@ from verso.gui.dialogs.export_rules import ExportRulesDialog, RulesSummary
 from verso.gui.views.overview_view import _ICON_ROLE, _ready_cell
 
 _PLANE = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
-
-
-@pytest.fixture(scope="module")
-def _qapp():
-    app = QApplication.instance() or QApplication([])
-    yield app
 
 
 def _section(sid: str, *, saved: bool = True, cps: bool = True, mask: bool = True) -> Section:
@@ -41,7 +35,7 @@ def _section(sid: str, *, saved: bool = True, cps: bool = True, mask: bool = Tru
 # --- the editor --------------------------------------------------------------
 
 
-def test_rules_dialog_has_one_box_per_rule_and_round_trips(_qapp):
+def test_rules_dialog_has_one_box_per_rule_and_round_trips():
     rules = ExportRules(no_alignment="skip", no_mask="whole_image")
     dlg = ExportRulesDialog(rules)
 
@@ -56,7 +50,7 @@ def test_rules_dialog_has_one_box_per_rule_and_round_trips(_qapp):
 # --- the summary line --------------------------------------------------------
 
 
-def test_summary_shows_only_the_rules_the_export_uses_and_follows_changes(_qapp):
+def test_summary_shows_only_the_rules_the_export_uses_and_follows_changes():
     new_rules = ExportRules(no_control_points="alignment_only")
     summary = RulesSummary(
         ExportRules(), {Step.ALIGNMENT, Step.CONTROL_POINTS}, edit_rules=lambda: new_rules
@@ -96,7 +90,7 @@ def _controller(monkeypatch, project, choices, new_rules=None):
     return controller, shown
 
 
-def test_changing_the_rules_from_the_stop_prompt_lets_the_export_continue(monkeypatch, _qapp):
+def test_changing_the_rules_from_the_stop_prompt_lets_the_export_continue(monkeypatch):
     project = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a", cps=False)])
     controller, _shown = _controller(
         monkeypatch,
@@ -110,7 +104,7 @@ def test_changing_the_rules_from_the_stop_prompt_lets_the_export_continue(monkey
     assert plan is not None and [s.id for s in plan.sections] == ["a"]
 
 
-def test_show_sections_selects_the_sections_that_stop_the_export(monkeypatch, _qapp):
+def test_show_sections_selects_the_sections_that_stop_the_export(monkeypatch):
     sections = [_section("ok"), _section("guess", saved=False)]
     project = Project(name="p", atlas=AtlasRef(name="a"), sections=sections)
     controller, shown = _controller(monkeypatch, project, [rules_ui.SHOW_SECTIONS])
@@ -122,7 +116,7 @@ def test_show_sections_selects_the_sections_that_stop_the_export(monkeypatch, _q
 # --- the Ready column --------------------------------------------------------
 
 
-def test_overview_shows_a_ready_column_that_follows_the_rules(_qapp):
+def test_overview_shows_a_ready_column_that_follows_the_rules():
     from verso.gui.state import AppState
     from verso.gui.views.overview_view import _COL_READY, OverviewView
 
