@@ -364,6 +364,11 @@ classdef VersoRegistration < handle
             % Exposes the pure-MATLAB zstd decoder to matlab/tests/tZstd.m.
             out = zstdDecompress(src);
         end
+
+        function arr = readZarrArrayForTesting(arrayDir)
+            % Exposes the Zarr v3 reader to matlab/tests/tZarr.m.
+            arr = readZarrArray(arrayDir);
+        end
     end
 
     methods (Access = private)
