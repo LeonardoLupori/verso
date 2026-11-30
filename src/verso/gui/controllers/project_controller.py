@@ -15,7 +15,9 @@ window re-renders. The window reference is kept only to parent modal dialogs.
 from __future__ import annotations
 
 import contextlib
+import copy
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -37,12 +39,40 @@ if TYPE_CHECKING:
     from verso.gui.main_window import MainWindow
 
 
+_ALIGN_STEPS = ("align", "warp")
+
+
+@dataclass
+class _FlipStash:
+    """A section's alignment + warp as they were before a flip wiped them.
+
+    ``flips`` is the (horizontal, vertical) orientation they belong to.
+    Flipping back to it restores everything -- including unsaved-edit flags and
+    "Clear edits" baselines -- as long as the section is the same object and
+    its alignment/warp still equal ``after_wipe`` (no edits since the wipe).
+    """
+
+    section: Section
+    flips: tuple[bool, bool]
+    alignment: object
+    warp: object
+    dirty: dict[str, bool]
+    baselines: dict[str, object | None]
+    after_wipe: tuple[object, object] | None = None
+
+
+def _alignment_snapshot(section) -> tuple[object, object]:
+    return copy.deepcopy(section.alignment), copy.deepcopy(section.warp)
+
+
 class ProjectController:
     """Series-anchoring proposals + project persistence for the current project."""
 
     def __init__(self, window: MainWindow) -> None:
         self._window = window
         self._state = window._state
+        # section id -> pre-flip alignment, so flipping back restores it (#53).
+        self._flip_stash: dict[str, _FlipStash] = {}
 
     # ------------------------------------------------------------------
     # Series anchoring proposals (thin orchestration over engine.anchoring)
@@ -99,6 +129,9 @@ class ProjectController:
         path = path or self._state.project_path
         if project is None or path is None:
             return
+        # Once a flip's wipe has been written to disk it is real: restoring the
+        # old saved plane on flip-back would claim an alignment the file lacks.
+        self._flip_stash.clear()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             project.save(path)
@@ -347,16 +380,43 @@ class ProjectController:
             project.dialog_prefs.show_align_deletion = False
         return confirmed
 
-    def invalidate_alignment_for_flip(self, section) -> bool:
+    def invalidate_alignment_for_flip(
+        self, section, previous_flips: tuple[bool, bool] | None = None
+    ) -> bool:
         """Wipe a section's alignment + warp the instant its flip is toggled.
 
         A horizontal/vertical flip changes the image coordinate frame, so any
         existing registration no longer applies.  Doing this at toggle time (not
         at save time) means a re-alignment performed in the new orientation is
-        preserved through the next save instead of being wiped by it. Returns
-        True if anything was wiped (so the caller can refresh the relevant UI).
+        preserved through the next save instead of being wiped by it.
+
+        The wiped alignment is kept aside with ``previous_flips`` (the
+        orientation before this toggle; call after updating the flags). When
+        the section is flipped back to that orientation with no alignment edits
+        in between, and the project has not been written meanwhile, it is
+        restored exactly, so flip-and-back changes nothing (issue #53).
+
+        Returns True if the alignment changed -- wiped or restored -- so the
+        caller can refresh the relevant UI.
         """
         from verso.engine.drafts import reset_alignment
+
+        flips = (
+            bool(section.preprocessing.flip_horizontal),
+            bool(section.preprocessing.flip_vertical),
+        )
+        stash = self._flip_stash.get(section.id)
+        if stash is not None and (
+            stash.section is not section or stash.after_wipe != _alignment_snapshot(section)
+        ):
+            # A reloaded project, or the user re-aligned after the flip: the
+            # old alignment is no longer the one to come back to.
+            del self._flip_stash[section.id]
+            stash = None
+        if stash is not None and stash.flips == flips:
+            del self._flip_stash[section.id]
+            self._restore_flip_stash(stash)
+            return True
 
         has_alignment = (
             section.alignment.status != AlignmentStatus.NOT_STARTED
@@ -365,10 +425,37 @@ class ProjectController:
         )
         if not has_alignment:
             return False
+        if stash is None and previous_flips is not None:
+            stash = _FlipStash(
+                section=section,
+                flips=(bool(previous_flips[0]), bool(previous_flips[1])),
+                alignment=copy.deepcopy(section.alignment),
+                warp=copy.deepcopy(section.warp),
+                dirty={s: self._state.is_dirty(section.id, s) for s in _ALIGN_STEPS},
+                baselines={s: self._state.get_baseline(section.id, s) for s in _ALIGN_STEPS},
+            )
         reset_alignment(section)
         self.clear_alignment_view_state(section)
         self.seed_alignment_to_default_proposal(section)
+        if stash is not None:
+            stash.after_wipe = _alignment_snapshot(section)
+            self._flip_stash[section.id] = stash
         return True
+
+    def _restore_flip_stash(self, stash: _FlipStash) -> None:
+        """Put back a section's pre-flip alignment, warp and edit bookkeeping."""
+        section = stash.section
+        section.alignment = copy.deepcopy(stash.alignment)
+        section.warp = copy.deepcopy(stash.warp)
+        self.clear_alignment_view_state(section)
+        for step in _ALIGN_STEPS:
+            baseline = stash.baselines[step]
+            if baseline is not None:
+                self._state.set_baseline(section.id, step, baseline)
+            if stash.dirty[step]:
+                self._state.mark_dirty(section.id, step)
+        # Neighbours' default proposals depend on this section's plane.
+        self.seed_alignment_to_default_proposal(section)
 
     def clear_alignment_view_state(self, section) -> None:
         """Drop registry dirty + stashed baselines for a section whose alignment

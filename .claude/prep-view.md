@@ -131,7 +131,7 @@ are:
 
 | Method | Effect |
 |---|---|
-| `save()` | Write the dirty slice-mask PNG, sync `section.preprocessing.slice_mask_path`. If a flip changed during the draft, also wipe the slice's alignment + warp (the old alignment was anchored in the un-flipped frame). Re-snapshot `_baseline_preprocessing`. |
+| `save()` | Write the dirty slice-mask PNG, sync `section.preprocessing.slice_mask_path`. Re-snapshot `_baseline_preprocessing`. It never touches the alignment: a flip wipes the slice's alignment + warp the moment it is toggled (`ProjectController.invalidate_alignment_for_flip`; the old alignment was anchored in the other frame). Flipping back to the original orientation restores them exactly, unsaved-edit flags included, unless the alignment was edited or the project was written in between (issue #53). |
 | `clear()` | Delete the slice-mask PNG from disk, reset `section.preprocessing` to defaults, drop in-memory buffers, re-snapshot baseline. If a flip toggled to False as part of clearing, also wipe alignment + warp. |
 | `discard()` | Deep-copy `_baseline_preprocessing` back onto the section, drop in-memory buffers, reload the mask from disk. Used on slice change, view switch, and when the user picks Discard in a Save/Discard/Cancel dialog. |
 | `is_dirty()` | True iff any draft change is pending. Drives `SaveBarBox.set_dirty`. |

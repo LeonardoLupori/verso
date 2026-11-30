@@ -8,8 +8,10 @@ saved.  (That prep save itself never touches the alignment is covered at the
 engine level by ``test_commit_prep_draft_preserves_alignment_through_flip``.)
 """
 
+import copy
 from types import SimpleNamespace
 
+from verso.engine.drafts import reset_alignment
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import DialogPrefs, Section
 from verso.gui.controllers.project_controller import ProjectController
@@ -21,18 +23,33 @@ class _FakeState:
     section_index = 0
     atlas = None  # keeps seed_alignment_to_default_proposal a no-op
 
-    def __init__(self, *, project=None, dirty_steps=()):
+    def __init__(self, *, project=None, dirty_steps=(), project_path=None):
         self.project = project
-        self._dirty_steps = set(dirty_steps)
+        self.project_path = project_path
+        self._dirty = {("*", s) for s in dirty_steps}  # "*": any section
+        self._baselines: dict[tuple[str, str], object] = {}
 
-    def clear_dirty(self, _section_id, _step):
+    def mark_dirty(self, section_id, step):
+        self._dirty.add((section_id, step))
+
+    def clear_dirty(self, section_id, step):
+        self._dirty.discard((section_id, step))
+        self._dirty.discard(("*", step))
+
+    def is_dirty(self, section_id, step):
+        return (section_id, step) in self._dirty or ("*", step) in self._dirty
+
+    def set_baseline(self, section_id, step, snapshot):
+        self._baselines.setdefault((section_id, step), snapshot)
+
+    def get_baseline(self, section_id, step):
+        return self._baselines.get((section_id, step))
+
+    def pop_baseline(self, section_id, step):
+        return self._baselines.pop((section_id, step), None)
+
+    def show_status(self, _message):
         pass
-
-    def pop_baseline(self, _section_id, _step):
-        return None
-
-    def is_dirty(self, _section_id, step):
-        return step in self._dirty_steps
 
 
 def _controller(state: _FakeState | None = None) -> ProjectController:
@@ -164,3 +181,107 @@ def test_confirm_flip_shows_dialog_for_dirty_unsaved_alignment(monkeypatch):
 
     assert project.confirm_flip(section) is True
     assert called is True
+
+
+# ---------------------------------------------------------------------------
+# Flipping back restores the alignment (issue #53)
+# ---------------------------------------------------------------------------
+
+
+def _toggle(project: ProjectController, section: Section, *, horizontal: bool) -> bool:
+    """Toggle one flip the way MainWindow._on_flip_changed does."""
+    prep = section.preprocessing
+    previous = (prep.flip_horizontal, prep.flip_vertical)
+    if horizontal:
+        prep.flip_horizontal = not prep.flip_horizontal
+    else:
+        prep.flip_vertical = not prep.flip_vertical
+    return project.invalidate_alignment_for_flip(section, previous)
+
+
+def test_flip_and_back_restores_alignment_and_warp():
+    section = _stored_anchoring_section()
+    before = (copy.deepcopy(section.alignment), copy.deepcopy(section.warp))
+    project = _controller()
+
+    assert _toggle(project, section, horizontal=True) is True
+    assert section.alignment.stored_anchoring is None  # wiped while flipped
+    assert _toggle(project, section, horizontal=True) is True
+
+    assert (section.alignment, section.warp) == before
+
+
+def test_flip_and_back_restores_unsaved_edit_flags_and_baselines():
+    section = _stored_anchoring_section()
+    state = _FakeState()
+    state.mark_dirty(section.id, "warp")
+    state.set_baseline(section.id, "warp", "warp-baseline")
+    state.set_baseline(section.id, "align", "align-baseline")
+    project = _controller(state)
+
+    _toggle(project, section, horizontal=False)
+    assert not state.is_dirty(section.id, "warp")
+    assert state.get_baseline(section.id, "warp") is None
+    _toggle(project, section, horizontal=False)
+
+    assert state.is_dirty(section.id, "warp")
+    assert not state.is_dirty(section.id, "align")
+    assert state.get_baseline(section.id, "warp") == "warp-baseline"
+    assert state.get_baseline(section.id, "align") == "align-baseline"
+
+
+def test_alignment_returns_only_in_its_original_orientation():
+    section = _stored_anchoring_section()
+    before = copy.deepcopy(section.alignment)
+    project = _controller()
+
+    _toggle(project, section, horizontal=True)  # (T, F)
+    _toggle(project, section, horizontal=False)  # (T, T)
+    _toggle(project, section, horizontal=True)  # (F, T): still not the original
+    assert section.alignment.stored_anchoring is None
+    _toggle(project, section, horizontal=False)  # (F, F): original orientation
+
+    assert section.alignment == before
+
+
+def test_no_restore_after_realigning_in_the_new_orientation():
+    section = _stored_anchoring_section()
+    project = _controller()
+
+    _toggle(project, section, horizontal=True)
+    section.warp.control_points.append(ControlPoint(1, 2, 3, 4))  # new work while flipped
+    _toggle(project, section, horizontal=True)
+
+    # Flipping back invalidates the new work as usual; the old alignment stays gone.
+    assert section.alignment.stored_anchoring is None
+    assert section.warp.control_points == []
+
+
+def test_no_restore_once_the_wipe_was_written(tmp_path):
+    section = _stored_anchoring_section()
+    saved = []
+    state = _FakeState(
+        project=SimpleNamespace(sections=[section], save=saved.append),
+        project_path=tmp_path / "project-verso.json",
+    )
+    project = _controller(state)
+
+    _toggle(project, section, horizontal=True)
+    project.write_project()  # e.g. saving another section writes the wipe
+    _toggle(project, section, horizontal=True)
+
+    assert saved, "write_project did not write"
+    assert section.alignment.stored_anchoring is None
+
+
+def test_no_restore_onto_a_reloaded_section():
+    section = _stored_anchoring_section()
+    project = _controller()
+    _toggle(project, section, horizontal=True)
+
+    reloaded = _stored_anchoring_section()  # same id, new object (project reopened)
+    reloaded.preprocessing.flip_horizontal = True
+    reset_alignment(reloaded)
+    _toggle(project, reloaded, horizontal=True)
+
+    assert reloaded.alignment.stored_anchoring is None
