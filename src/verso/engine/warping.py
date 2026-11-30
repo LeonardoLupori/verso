@@ -98,19 +98,30 @@ def _prepare_warp(
     return pts, src_norm, dst_norm, scale
 
 
-def _barycentric_map(
+def _piecewise_affine(
     tri_pts: np.ndarray,
     value_pts: np.ndarray,
     query: np.ndarray,
     scale: np.ndarray,
 ) -> np.ndarray:
-    """Piecewise-affine map of ``query`` by barycentric interpolation.
+    """Piecewise-affine map of ``query``: the single warp evaluator.
 
-    Triangulates ``tri_pts`` (scaled to VisuAlign's aspect via ``scale``),
-    locates each query point's enclosing triangle, and interpolates the
-    corresponding ``value_pts`` with that point's barycentric weights. The two
-    warp directions differ only in which set is triangulated and which is
-    interpolated, so both call this with the roles swapped.
+    Triangulates ``tri_pts`` (scaled to VisuAlign's aspect via ``scale``) and,
+    inside each triangle, interpolates ``value_pts`` linearly. Both point-warp
+    directions and the overlay remap (:func:`build_backward_remap`) call this,
+    so every path maps a point the same way, frame edges included.
+
+    Each triangle's barycentric interpolation is collapsed to one affine map
+    ``value = coef · q_scaled + bias`` (reusing qhull's barycentric
+    ``tri.transform``), so the per-point step is a few flat multiplies instead
+    of (M, 2, 2) and (M, 3) barycentric temporaries, which dominated the cost
+    during live warp drags.
+
+    Results are **not** clipped: near the frame edge the warp extrapolates
+    past ``[0, 1]`` like the affine anchoring does, and callers that need to
+    know whether a point is inside the frame or the atlas test that
+    themselves (#88). Query points outside the convex hull (more than 10% of
+    the frame outside it, see :data:`_CORNERS`) pass through unchanged.
 
     Args:
         tri_pts: (N, 2) normalised points to triangulate (corner anchors included).
@@ -119,25 +130,37 @@ def _barycentric_map(
         scale: (2,) anisotropy factor applied to the triangulation and queries.
 
     Returns:
-        (M, 2) interpolated values clipped to ``[0, 1]``; query points outside
-        the convex hull pass through unchanged (clipped).
+        (M, 2) float64 mapped points.
     """
     tri = Delaunay(tri_pts * scale)
-    simplices = tri.find_simplex(query * scale)
 
-    out = np.clip(query.copy(), 0.0, 1.0)
+    bary_t = tri.transform[:, :2, :]  # (T, 2, 2) barycentric matrix
+    offset = tri.transform[:, 2, :]  # (T, 2) triangle origin (scaled space)
+    verts = tri.simplices  # (T, 3) vertex indices
+    v2 = value_pts[verts[:, 2]]
+    edges = np.stack(  # (T, 2, 2) value edge vectors
+        [value_pts[verts[:, 0]] - v2, value_pts[verts[:, 1]] - v2], axis=2
+    )
+    coef = edges @ bary_t  # (T, 2, 2) maps scaled query -> value
+    bias = v2 - np.einsum("tij,tj->ti", coef, offset)  # (T, 2)
+    # Contiguous 1-D component arrays so the per-point gather stays cheap.
+    a00 = np.ascontiguousarray(coef[:, 0, 0])
+    a01 = np.ascontiguousarray(coef[:, 0, 1])
+    a10 = np.ascontiguousarray(coef[:, 1, 0])
+    a11 = np.ascontiguousarray(coef[:, 1, 1])
+    b0 = np.ascontiguousarray(bias[:, 0])
+    b1 = np.ascontiguousarray(bias[:, 1])
+
+    query_scaled = query * scale
+    simplices = tri.find_simplex(query_scaled)
     valid = simplices >= 0
-    if not np.any(valid):
-        return out
 
-    T = tri.transform[simplices[valid], :2]
-    r = query[valid] * scale - tri.transform[simplices[valid], 2]
-    b = np.einsum("ijk,ik->ij", T, r)
-    bary = np.column_stack([b, 1.0 - b.sum(axis=1)])
-
-    idx = tri.simplices[simplices[valid]]
-    out[valid, 0] = np.clip((bary * value_pts[idx, 0]).sum(axis=1), 0.0, 1.0)
-    out[valid, 1] = np.clip((bary * value_pts[idx, 1]).sum(axis=1), 0.0, 1.0)
+    out = np.array(query, dtype=np.float64, copy=True)
+    t = simplices[valid]
+    qx = query_scaled[valid, 0]
+    qy = query_scaled[valid, 1]
+    out[valid, 0] = a00[t] * qx + a01[t] * qy + b0[t]
+    out[valid, 1] = a10[t] * qx + a11[t] * qy + b1[t]
     return out
 
 
@@ -152,19 +175,18 @@ def find_atlas_position(
     """Given a section position (s, t) in [0,1], return the atlas (u, v) [0,1].
 
     Uses the current triangulation (with corner anchors) to map from section
-    space into atlas overlay space.  If (s, t) is outside the convex hull the
-    nearest corner is returned.
+    space into atlas overlay space. The result is not clipped to ``[0, 1]``.
 
     Args:
-        s: Normalised section x in [0, 1].
-        t: Normalised section y in [0, 1].
+        s: Normalised section x (``[0, 1]`` inside the frame).
+        t: Normalised section y (``[0, 1]`` inside the frame).
         src_px: (N, 2) control-point atlas positions in working-resolution pixels.
         dst_px: (N, 2) control-point section positions in working-resolution pixels.
         work_w: Working image width in pixels (used to normalise control points).
         work_h: Working image height in pixels.
 
     Returns:
-        (u, v) atlas normalised position clipped to [0, 1].
+        (u, v) atlas normalised position.
     """
     uv = warp_points_section_to_atlas(
         np.array([[s, t]], dtype=np.float64), src_px, dst_px, work_w, work_h
@@ -183,11 +205,13 @@ def warp_points_section_to_atlas(
 
     Batch (vectorised) form of :func:`find_atlas_position`, and the mirror of
     :func:`warp_points_atlas_to_section`: triangulates on the *dst* (section)
-    anchors and interpolates *src* (atlas) coords for each input point. Points
-    outside the convex hull pass through unchanged (clipped to ``[0, 1]``).
+    anchors and interpolates *src* (atlas) coords for each input point. Results
+    are not clipped to ``[0, 1]``; points outside the convex hull pass through
+    unchanged.
 
     Args:
-        points_norm: (M, 2) normalised section-space points in ``[0, 1]``.
+        points_norm: (M, 2) normalised section-space points (``[0, 1]`` inside
+            the frame).
         src_px: (N, 2) atlas-space control points in working-resolution pixels.
         dst_px: (N, 2) section-space control points in working-resolution pixels.
         work_w: Working image width in pixels (used to normalise control points).
@@ -198,9 +222,9 @@ def warp_points_section_to_atlas(
     """
     pts, src_norm, dst_norm, scale = _prepare_warp(points_norm, src_px, dst_px, work_w, work_h)
     if len(dst_norm) == 0 or np.allclose(src_norm, dst_norm):
-        return np.clip(pts, 0.0, 1.0)
+        return pts.copy()
     # Triangulate the section (dst) anchors; interpolate the atlas (src) coords.
-    return _barycentric_map(_with_corners(dst_norm), _with_corners(src_norm), pts, scale)
+    return _piecewise_affine(_with_corners(dst_norm), _with_corners(src_norm), pts, scale)
 
 
 def warp_points_atlas_to_section(
@@ -214,11 +238,12 @@ def warp_points_atlas_to_section(
 
     Mirror of the backward map in :func:`warp_overlay`: triangulates on the
     *src* (atlas) anchors and interpolates *dst* (section) coords for each
-    input point. Points outside the convex hull pass through unchanged
-    (clipped to ``[0, 1]``).
+    input point. Results are not clipped to ``[0, 1]``; points outside the
+    convex hull pass through unchanged.
 
     Args:
-        points_norm: (M, 2) normalised atlas-space points in ``[0, 1]``.
+        points_norm: (M, 2) normalised atlas-space points (``[0, 1]`` inside
+            the frame).
         src_px: (N, 2) atlas-space control points in working-resolution pixels.
         dst_px: (N, 2) section-space control points in working-resolution pixels.
         work_w: Working image width in pixels (used to normalise control points).
@@ -229,9 +254,9 @@ def warp_points_atlas_to_section(
     """
     pts, src_norm, dst_norm, scale = _prepare_warp(points_norm, src_px, dst_px, work_w, work_h)
     if len(src_norm) == 0 or np.allclose(src_norm, dst_norm):
-        return np.clip(pts, 0.0, 1.0)
+        return pts.copy()
     # Triangulate the atlas (src) anchors; interpolate the section (dst) coords.
-    return _barycentric_map(_with_corners(src_norm), _with_corners(dst_norm), pts, scale)
+    return _piecewise_affine(_with_corners(src_norm), _with_corners(dst_norm), pts, scale)
 
 
 def build_backward_remap(
@@ -248,6 +273,8 @@ def build_backward_remap(
     matching the warp direction used by :func:`warp_overlay`.  The returned
     arrays are ready to pass directly to ``cv2.remap`` with any interpolation
     mode.  Pixels outside the convex hull of *dst* default to identity (no warp).
+    The per-pixel map is :func:`_piecewise_affine`, the evaluator the point
+    warps use, so the overlay and the point mapping agree at every pixel.
 
     Args:
         h: Output image height in pixels.
@@ -263,42 +290,9 @@ def build_backward_remap(
     wh = np.array([work_w, work_h], dtype=np.float64)
     src_norm = np.asarray(src_px, dtype=np.float64).reshape(-1, 2) / wh
     dst_norm = np.asarray(dst_px, dtype=np.float64).reshape(-1, 2) / wh
-    aspect = work_w / work_h
 
     src_all = _with_corners(src_norm) if len(src_norm) else _CORNERS.copy()
     dst_all = _with_corners(dst_norm) if len(dst_norm) else _CORNERS.copy()
-
-    # Triangulate in the section's true aspect ratio so the topology matches
-    # VisuAlign (see :func:`_tri_scale`).  The dst anchors and the per-pixel
-    # query points are scaled by the same factor; *src* stays in normalised atlas
-    # space because it is the interpolation output, not part of the geometry.
-    scale = _tri_scale(aspect)
-    tri = Delaunay(dst_all * scale)
-
-    # Collapse each dst triangle to a single affine pixel→atlas map.  The warp is
-    # piecewise affine, so inside a triangle the atlas position is an affine
-    # function of the (scaled) pixel: ``atlas = coef · p_scaled + bias``.
-    # Precomputing one such affine per triangle (reusing qhull's barycentric
-    # ``tri.transform``) lets the per-pixel step run as a few flat multiplies
-    # instead of building (M,2,2) and (M,3) barycentric temporaries — the latter
-    # dominated the cost during live warp drags.  Result is bit-identical to the
-    # barycentric formulation.
-    bary_T = tri.transform[:, :2, :]  # (T, 2, 2) barycentric matrix
-    offset = tri.transform[:, 2, :]  # (T, 2) triangle origin (scaled space)
-    verts = tri.simplices  # (T, 3) vertex indices
-    s2 = src_all[verts[:, 2]]
-    edges = np.stack(  # (T, 2, 2) src edge vectors
-        [src_all[verts[:, 0]] - s2, src_all[verts[:, 1]] - s2], axis=2
-    )
-    coef = edges @ bary_T  # (T, 2, 2) maps scaled-pixel → atlas
-    bias = s2 - np.einsum("tij,tj->ti", coef, offset)  # (T, 2)
-    # Contiguous 1-D component arrays so the per-pixel gather stays cheap.
-    a00 = np.ascontiguousarray(coef[:, 0, 0])
-    a01 = np.ascontiguousarray(coef[:, 0, 1])
-    a10 = np.ascontiguousarray(coef[:, 1, 0])
-    a11 = np.ascontiguousarray(coef[:, 1, 1])
-    b0 = np.ascontiguousarray(bias[:, 0])
-    b1 = np.ascontiguousarray(bias[:, 1])
 
     # ``i / N`` (pixel left/top edge), matching VisuAlign's sampling and VERSO's
     # atlas slice / quantification grids. With this convention an identity warp
@@ -309,23 +303,12 @@ def build_backward_remap(
     ys = np.arange(h, dtype=np.float64) / h
     grid_x, grid_y = np.meshgrid(xs, ys)  # (H, W) each
     pixels = np.column_stack([grid_x.ravel(), grid_y.ravel()])  # (H*W, 2) normalised
-    pixels_scaled = pixels * scale  # triangulation space
 
-    simplices = tri.find_simplex(pixels_scaled)
-    valid = simplices >= 0
-
-    # Identity (no warp) outside the convex hull; warped pixels overwritten below.
-    map_x = (pixels[:, 0] * w).astype(np.float32)
-    map_y = (pixels[:, 1] * h).astype(np.float32)
-
-    s = simplices[valid]
-    px = pixels_scaled[valid, 0]
-    py = pixels_scaled[valid, 1]
-    atlas_x = a00[s] * px + a01[s] * py + b0[s]  # normalised [0, 1]
-    atlas_y = a10[s] * px + a11[s] * py + b1[s]
-    map_x[valid] = (atlas_x * w).astype(np.float32)
-    map_y[valid] = (atlas_y * h).astype(np.float32)
-
+    # Same evaluator as the point warps: triangulate the section (dst) anchors
+    # in the section's true aspect ratio, interpolate the atlas (src) coords.
+    atlas = _piecewise_affine(dst_all, src_all, pixels, _tri_scale(work_w / work_h))
+    map_x = (atlas[:, 0] * w).astype(np.float32)
+    map_y = (atlas[:, 1] * h).astype(np.float32)
     return map_x.reshape(h, w), map_y.reshape(h, w)
 
 

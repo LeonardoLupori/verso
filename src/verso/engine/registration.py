@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from verso.engine.anchoring import anchoring_to_vectors
+from verso.engine.anchoring import anchoring_to_vectors, project_onto_plane
 from verso.engine.atlas import AtlasVolume, boundary_mask
 from verso.engine.frames import (
     flip_pixel_indices,
@@ -264,12 +264,9 @@ class VersoRegistration:
 
         pts = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
         st = self._image_px_to_st(snap, pts, space)
-        if len(snap.src_px):
-            uv = warp_points_section_to_atlas(
-                st, snap.src_px, snap.dst_px, snap.work_w, snap.work_h
-            )
-        else:
-            uv = st
+        # Not clipped: points the warp moves past the frame edge extrapolate,
+        # as they do without control points (#88).
+        uv = warp_points_section_to_atlas(st, snap.src_px, snap.dst_px, snap.work_w, snap.work_h)
 
         voxel = self._st_to_voxel(snap, uv)
         coords = self._to_units(voxel, units)
@@ -332,8 +329,7 @@ class VersoRegistration:
             dist = np.abs(rel @ normal)  # perpendicular distance, voxels
 
             # Affine inverse onto the section plane -> atlas-overlay (u, v).
-            pinv = np.linalg.pinv(np.column_stack([snap.u, snap.v]))  # (2, 3)
-            uv = rel @ pinv.T  # (N, 2)
+            uv = project_onto_plane(pts, snap.o, snap.u, snap.v)  # (N, 2)
             inside = (uv[:, 0] >= 0.0) & (uv[:, 0] <= 1.0) & (uv[:, 1] >= 0.0) & (uv[:, 1] <= 1.0)
 
             better = inside & (dist < best_dist)
@@ -450,12 +446,9 @@ class VersoRegistration:
                 np.column_stack([cc.ravel(), rr.ravel()]), out_w, out_h, snap.flip_h, snap.flip_v
             )
             st = idx / np.array([out_w, out_h], dtype=np.float64)
-            if len(snap.src_px):
-                uv = warp_points_section_to_atlas(
-                    st, snap.src_px, snap.dst_px, snap.work_w, snap.work_h
-                )
-            else:
-                uv = st
+            uv = warp_points_section_to_atlas(
+                st, snap.src_px, snap.dst_px, snap.work_w, snap.work_h
+            )
 
             voxel = self._st_to_voxel(snap, uv).reshape(r1 - r0, out_w, 3)
 

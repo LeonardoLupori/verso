@@ -127,9 +127,10 @@ port:
     `warping.py::_tri_scale`).
   - `warp_points_section_to_atlas` triangulates on the **dst** (section)
     points and interpolates the **src** (atlas) coordinate; the reverse
-    direction triangulates on **src**. Both fall back to identity
-    (clipped to `[0,1]`) when there are no control points, or when a query
-    point falls outside the triangulation's convex hull.
+    direction triangulates on **src**. Both fall back to identity when
+    there are no control points, or when a query point falls outside the
+    triangulation's convex hull. Nothing is clipped to `[0,1]`: near the frame
+    edge the warp extrapolates, like the affine anchoring (#88).
   - **MATLAB equivalent**: `DT = delaunayTriangulation(scaledPoints);
     [triId, bary] = pointLocation(DT, scaledQueryPoints);` — `pointLocation`
     on a 2-D `delaunayTriangulation` returns barycentric coordinates
@@ -138,7 +139,8 @@ port:
     `tri.transform` in one call. No toolbox required (base MATLAB).
 - **Nearest-section search** (`coord_atlas_to_image`'s reverse direction):
   for each section, project the query voxel onto the section's plane via
-  `pinv([u v])` (MATLAB's `pinv` is equivalent to `numpy.linalg.pinv`),
+  `pinv([u v])` (`anchoring.project_onto_plane`; MATLAB's `pinv` is
+  equivalent to `numpy.linalg.pinv`),
   check the projected `(s,t)` falls in `[0,1]²`, and take the plane with
   smallest perpendicular distance (`|dot(rel, normalize(cross(u,v)))|`)
   among sections whose footprint covers the point.

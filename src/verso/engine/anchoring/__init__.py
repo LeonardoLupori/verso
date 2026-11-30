@@ -35,6 +35,7 @@ from verso.engine.anchoring.core import (
     normalized_to_atlas,
     normalized_to_pixel,
     pixel_to_normalized,
+    project_onto_plane,
     vectors_to_anchoring,
 )
 from verso.engine.anchoring.manipulate import (
@@ -80,6 +81,7 @@ __all__ = [
     "pack_series_anchoring",
     "pixel_to_normalized",
     "plane_tilt_deg",
+    "project_onto_plane",
     "propagate_series_anchorings",
     "reset_in_progress_to_default_proposals",
     "rotate_anchoring",

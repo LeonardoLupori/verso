@@ -2,6 +2,7 @@
 
 import cv2
 import numpy as np
+import pytest
 from scipy.spatial import Delaunay
 
 from verso.engine.warping import (
@@ -302,8 +303,37 @@ def test_warp_points_section_to_atlas_roundtrip_at_control_points():
 
 
 def test_warp_points_section_to_atlas_identity_without_cps():
-    """No control points → identity (points pass through, clipped to [0, 1])."""
+    """No control points → identity, also outside the frame (no clipping, #88)."""
     empty = np.empty((0, 2))
-    pts = np.array([[0.25, 0.75], [1.5, -0.2]])
+    pts = np.array([[0.25, 0.75], [1.05, -0.02]])
     out = warp_points_section_to_atlas(pts, empty, empty, 40, 30)
-    np.testing.assert_allclose(out, [[0.25, 0.75], [1.0, 0.0]])
+    np.testing.assert_allclose(out, pts)
+
+
+def test_point_warp_extrapolates_past_the_frame_like_the_overlay():
+    """#88: near the edge the point warp follows the overlay, not the clamped frame.
+
+    Control point (95, 50) -> (85, 50) on a 100x100 section pulls atlas content
+    from beyond the right edge into the frame. The overlay remap samples the
+    atlas at x = 102.2 for s = 0.97; the point warp used to return u = 1.0.
+    """
+    src = np.array([[95.0, 50.0]])
+    dst = np.array([[85.0, 50.0]])
+    uv = warp_points_section_to_atlas(np.array([[0.97, 0.5]]), src, dst, 100, 100)
+    map_x, _ = build_backward_remap(100, 100, src, dst, 100, 100)
+    assert uv[0, 0] > 1.0
+    assert uv[0, 0] * 100 == pytest.approx(float(map_x[50, 97]), abs=1e-4)
+
+
+def test_point_warp_and_overlay_remap_agree_at_every_pixel():
+    """One evaluator: the remap is the point warp sampled on the pixel grid."""
+    rng = np.random.default_rng(7)
+    work_w, work_h = 120, 80
+    src = rng.uniform(0.05, 0.95, (8, 2)) * [work_w, work_h]
+    dst = src + rng.normal(0, 6, src.shape)
+    map_x, map_y = build_backward_remap(work_h, work_w, src, dst, work_w, work_h)
+    cols, rows = np.meshgrid(np.arange(work_w) / work_w, np.arange(work_h) / work_h)
+    st = np.column_stack([cols.ravel(), rows.ravel()])
+    uv = warp_points_section_to_atlas(st, src, dst, work_w, work_h)
+    np.testing.assert_allclose(map_x.ravel(), uv[:, 0] * work_w, atol=1e-3)
+    np.testing.assert_allclose(map_y.ravel(), uv[:, 1] * work_h, atol=1e-3)
