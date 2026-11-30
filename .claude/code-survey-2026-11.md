@@ -133,7 +133,7 @@ Ways the GUI and a script on the same saved JSON produce different output:
 | 2 | [#72](https://github.com/LeonardoLupori/verso/issues/72) · **Large region IDs are corrupted in exports.** Labels are remapped as `float32`, which cannot hold Allen IDs above 2²⁴ (e.g. 312782574), so those regions get the wrong colour. ✓ | [export_images.py:257](../src/verso/engine/io/export_images.py#L257) |
 | 3 | [#73](https://github.com/LeonardoLupori/verso/issues/73) · **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ **Fixed (PR #93):** `prepare_registration_inputs` flips the image and mask into the displayed frame. | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
 | 4 | [#74](https://github.com/LeonardoLupori/verso/issues/74) · **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ **Fixed (PR #93):** PNGs are written flipped and always rewritten; the export offers a refresh even when none is missing. | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
-| 5 | [#75](https://github.com/LeonardoLupori/verso/issues/75) · **Add images never records image dimensions.** `populate_metadata` runs only in New/Import, so added sections stay at (0,0). `VersoRegistration` then rejects the **whole project**, so quantification fails for everything. ✓ | [project_controller.py:469](../src/verso/gui/controllers/project_controller.py#L469) |
+| 5 | [#75](https://github.com/LeonardoLupori/verso/issues/75) · **Add images never records image dimensions.** `populate_metadata` runs only in New/Import, so added sections stay at (0,0). `VersoRegistration` then rejects the **whole project**, so quantification fails for everything. ✓ **Fixed:** Add images calls `project_metadata.fill_section_dimensions`, and so does every project load, which repairs projects already affected. | [project_controller.py:469](../src/verso/gui/controllers/project_controller.py#L469) |
 | 6 | [#76](https://github.com/LeonardoLupori/verso/issues/76) · **Batch actions use the old project after "Discard".** For example, Clear all masks deletes the PNGs, but the reloaded project still points to them. ✓ | [job_controller.py:313](../src/verso/gui/controllers/job_controller.py#L313) |
 | 7 | **The project file name contradicts the docs:** `{slug}_verso.json` is written, but `DEFAULT_PROJECT_FILENAME` and CLAUDE.md say `project-verso.json`. ✓ **Re-checked 30 Nov: not a functional bug.** `DEFAULT_PROJECT_FILENAME` is only the Save As suggestion; Open filters on `*.json` and every loader takes an explicit path, so only the docs (CLAUDE.md, docstrings, MATLAB examples) disagree. Not filed as an issue. | [new_project.py:567](../src/verso/gui/dialogs/new_project.py#L567) |
 | 8 | **MATLAB template gray values are off by one:** Python truncates, MATLAB rounds. ✓ **Fixed:** MATLAB now multiplies in single precision and truncates, as Python does; on a real 100 µm atlas this was about a third of `image_to_atlas` template pixels. The parity fixture now covers every gray value (`sample_reference_at` cases). | `atlas.py:479`, `sampleReferenceAt.m:26` |
@@ -144,7 +144,7 @@ Ways the GUI and a script on the same saved JSON produce different output:
 
 Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓):
 
-- [#82](https://github.com/LeonardoLupori/verso/issues/82) ✓ **Annotations can be deleted:** saving runs `rmtree` on any annotation folder
+- [#82](https://github.com/LeonardoLupori/verso/issues/82) ✓ **Fixed:** each annotation records its `folder`; `save_annotations(owned=...)` only removes or overwrites folders the session loaded, and never removes an unreadable one. **Annotations can be deleted:** saving runs `rmtree` on any annotation folder
   that isn't in memory, including folders that failed to load or a set dropped
   during a background load.
 - [#83](https://github.com/LeonardoLupori/verso/issues/83) ✓ **DeepSlice matches results by slice index,** so duplicate indices collide on
@@ -287,7 +287,7 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 - [#90](https://github.com/LeonardoLupori/verso/issues/90) · **Working copy re-stretched on reload:** `ensure_working_copy` re-stretches
   the cached thumbnail, and copies with more than 8 channels come back with the
   wrong layout.
-- **Silent `except` blocks** in about 15 places (Prep mask case: [#89](https://github.com/LeonardoLupori/verso/issues/89); it overwrites only after the user edits the blank mask). Risky example:
+- **Silent `except` blocks** in about 15 places (Prep mask case: [#89](https://github.com/LeonardoLupori/verso/issues/89), **fixed:** Prep now logs, warns and turns mask editing off for that section). Risky example:
   [prep_view.py:459](../src/verso/gui/views/prep_view.py#L459) shows an
   unreadable mask as empty, and the next Save overwrites the file.
 - **Docs out of date:**
