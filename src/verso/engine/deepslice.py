@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from verso.engine.anchoring import is_valid_plane
+from verso.engine.frames import flip_array
 from verso.engine.model.project import Project, Section
 
 _log = logging.getLogger(__name__)
@@ -571,11 +572,7 @@ def _format_deepslice_image(
         normalized = out.astype(np.float32) / 255.0
         out = (np.power(normalized, float(gamma)) * 255.0).clip(0, 255).astype(np.uint8)
 
-    if flip_horizontal:
-        out = np.flip(out, axis=1)
-    if flip_vertical:
-        out = np.flip(out, axis=0)
-    return np.ascontiguousarray(out)
+    return flip_array(out, flip_horizontal, flip_vertical)
 
 
 def _visible_max_projection(arr, channels):

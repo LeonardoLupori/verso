@@ -35,6 +35,7 @@ import numpy as np
 
 from verso.engine.anchoring import anchoring_to_vectors
 from verso.engine.atlas import AtlasVolume, boundary_mask
+from verso.engine.frames import flip_pixel_indices, flip_points
 from verso.engine.model.project import Project, Section
 from verso.engine.warping import (
     warp_points_atlas_to_section,
@@ -436,19 +437,14 @@ class VersoRegistration:
         # would sample each pixel's right/bottom edge: a one-pixel shift, with
         # the first column/row landing on s = 1.0, outside the atlas.
         cols = np.arange(out_w, dtype=np.float64)
-        if snap.flip_h:
-            cols = out_w - 1 - cols
-        xs = cols / out_w
         rows_per_chunk = max(1, _IMAGE_TO_ATLAS_CHUNK_PIXELS // out_w)
         for r0 in range(0, out_h, rows_per_chunk):
             r1 = min(out_h, r0 + rows_per_chunk)
-            rows = np.arange(r0, r1, dtype=np.float64)
-            if snap.flip_v:
-                rows = out_h - 1 - rows
-            ys = rows / out_h
-            ss, tt = np.meshgrid(xs, ys)  # (rows, out_w)
-
-            st = np.column_stack([ss.ravel(), tt.ravel()])
+            cc, rr = np.meshgrid(cols, np.arange(r0, r1, dtype=np.float64))  # (rows, out_w)
+            idx = flip_pixel_indices(
+                np.column_stack([cc.ravel(), rr.ravel()]), out_w, out_h, snap.flip_h, snap.flip_v
+            )
+            st = idx / np.array([out_w, out_h], dtype=np.float64)
             if len(snap.src_px):
                 uv = warp_points_section_to_atlas(
                     st, snap.src_px, snap.dst_px, snap.work_w, snap.work_h
@@ -504,11 +500,10 @@ class VersoRegistration:
             py = pts[:, 1] * snap.work_h / snap.full_h
         else:  # "working"
             px, py = pts[:, 0], pts[:, 1]
-        if snap.flip_h:
-            px = snap.work_w - px
-        if snap.flip_v:
-            py = snap.work_h - py
-        return np.column_stack([px / snap.work_w, py / snap.work_h])
+        disp = flip_points(
+            np.column_stack([px, py]), snap.work_w, snap.work_h, snap.flip_h, snap.flip_v
+        )
+        return disp / np.array([snap.work_w, snap.work_h], dtype=np.float64)
 
     @staticmethod
     def _st_to_image_px(
@@ -525,12 +520,8 @@ class VersoRegistration:
         Returns:
             A ``(px, py)`` tuple of ``(N,)`` arrays, image pixels in ``space``.
         """
-        px = st[:, 0] * snap.work_w
-        py = st[:, 1] * snap.work_h
-        if snap.flip_h:
-            px = snap.work_w - px
-        if snap.flip_v:
-            py = snap.work_h - py
+        disp = st * np.array([snap.work_w, snap.work_h], dtype=np.float64)
+        px, py = flip_points(disp, snap.work_w, snap.work_h, snap.flip_h, snap.flip_v).T
         if space == "full":
             px = px * snap.full_w / snap.work_w
             py = py * snap.full_h / snap.work_h

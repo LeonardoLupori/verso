@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from verso.engine.frames import flip_array
 from verso.engine.preprocessing import channel_lut
 
 if TYPE_CHECKING:
@@ -59,10 +60,7 @@ def push_channel_display(
         img = img[..., np.newaxis]
     flip_h = bool(section and section.preprocessing.flip_horizontal)
     flip_v = bool(section and section.preprocessing.flip_vertical)
-    if flip_h:
-        img = np.fliplr(img)
-    if flip_v:
-        img = np.flipud(img)
+    img = flip_array(img, flip_h, flip_v)
     n = min(img.shape[2], len(channels))
 
     # Re-push raw planes only when section / flip / channel count changes; this is

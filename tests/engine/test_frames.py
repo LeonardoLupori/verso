@@ -1,0 +1,55 @@
+"""Tests for engine/frames.py: on-disk <-> displayed frame flips."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from verso.engine.frames import flip_array, flip_pixel_indices, flip_points
+
+
+@pytest.mark.parametrize(
+    ("flip_h", "flip_v"), [(False, False), (True, False), (False, True), (True, True)]
+)
+def test_flip_array_matches_numpy_and_is_involution(flip_h, flip_v):
+    img = np.arange(4 * 6 * 2, dtype=np.uint8).reshape(4, 6, 2)
+    expected = img
+    if flip_h:
+        expected = expected[:, ::-1]
+    if flip_v:
+        expected = expected[::-1]
+    out = flip_array(img, flip_h, flip_v)
+    np.testing.assert_array_equal(out, expected)
+    assert out.flags.c_contiguous
+    np.testing.assert_array_equal(flip_array(out, flip_h, flip_v), img)
+
+
+def test_flip_points_is_continuous_and_involution():
+    xy = np.array([[0.0, 0.0], [2.5, 1.0], [10.0, 4.0]])
+    out = flip_points(xy, 10, 4, True, True)
+    np.testing.assert_allclose(out, [[10.0, 4.0], [7.5, 3.0], [0.0, 0.0]])
+    np.testing.assert_allclose(flip_points(out, 10, 4, True, True), xy)
+    # The input is never modified.
+    np.testing.assert_allclose(xy, [[0.0, 0.0], [2.5, 1.0], [10.0, 4.0]])
+
+
+def test_flip_points_keeps_content_under_the_point():
+    """A point over a feature stays over that feature after the image is flipped."""
+    w, h = 8, 5
+    img = np.zeros((h, w), dtype=np.uint8)
+    img[3, 6] = 1  # pixel covering x in [6, 7), y in [3, 4)
+    point = np.array([[6.5, 3.5]])  # its centre, continuous coordinates
+    disp_img = flip_array(img, True, True)
+    disp_pt = flip_points(point, w, h, True, True)
+    col, row = np.floor(disp_pt[0]).astype(int)
+    assert disp_img[row, col] == 1
+
+
+def test_flip_pixel_indices_matches_array_flip():
+    w, h = 7, 3
+    img = np.arange(w * h).reshape(h, w)
+    disp = flip_array(img, True, True)
+    idx = np.array([[0, 0], [6, 2], [3, 1]], dtype=float)
+    flipped = flip_pixel_indices(idx, w, h, True, True).astype(int)
+    for (c, r), (fc, fr) in zip(idx.astype(int), flipped, strict=True):
+        assert img[r, c] == disp[fr, fc]
