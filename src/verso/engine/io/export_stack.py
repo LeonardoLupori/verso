@@ -40,6 +40,7 @@ from verso.engine.anchoring import (
     anchoring_center,
     anchoring_to_vectors,
     make_atlas_sample_grid,
+    project_onto_plane,
 )
 from verso.engine.atlas import AtlasVolume
 from verso.engine.export_rules import (
@@ -115,12 +116,9 @@ def build_canonical_remap(
     canonical = atlas.canonical_plane_anchoring(position, axis)
     grid = make_atlas_sample_grid(canonical, out_w, out_h)  # (H, W, 3) atlas voxels
 
-    # Inverse affine: atlas voxel -> section atlas-overlay (s, t). Solve the
-    # least-squares system grid - o = s·u + t·v for every pixel at once via the
-    # anchoring's pseudo-inverse (vectorised atlas_to_normalized).
-    o, u, v = anchoring_to_vectors(plane)
-    pinv = np.linalg.pinv(np.column_stack([u, v]))  # (2, 3)
-    st = (grid - o) @ pinv.T  # (H, W, 2)
+    # Inverse affine: atlas voxel -> section atlas-overlay (s, t), every pixel
+    # at once.
+    st = project_onto_plane(grid, *anchoring_to_vectors(plane))  # (H, W, 2)
 
     # Coverage: voxels whose (s, t) fall outside the section frame have no data.
     covered = (

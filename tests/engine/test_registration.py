@@ -215,6 +215,18 @@ def test_return_valid_flags_out_of_frame():
     assert list(inside) == [True, False, False]
 
 
+@pytest.mark.parametrize(
+    "cps", [None, [ControlPoint(src_x=20.0, src_y=16.0, dst_x=24.0, dst_y=16.0)]]
+)
+def test_out_of_frame_points_extrapolate_with_or_without_control_points(cps):
+    """#88: a point past the frame edge is not clamped onto it once a section has CPs."""
+    reg = _reg([_section("s1", 10.0, cps=cps)])  # full == (96, 64); u spans LR
+    p = np.array([[96.0 * 1.05, 32.0]])
+    coords, inside = reg.coord_image_to_atlas("s1", p, return_valid=True)
+    assert not inside[0]
+    assert coords[0, 0] > _LR
+
+
 def test_slice_resolver_by_id_stem_and_basename():
     reg = _reg(
         [

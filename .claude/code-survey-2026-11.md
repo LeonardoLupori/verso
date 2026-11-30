@@ -34,6 +34,10 @@ come from reviewer reading with file and line references.
 > - PR #94 (`unify-working-full-scale`): the working↔full point
 >   conversion also lives in `engine/frames.py`; Annotate no longer uses the
 >   uniform `working_scale` for points (section 4). Step 3 is done.
+> - Branch `unify-warp-projection`: one warp evaluator
+>   (`warping._piecewise_affine`) for the point warps and the overlay remap,
+>   no `[0, 1]` clipping anywhere (#88, also in MATLAB), and one atlas → plane
+>   inverse (`anchoring.project_onto_plane`). Step 4 of the suggested order.
 > - Dead-code cleanup (`8a938ab`, `45c24da`, `246dde9`, `34a2d6a`): the quint_io
 >   copy of the anchoring flip helpers and `ExportStackOptions.all_sections`.
 >
@@ -56,8 +60,9 @@ come from reviewer reading with file and line references.
 
 > **Solved in part (PR #67).** The "Plane it reads" column below is out of
 > date: every row now reads the saved, `complete` plane
-> (`registered_anchoring`), so gap 1 is solved. The flip, clipping and
-> frame-edge differences in the other columns are still open.
+> (`registered_anchoring`), so gap 1 is solved. The flip differences are
+> solved too (PR #93), and so are the clipping and frame-edge differences
+> (branch `unify-warp-projection`, #88).
 
 | Path | Section→atlas mapping | Plane it reads | Flips |
 |---|---|---|---|
@@ -95,7 +100,11 @@ Ways the GUI and a script on the same saved JSON produce different output:
    the axis conversion for rat or Kim atlases.
 4. **What the user sees vs what gets quantified:** clipping [#88](https://github.com/LeonardoLupori/verso/issues/88); flipped points [#87](https://github.com/LeonardoLupori/verso/issues/87) (re-check: only annotation *points* are off; whole-image label maps are consistent).
    **Flipped points solved (PR #93):** Annotate now uses `frames.flip_points`
-   (`W − x`), the same flip as `VersoRegistration`. Clipping is still open.
+   (`W − x`), the same flip as `VersoRegistration`.
+   **Clipping solved (branch `unify-warp-projection`):** the point warps and
+   the display remap share one evaluator and nothing is clipped; near the edge
+   every path extrapolates, and pixels that land outside the atlas get label 0
+   instead of the clamped edge label.
    - The point warp clips to [0,1]
      ([warping.py:128-140](../src/verso/engine/warping.py#L128-L140)); the
      display warp doesn't. Near the frame edges the display shows nothing,
@@ -140,11 +149,13 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 
 **Geometry and pipeline duplicates (the ones behind the inconsistencies above):**
 
-- **Delaunay warp, twice:** `_barycentric_map` and the per-triangle path inside
+- ~~**Delaunay warp, twice:** `_barycentric_map` and the per-triangle path inside
   `build_backward_remap`, with different clipping and empty-control-point
-  handling.
-- **Inverse projection, three times:** `registration.coord_atlas_to_image`
-  (pinv), `export_stack` (pinv), `anchoring.atlas_to_normalized` (lstsq).
+  handling.~~ **Solved (branch `unify-warp-projection`):** both use
+  `warping._piecewise_affine`; the remap is bit-identical to before.
+- ~~**Inverse projection, three times:** `registration.coord_atlas_to_image`
+  (pinv), `export_stack` (pinv), `anchoring.atlas_to_normalized` (lstsq).~~
+  **Solved (same branch):** all three call `anchoring.project_onto_plane`.
 - **Flips:** **Mostly solved (PR #93):** array, point and pixel-index flips
   live in `engine/frames.py` and every engine and GUI call site uses it.
   Still left:
@@ -241,9 +252,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   per section.
 - **One bad section blocks everything:** `VersoRegistration` validates every
   section up front.
-- **Extrapolation depends on control points:** `coord_image_to_atlas`
+- ~~**Extrapolation depends on control points:** `coord_image_to_atlas`
   extrapolates past the frame when a section has no control points, but clamps
-  when it has any.
+  when it has any.~~ **Solved (#88):** it always extrapolates.
 - **`units` only half-applies:** `coord_atlas_to_image(units=)` scales the
   output distance only; the input must always be voxels.
 - **Fragile mask path:** `slice_mask_path_for` finds the project folder via
@@ -314,6 +325,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
    everywhere, registration and MATLAB numerics unchanged).
 4. **One warp implementation and one inverse projection,** with the same edge
    behaviour everywhere.
+   **Done (branch `unify-warp-projection`):** `warping._piecewise_affine`,
+   `anchoring.project_onto_plane`, no clipping (#88); MATLAB updated and the
+   parity fixture regenerated.
 5. **Engine batch functions with progress and cancel** (overlay export, aligned
    stack, `create_project`), so the GUI makes exactly the calls a script makes.
    **Partly done (`34a2d6a`):** overlay export and aligned stack; `create_project`

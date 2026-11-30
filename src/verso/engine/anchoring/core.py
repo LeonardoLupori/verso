@@ -116,7 +116,8 @@ def atlas_to_normalized(
 ) -> tuple[float, float]:
     """Map atlas voxel coords → normalized section coords (s, t).
 
-    Solves the least-squares system  xyz − o = s·u + t·v.
+    Solves the least-squares system  xyz − o = s·u + t·v (see
+    :func:`project_onto_plane`).
 
     Args:
         xyz: Atlas voxel position, shape (3,).
@@ -127,10 +128,34 @@ def atlas_to_normalized(
         section boundary.
     """
     o, u, v = anchoring_to_vectors(anchoring)
-    A = np.column_stack([u, v])  # (3, 2)
-    b = np.asarray(xyz, dtype=np.float64) - o
-    result, *_ = np.linalg.lstsq(A, b, rcond=None)
-    return float(result[0]), float(result[1])
+    st = project_onto_plane(xyz, o, u, v)
+    return float(st[0]), float(st[1])
+
+
+def project_onto_plane(
+    xyz: np.ndarray | Sequence[float], o: np.ndarray, u: np.ndarray, v: np.ndarray
+) -> np.ndarray:
+    """Map atlas voxel coords to normalized plane coords (s, t), vectorised.
+
+    The inverse of :func:`normalized_to_atlas`: solves the least-squares system
+    ``xyz − o = s·u + t·v`` for every point at once with the pseudo-inverse of
+    ``[u v]``. Points off the plane are projected orthogonally onto it. This is
+    the only atlas → plane inverse in VERSO; :func:`atlas_to_normalized`,
+    ``VersoRegistration.coord_atlas_to_image`` and the aligned-stack export all
+    use it (``matlab/+verso/VersoRegistration.m`` mirrors it with ``pinv``).
+
+    Args:
+        xyz: Atlas voxel coordinates, shape ``(..., 3)``.
+        o: Plane origin, shape ``(3,)``.
+        u: Plane right vector, shape ``(3,)``.
+        v: Plane down vector, shape ``(3,)``.
+
+    Returns:
+        Array of shape ``(..., 2)`` holding ``(s, t)``; values outside
+        ``[0, 1]`` are outside the section frame.
+    """
+    pinv = np.linalg.pinv(np.column_stack([u, v]))  # (2, 3)
+    return (np.asarray(xyz, dtype=np.float64) - o) @ pinv.T
 
 
 def anchoring_center(anchoring: list[float]) -> np.ndarray:

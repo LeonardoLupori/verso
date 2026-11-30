@@ -7,7 +7,7 @@ function out = barycentricMap(triPts, valuePts, query, scale)
 %   set is triangulated and which is interpolated, so both call this with the
 %   roles swapped.
 %
-%   Mirrors engine/warping.py::_barycentric_map exactly -- see
+%   Mirrors engine/warping.py::_piecewise_affine exactly -- see
 %   .claude/matlab-port.md. Uses MATLAB's pointLocation, which returns the
 %   barycentric coordinates directly as its second output (NaN row outside the
 %   hull), replacing scipy's Delaunay + tri.transform in one call.
@@ -17,9 +17,10 @@ function out = barycentricMap(triPts, valuePts, query, scale)
 %   QUERY: (M, 2) normalised points to map.
 %   SCALE: (1, 2) anisotropy factor applied to the triangulation and queries.
 %
-%   OUT: (M, 2) interpolated values clipped to [0, 1]; query points outside the
-%       convex hull pass through unchanged (clipped).
-    out = min(max(query, 0.0), 1.0);
+%   OUT: (M, 2) interpolated values, not clipped to [0, 1]: near the frame
+%       edge the warp extrapolates like the affine anchoring (issue #88).
+%       Query points outside the convex hull pass through unchanged.
+    out = query;
 
     DT = delaunayTriangulation(triPts .* scale);
     [triId, bary] = pointLocation(DT, query .* scale);
@@ -41,6 +42,6 @@ function out = barycentricMap(triPts, valuePts, query, scale)
     outX = sum(baryValid .* xVerts, 2);
     outY = sum(baryValid .* yVerts, 2);
 
-    out(valid, 1) = min(max(outX, 0.0), 1.0);
-    out(valid, 2) = min(max(outY, 0.0), 1.0);
+    out(valid, 1) = outX;
+    out(valid, 2) = outY;
 end

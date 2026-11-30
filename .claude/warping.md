@@ -45,6 +45,11 @@ The warp uses a **backward remap** (needed by `cv2.remap`):
 > identical to a barycentric blend of the triangle's `src` vertices, but
 > avoids the large per-pixel `(M,2,2)` / `(M,3)` temporaries a literal
 > barycentric pass builds — those dominated the cost during live drags.
+> It lives in `warping._piecewise_affine`, the single warp evaluator: the
+> point warps (`warp_points_section_to_atlas` / `_atlas_to_section`, used by
+> `VersoRegistration`, quantification and the aligned-stack export) call it
+> too, so the overlay and every point mapping agree at every pixel. Results
+> are not clipped to `[0, 1]`; near the frame edge the warp extrapolates (#88).
 
 ### Why backward (and Delaunay) and not TPS/RBF
 
