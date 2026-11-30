@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog
 
+from verso.engine.constants import EXPORTS_DIRNAME
 from verso.engine.settings import DIR_EXPORT
 from verso.gui import file_dialogs
 from verso.gui.utils import warn_errors
@@ -168,7 +169,7 @@ class ExportController:
                 project,
                 atlas,
                 options,
-                project_path.parent / "exports",
+                project_path.parent / EXPORTS_DIRNAME,
                 on_progress=tick,
                 should_cancel=cancelled,
             ),
@@ -212,7 +213,7 @@ class ExportController:
                 project,
                 atlas,
                 options,
-                project_path.parent / "exports",
+                project_path.parent / EXPORTS_DIRNAME,
                 on_progress=tick,
                 should_cancel=cancelled,
             ),
@@ -467,7 +468,7 @@ class ExportController:
         if plan is None:
             return
 
-        out_base = project_dir / "exports"
+        out_base = project_dir / EXPORTS_DIRNAME
         options = dlg.quant_options()
         options.out_dir = str(out_base)
 

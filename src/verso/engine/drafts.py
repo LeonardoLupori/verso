@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from verso.engine.constants import MASKS_DIRNAME
 from verso.engine.model.alignment import AlignmentStatus
 from verso.engine.model.project import Section
 from verso.engine.preprocessing import save_mask
@@ -29,7 +30,7 @@ def slice_mask_path_for(section: Section) -> Path:
     projects are unaffected; additional scenes of a multi-scene container file
     get a ``-scene{NN}`` infix so each section's mask stays unique.
     """
-    masks_dir = Path(section.thumbnail_path).parent.parent / "masks"
+    masks_dir = Path(section.thumbnail_path).parent.parent / MASKS_DIRNAME
     stem = Path(section.original_path).stem
     if section.scene_index:
         stem = f"{stem}-scene{section.scene_index:02d}"

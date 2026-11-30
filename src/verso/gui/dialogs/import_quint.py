@@ -40,13 +40,14 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.anchoring import infer_interpolation_axis
+from verso.engine.constants import KNOWN_ATLASES, known_atlas_shape
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, image_dimensions
 from verso.engine.io.quint_import import (
     filenames_are_thumbnails,
     match_originals_by_similarity,
     match_registration_images,
 )
-from verso.engine.io.quint_io import _BG_ATLAS_SHAPE, _resolve_atlas_name, read_quint_document
+from verso.engine.io.quint_io import _resolve_atlas_name, read_quint_document
 from verso.engine.model.project import (
     AXIS_INDEX_TO_NAME,
     AXIS_TO_SLICING_ORIENTATION,
@@ -57,7 +58,6 @@ from verso.engine.project_setup import create_project_from_quint, folder_is_free
 from verso.engine.settings import DIR_IMAGES, DIR_IMPORT, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.dialogs.new_project import (
-    _KNOWN_ATLASES,
     _TABLE_STYLE,
     ThumbnailProgress,
     show_creation_error,
@@ -149,7 +149,7 @@ class ImportQuintDialog(QDialog):
         form.addRow(self._path_preview)
 
         self._atlas_combo = QComboBox()
-        self._atlas_combo.addItems(_KNOWN_ATLASES)
+        self._atlas_combo.addItems(KNOWN_ATLASES)
         self._atlas_combo.setEditable(True)
         self._atlas_combo.setEnabled(False)
         form.addRow("Atlas:", self._atlas_combo)
@@ -354,7 +354,7 @@ class ImportQuintDialog(QDialog):
 
         raw_target = str(data.get("target", ""))
         resolved = _resolve_atlas_name(raw_target) if raw_target else ""
-        self._atlas_known = resolved in _BG_ATLAS_SHAPE
+        self._atlas_known = known_atlas_shape(resolved) is not None
         if resolved:
             self._atlas_combo.setCurrentText(resolved)
         # A known target fixes the atlas (the anchoring was authored against it);

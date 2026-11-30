@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from verso.engine.anchoring import infer_interpolation_axis, is_valid_plane
+from verso.engine.constants import DEFAULT_ATLAS, known_atlas_shape
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import AXIS_INDEX_TO_NAME, AtlasRef, Project, Section
 
@@ -60,14 +61,6 @@ _VA_TARGET_RESOLUTION: dict[str, list[float]] = {
 }
 
 
-# BrainGlobe annotation volume shape (AP, DV, LR) for known atlases — used to
-# apply the inverse QuickNII→BrainGlobe convention conversion on load.
-_BG_ATLAS_SHAPE: dict[str, tuple[int, int, int]] = {
-    "allen_mouse_25um": (528, 320, 456),
-    "allen_mouse_10um": (1320, 800, 1140),
-    "allen_mouse_50um": (264, 160, 228),
-}
-
 # Inverse of _BG_TO_VA_TARGET: VisuAlign .cutlas identifier → BrainGlobe name.
 _VA_TO_BG_TARGET: dict[str, str] = {va: bg for bg, va in _BG_TO_VA_TARGET.items()}
 
@@ -79,8 +72,9 @@ def _resolve_atlas_name(target: str) -> str:
     VisuAlign exports name it by the ``.cutlas`` bundle identifier. Mapping the
     latter back is what lets a VisuAlign file load with a usable atlas name *and*
     have its anchoring converted from QuickNII to BrainGlobe convention (that
-    conversion is keyed on :data:`_BG_ATLAS_SHAPE`). Unknown identifiers pass
-    through unchanged so the caller can surface a warning.
+    conversion is keyed on :data:`~verso.engine.constants.KNOWN_ATLAS_SHAPES`).
+    Unknown identifiers pass through unchanged so the caller can surface a
+    warning.
     """
     return _VA_TO_BG_TARGET.get(target, target)
 
@@ -261,7 +255,7 @@ def read_quint_document(path: Path) -> dict[str, Any]:
 # coordinates.
 
 
-def load_quicknii(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
+def load_quicknii(path: Path, atlas_name: str = DEFAULT_ATLAS) -> Project:
     """Load a QuickNII JSON file into a VERSO :class:`Project`.
 
     Supports both ``"slices"`` (native QuickNII) and ``"sections"`` (VERSO)
@@ -284,7 +278,7 @@ def load_quicknii(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
     # QuickNII files store anchoring in QuickNII convention; convert to the
     # BrainGlobe (VERSO internal) convention so atlas slicing is correct.
     # _to_quicknii_convention is self-inverse, so it also converts QN→BG.
-    bg_shape = _BG_ATLAS_SHAPE.get(atlas_name)
+    bg_shape = known_atlas_shape(atlas_name)
 
     sections: list[Section] = []
     anchorings: list[list[float]] = []
@@ -320,7 +314,7 @@ def load_quicknii(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
 
 def load_visualign(
     path: Path,
-    atlas_name: str = "allen_mouse_25um",
+    atlas_name: str = DEFAULT_ATLAS,
 ) -> Project:
     """Load a VisuAlign JSON file (with control points) into a VERSO :class:`Project`.
 
@@ -354,7 +348,7 @@ def load_visualign(
     return project
 
 
-def load_deepslice(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
+def load_deepslice(path: Path, atlas_name: str = DEFAULT_ATLAS) -> Project:
     """Load DeepSlice output JSON as initial registration.
 
     DeepSlice output is QuickNII-compatible, so this is an alias for
@@ -526,7 +520,7 @@ def save_quicknii_xml(
             If it cannot be inferred, the axis conversion is skipped.
     """
     if atlas_shape is None and project.atlas:
-        atlas_shape = _BG_ATLAS_SHAPE.get(project.atlas.name)
+        atlas_shape = known_atlas_shape(project.atlas.name)
     lines: list[str] = ["<?xml version='1.0' encoding='UTF-8'?>"]
     res_attr = ""
     if atlas_shape is not None:
@@ -581,7 +575,7 @@ def save_quicknii(
             project atlas name using the built-in lookup table.
     """
     if atlas_shape is None and project.atlas:
-        atlas_shape = _BG_ATLAS_SHAPE.get(project.atlas.name)
+        atlas_shape = known_atlas_shape(project.atlas.name)
 
     slices_out: list[dict[str, Any]] = []
     for section in project.sections:
@@ -624,7 +618,7 @@ def save_visualign(
             project atlas name using the built-in lookup table.
     """
     if atlas_shape is None and project.atlas:
-        atlas_shape = _BG_ATLAS_SHAPE.get(project.atlas.name)
+        atlas_shape = known_atlas_shape(project.atlas.name)
 
     slices_out: list[dict[str, Any]] = []
     for section in project.sections:

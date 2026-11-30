@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from verso.engine.constants import THUMBNAILS_DIRNAME, WORKING_SCALE
 from verso.engine.io import scene_readers
 from verso.engine.io.scene_readers import SceneInfo
 
@@ -37,7 +38,6 @@ _log = logging.getLogger(__name__)
 # Default scale factor for working copies (fraction of original resolution).
 # Used as a fallback when no per-import scale has been computed (e.g. lazily
 # generating a thumbnail for a QuickNII-imported section).
-WORKING_SCALE: float = 0.2
 
 # Target longest-side, in pixels, for the working copy of the *largest* image in
 # an import batch. The per-batch scale is derived from this so the biggest
@@ -446,7 +446,7 @@ def _canonical_thumbnail(section) -> Path:
     if existing and existing.parent != Path("."):
         thumb_dir = existing.parent
     else:
-        thumb_dir = Path(section.original_path).parent / "thumbnails"
+        thumb_dir = Path(section.original_path).parent / THUMBNAILS_DIRNAME
     return thumb_dir / thumbnail_filename(section.original_path, section.scene_index)
 
 
