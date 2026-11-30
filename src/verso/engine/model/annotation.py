@@ -57,8 +57,9 @@ class PointSeries:
     """A collection of annotated points that may span multiple sections.
 
     Rendered as one coloured scatter overlay in the Annotate view. Coordinates
-    are original-resolution pixels (see :class:`AnnotationPoint`); the GUI scales
-    them to working resolution on render via ``Project.working_scale``.
+    are original-resolution pixels (see :class:`AnnotationPoint`); the GUI maps
+    them to working resolution on render with
+    :func:`verso.engine.frames.original_to_working`.
     """
 
     title: str

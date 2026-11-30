@@ -31,6 +31,9 @@ come from reviewer reading with file and line references.
 >   `flip_pixel_indices` for array indices). Fixes bugs 3 and 4 and the
 >   flipped-points gap in section 1 (#87), and most of the flip duplicates in
 >   section 3. This is the flip half of step 3 of the suggested order.
+> - PR #94 (`unify-working-full-scale`): the working↔full point
+>   conversion also lives in `engine/frames.py`; Annotate no longer uses the
+>   uniform `working_scale` for points (section 4). Step 3 is done.
 > - Dead-code cleanup (`8a938ab`, `45c24da`, `246dde9`, `34a2d6a`): the quint_io
 >   copy of the anchoring flip helpers and `ExportStackOptions.all_sections`.
 >
@@ -213,8 +216,14 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 - [#91](https://github.com/LeonardoLupori/verso/issues/91) · **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
   in `section_canvas_panel` therefore shows a coronal plane in sagittal
   projects.
-- **Two working↔full conversions:** a uniform `working_scale` in the GUI versus
-  per-axis `work_w/full_w` in registration.
+- ~~**Two working↔full conversions:** a uniform `working_scale` in the GUI versus
+  per-axis `work_w/full_w` in registration.~~ **Solved:** point coordinates go
+  through `frames.original_to_working` / `working_to_original` (per-axis ratio)
+  in both registration and Annotate. The working size is `round(full × scale)`,
+  so the uniform scale put Annotate points up to half a working pixel off at the
+  far edge. Registration numerics are unchanged. (`working_scale` itself is still
+  what sizes the working copy, and the overlay export's own scale is part of
+  #71.)
 - **GUI constants scattered across files:** brush limits (7 places), z-values,
   step names as bare strings, folder names `"thumbnails"`/`"exports"`/`"masks"`.
 - **Two timestamp formats:** `%Y-%m-%d_%H%M%S` in the GUI, `%Y%m%d-%H%M%S` in
@@ -300,10 +309,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 3. **Put all frame conversions in one engine module** (point and array flips,
    working↔full scale), used by both registration and the GUI. That settles
    `W − x` vs `(w−1) − x` and fixes bugs 3–4.
-   **Flips done (PR #93):** `engine/frames.py`; bugs 3–4 and #87 fixed. The
-   working↔full conversion (uniform `working_scale` vs per-axis ratio, section
-   4) is still open; it changes registration numerics, so it needs a MATLAB
-   parity update too.
+   **Done.** Flips in PR #93 (`engine/frames.py`; bugs 3–4 and #87 fixed);
+   working↔full point conversion in PR #94 (per-axis ratio
+   everywhere, registration and MATLAB numerics unchanged).
 4. **One warp implementation and one inverse projection,** with the same edge
    behaviour everywhere.
 5. **Engine batch functions with progress and cancel** (overlay export, aligned

@@ -4,7 +4,9 @@ A section's Prep flips mirror the image for display. Everything VERSO stores
 about the alignment (anchoring, control points) lives in the *displayed*
 frame; images, slice masks and annotation points live in the *on-disk* frame.
 Every conversion between the two goes through this module, so the GUI,
-registration, quantification and exports agree on where a pixel lands.
+registration, quantification and exports agree on where a pixel lands. The
+module also maps coordinates between working and original resolution
+(:func:`original_to_working`, :func:`working_to_original`).
 
 Two coordinate conventions exist and each has its own flip:
 
@@ -89,3 +91,46 @@ def flip_pixel_indices(
         A new ``(N, 2)`` float64 array.
     """
     return flip_points(xy, width - 1, height - 1, flip_h, flip_v)
+
+
+# --- working <-> original resolution ------------------------------------------
+#
+# The working image is the original resampled to ``round(original * scale)``
+# pixels per axis, so the exact mapping between the two is the per-axis ratio
+# ``working / original``, not ``Project.working_scale``: rounding makes them
+# differ by up to half a working pixel at the far edge. Both functions take
+# continuous coordinates and keep the operation order ``x * a / b`` that
+# ``VersoRegistration`` (and its MATLAB port) has always used.
+
+
+def original_to_working(
+    xy: np.ndarray, original_wh: tuple[float, float], working_wh: tuple[float, float]
+) -> np.ndarray:
+    """Map continuous original-resolution ``(x, y)`` to working resolution.
+
+    Args:
+        xy: ``(N, 2)`` array of original-resolution coordinates.
+        original_wh: Original image ``(width, height)`` in pixels.
+        working_wh: Working image ``(width, height)`` in pixels.
+
+    Returns:
+        A new ``(N, 2)`` float64 array.
+    """
+    pts = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    return pts * np.asarray(working_wh, dtype=np.float64) / np.asarray(original_wh, np.float64)
+
+
+def working_to_original(
+    xy: np.ndarray, working_wh: tuple[float, float], original_wh: tuple[float, float]
+) -> np.ndarray:
+    """Map continuous working-resolution ``(x, y)`` to original resolution.
+
+    Args:
+        xy: ``(N, 2)`` array of working-resolution coordinates.
+        working_wh: Working image ``(width, height)`` in pixels.
+        original_wh: Original image ``(width, height)`` in pixels.
+
+    Returns:
+        A new ``(N, 2)`` float64 array.
+    """
+    return original_to_working(xy, working_wh, original_wh)

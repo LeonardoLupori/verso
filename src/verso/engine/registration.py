@@ -35,7 +35,12 @@ import numpy as np
 
 from verso.engine.anchoring import anchoring_to_vectors
 from verso.engine.atlas import AtlasVolume, boundary_mask
-from verso.engine.frames import flip_pixel_indices, flip_points
+from verso.engine.frames import (
+    flip_pixel_indices,
+    flip_points,
+    original_to_working,
+    working_to_original,
+)
 from verso.engine.model.project import Project, Section
 from verso.engine.warping import (
     warp_points_atlas_to_section,
@@ -496,13 +501,8 @@ class VersoRegistration:
             An ``(N, 2)`` array of normalized display coordinates ``(s, t)``.
         """
         if space == "full":
-            px = pts[:, 0] * snap.work_w / snap.full_w
-            py = pts[:, 1] * snap.work_h / snap.full_h
-        else:  # "working"
-            px, py = pts[:, 0], pts[:, 1]
-        disp = flip_points(
-            np.column_stack([px, py]), snap.work_w, snap.work_h, snap.flip_h, snap.flip_v
-        )
+            pts = original_to_working(pts, (snap.full_w, snap.full_h), (snap.work_w, snap.work_h))
+        disp = flip_points(pts, snap.work_w, snap.work_h, snap.flip_h, snap.flip_v)
         return disp / np.array([snap.work_w, snap.work_h], dtype=np.float64)
 
     @staticmethod
@@ -521,11 +521,10 @@ class VersoRegistration:
             A ``(px, py)`` tuple of ``(N,)`` arrays, image pixels in ``space``.
         """
         disp = st * np.array([snap.work_w, snap.work_h], dtype=np.float64)
-        px, py = flip_points(disp, snap.work_w, snap.work_h, snap.flip_h, snap.flip_v).T
+        px = flip_points(disp, snap.work_w, snap.work_h, snap.flip_h, snap.flip_v)
         if space == "full":
-            px = px * snap.full_w / snap.work_w
-            py = py * snap.full_h / snap.work_h
-        return px, py
+            px = working_to_original(px, (snap.work_w, snap.work_h), (snap.full_w, snap.full_h))
+        return px[:, 0], px[:, 1]
 
     @staticmethod
     def _st_to_voxel(snap: _SectionSnapshot, uv: np.ndarray) -> np.ndarray:
