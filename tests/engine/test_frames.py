@@ -53,3 +53,25 @@ def test_flip_pixel_indices_matches_array_flip():
     flipped = flip_pixel_indices(idx, w, h, True, True).astype(int)
     for (c, r), (fc, fr) in zip(idx.astype(int), flipped, strict=True):
         assert img[r, c] == disp[fr, fc]
+
+
+def test_resolution_conversion_uses_per_axis_ratio():
+    """Working size is rounded, so the ratio differs from working_scale per axis."""
+    from verso.engine.frames import original_to_working, working_to_original
+
+    full, work = (162, 118), (40, 30)  # round(162 * 0.25), round(118 * 0.25)
+    xy = np.array([[162.0, 118.0], [81.0, 59.0], [0.0, 0.0]])
+    w = original_to_working(xy, full, work)
+    np.testing.assert_allclose(w, [[40.0, 30.0], [20.0, 15.0], [0.0, 0.0]])
+    np.testing.assert_allclose(working_to_original(w, work, full), xy)
+
+
+def test_resolution_conversion_keeps_registration_operation_order():
+    """Bit-identical to ``x * work / full``, the order the MATLAB port mirrors."""
+    from verso.engine.frames import original_to_working
+
+    rng = np.random.default_rng(0)
+    xy = rng.uniform(0, 20000, size=(1000, 2))
+    out = original_to_working(xy, (19999, 15001), (2000, 1500))
+    assert np.array_equal(out[:, 0], xy[:, 0] * 2000 / 19999)
+    assert np.array_equal(out[:, 1], xy[:, 1] * 1500 / 15001)

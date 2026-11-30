@@ -24,7 +24,13 @@ from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from verso.engine.annotations import point_coords_by_image
-from verso.engine.frames import flip_array, flip_pixel_indices, flip_points
+from verso.engine.frames import (
+    flip_array,
+    flip_pixel_indices,
+    flip_points,
+    original_to_working,
+    working_to_original,
+)
 from verso.engine.model.annotation import AreaAnnotation, PointSeries
 from verso.engine.preprocessing import apply_brush_stroke, apply_freehand_stroke, mask_to_rgba
 from verso.gui.utils import require
@@ -296,10 +302,24 @@ class AnnotateView(QWidget):
             filename,
             w,
             h,
-            project.working_scale,
+            self._original_wh(),
             section.preprocessing.flip_horizontal,
             section.preprocessing.flip_vertical,
         )
+
+    def _original_wh(self) -> tuple[float, float]:
+        """Original ``(width, height)`` of the current section, for point mapping.
+
+        Uses the recorded original dimensions, so points map with the same
+        per-axis ratio as ``VersoRegistration``. A section whose dimensions were
+        never recorded (``(0, 0)``) falls back to the uniform ``working_scale``.
+        """
+        h, w = require(self._raw_image).shape[:2]
+        full_w, full_h = require(self._section).resolution_original_wh
+        if full_w > 0 and full_h > 0:
+            return float(full_w), float(full_h)
+        scale = require(self._state.project).working_scale
+        return w / scale, h / scale
 
     def _build_point_layers(self, ctx: tuple) -> list:
         """Point layers for the current section, scaled + mirrored to display.
@@ -308,7 +328,7 @@ class AnnotateView(QWidget):
         section's points are transformed (a vectorised scale + flip), never the
         whole series.
         """
-        filename, w, h, scale, flip_h, flip_v = ctx
+        filename, w, h, original_wh, flip_h, flip_v = ctx
         layers = []
         for ann in self._annotations:
             if not ann.visible or not isinstance(ann, PointSeries):
@@ -318,7 +338,8 @@ class AnnotateView(QWidget):
                 xs = ys = np.empty(0, dtype=np.float64)
             else:
                 xo, yo = coords
-                disp = flip_points(np.column_stack([xo, yo]) * scale, w, h, flip_h, flip_v)
+                work = original_to_working(np.column_stack([xo, yo]), original_wh, (w, h))
+                disp = flip_points(work, w, h, flip_h, flip_v)
                 xs, ys = disp[:, 0], disp[:, 1]
             layers.append(
                 {
@@ -332,7 +353,7 @@ class AnnotateView(QWidget):
 
     def _build_area_layers(self, ctx: tuple) -> list:
         """Area-mask overlays for the current section, mirrored to display."""
-        filename, w, h, _scale, flip_h, flip_v = ctx
+        filename, w, h, _original_wh, flip_h, flip_v = ctx
         layers = []
         for ann in self._annotations:
             if not ann.visible or not isinstance(ann, AreaAnnotation):
@@ -627,14 +648,15 @@ class AnnotateView(QWidget):
         """Map a canvas (display) coordinate back to original-resolution pixels.
 
         Inverse of the render transform in :meth:`_build_point_layers`: undo the
-        section flips (continuous coordinates, ``W - x``), then divide by
-        ``working_scale``. The display coordinate is clamped to the working image
-        ``[0, W] x [0, H]`` so clicks just outside stay in-bounds.
+        section flips (continuous coordinates, ``W - x``), then scale to original
+        resolution with the per-axis ratio (:meth:`_original_wh`). The display
+        coordinate is clamped to the working image ``[0, W] x [0, H]`` so clicks
+        just outside stay in-bounds.
         """
         h, w = self._raw_image.shape[:2]
         pp = require(self._section).preprocessing
-        scale = require(self._state.project).working_scale
         dx = min(max(x, 0.0), float(w))
         dy = min(max(y, 0.0), float(h))
         disk = flip_points(np.array([[dx, dy]]), w, h, pp.flip_horizontal, pp.flip_vertical)
-        return float(disk[0, 0]) / scale, float(disk[0, 1]) / scale
+        orig = working_to_original(disk, (w, h), self._original_wh())
+        return float(orig[0, 0]), float(orig[0, 1])
