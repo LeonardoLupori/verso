@@ -70,6 +70,9 @@ class AnnotationController:
         self._window = window
         self._state = window._state
         self._annotations: list[Annotation] = []
+        # Folders under annotations/ this session loaded or saved: the only ones
+        # a save may delete or overwrite (issue #82).
+        self._owned_folders: set[str] = set()
         self._active: int = -1
         self._dirty: bool = False
         self._undo_stack: list[Callable[[], None]] = []
@@ -166,7 +169,8 @@ class AnnotationController:
             return  # a newer (re)load started while this one was parsing
         # If the user began creating annotations during the load (a narrow race:
         # the app opens in Overview and the load is brief), keep their in-memory
-        # work rather than clobbering it with the on-disk set.
+        # work rather than clobbering it with the on-disk set. The on-disk set is
+        # safe: a save only removes or overwrites folders this session owns.
         if self._dirty or self._annotations:
             return
         self._install_loaded(annotations)
@@ -179,6 +183,7 @@ class AnnotationController:
         """Clear annotation state and invalidate any in-flight background load."""
         self._load_gen += 1
         self._annotations = []
+        self._owned_folders = set()
         self._active = -1
         self._dirty = False
         self._undo_stack.clear()
@@ -196,6 +201,7 @@ class AnnotationController:
     def _install_loaded(self, annotations: list[Annotation]) -> None:
         """Adopt a freshly-loaded annotation list and refresh the UI."""
         self._annotations = annotations
+        self._owned_folders = {a.folder for a in annotations if a.folder}
         self._active = 0 if annotations else -1
         self._refresh()
 
@@ -496,11 +502,12 @@ class AnnotationController:
                 )
             return False
         try:
-            save_annotations(path.parent, self._annotations)
+            save_annotations(path.parent, self._annotations, owned=self._owned_folders)
         except OSError as exc:
             _log.exception("Cannot save annotations to %s", path.parent)
             QMessageBox.critical(self._window, "Cannot save annotations", str(exc))
             return False
+        self._owned_folders = {a.folder for a in self._annotations if a.folder}
         self._dirty = False
         self._window._props.annotate.set_dirty(False)
         self._state.show_status("Saved annotations")

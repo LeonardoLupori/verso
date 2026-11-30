@@ -70,6 +70,9 @@ class PointSeries:
     point_size: int = 9
     #: Type discriminator persisted in annotation.json.
     type: str = POINT_SERIES
+    #: Folder under ``annotations/`` this annotation was loaded from or last
+    #: saved to; None for one not yet on disk. Not persisted, not compared.
+    folder: str | None = field(default=None, compare=False, repr=False)
 
     def metadata_to_dict(self) -> dict[str, Any]:
         """Serialise everything except the points (which live in points.csv)."""
@@ -117,6 +120,9 @@ class AreaAnnotation:
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     #: Type discriminator persisted in annotation.json.
     type: str = AREA
+    #: Folder under ``annotations/`` this annotation was loaded from or last
+    #: saved to; None for one not yet on disk. Not persisted, not compared.
+    folder: str | None = field(default=None, compare=False, repr=False)
 
     def metadata_to_dict(self) -> dict[str, Any]:
         """Serialise everything except the masks (which live as PNGs)."""

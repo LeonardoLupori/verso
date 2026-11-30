@@ -264,3 +264,52 @@ def test_mixed_point_and_area_round_trip(tmp_path: Path):
     by_title = {a.title: a for a in loaded}
     assert by_title["cells"].points == points.points
     assert np.array_equal(by_title["injection"].masks["s001.tif"], area.masks["s001.tif"])
+
+
+# ---------------------------------------------------------------------------
+# Saving never deletes what it did not load (issue #82)
+# ---------------------------------------------------------------------------
+
+
+def test_load_records_the_folder(tmp_path: Path):
+    save_annotations(tmp_path, [PointSeries(title="a b")])
+    (loaded,) = load_annotations(tmp_path)
+    assert loaded.folder == "a_b"
+
+
+def test_save_keeps_an_unreadable_annotation_folder(tmp_path: Path):
+    save_annotations(tmp_path, [PointSeries(title="cells"), PointSeries(title="other")])
+    (annotations_dir(tmp_path) / "cells" / "annotation.json").write_text("{not json")
+
+    loaded = load_annotations(tmp_path)
+    assert [a.title for a in loaded] == ["other"]
+    save_annotations(tmp_path, [*loaded, PointSeries(title="new")])
+
+    names = sorted(p.name for p in annotations_dir(tmp_path).iterdir())
+    assert names == ["cells", "new", "other"]
+
+
+def test_save_with_owned_leaves_other_folders_alone(tmp_path: Path):
+    save_annotations(tmp_path, [PointSeries(title="cells", points=[AnnotationPoint(1, 2, "a")])])
+
+    # A session whose load never arrived: it owns nothing, and its own "cells"
+    # must not overwrite the one on disk.
+    save_annotations(tmp_path, [PointSeries(title="cells")], owned=set())
+
+    names = sorted(p.name for p in annotations_dir(tmp_path).iterdir())
+    assert names == ["cells", "cells_2"]
+    by_folder = {a.folder: a for a in load_annotations(tmp_path)}
+    assert len(by_folder["cells"].points) == 1
+
+
+def test_save_with_owned_removes_deleted_and_renamed(tmp_path: Path):
+    save_annotations(tmp_path, [PointSeries(title="keep"), PointSeries(title="drop")])
+    loaded = load_annotations(tmp_path)
+    owned = {a.folder for a in loaded}
+    keep = next(a for a in loaded if a.title == "keep")
+    keep.title = "renamed"
+
+    save_annotations(tmp_path, [keep], owned=owned)
+
+    assert sorted(p.name for p in annotations_dir(tmp_path).iterdir()) == ["renamed"]
+    assert keep.folder == "renamed"

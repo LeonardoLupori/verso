@@ -265,13 +265,26 @@ def load_annotation(folder: str | Path) -> Annotation:
     folder = Path(folder)
     meta = json.loads((folder / _METADATA_FILENAME).read_text(encoding="utf-8"))
     ann_type = str(meta.get("type", POINT_SERIES))
+    annotation: Annotation
     if ann_type == POINT_SERIES:
         points_path = folder / _POINTS_FILENAME
         points = read_points_csv(points_path) if points_path.exists() else []
-        return PointSeries.from_metadata(meta, points)
-    if ann_type == AREA:
-        return AreaAnnotation.from_metadata(meta, load_area_masks(folder))
-    raise ValueError(f"Unsupported annotation type {ann_type!r} in {folder}")
+        annotation = PointSeries.from_metadata(meta, points)
+    elif ann_type == AREA:
+        annotation = AreaAnnotation.from_metadata(meta, load_area_masks(folder))
+    else:
+        raise ValueError(f"Unsupported annotation type {ann_type!r} in {folder}")
+    annotation.folder = folder.name
+    return annotation
+
+
+def _is_readable_annotation(folder: Path) -> bool:
+    """Whether ``folder`` holds an ``annotation.json`` that parses."""
+    try:
+        json.loads((folder / _METADATA_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def load_annotations(project_dir: str | Path) -> list[Annotation]:
@@ -293,22 +306,48 @@ def load_annotations(project_dir: str | Path) -> list[Annotation]:
     return out
 
 
-def save_annotations(project_dir: str | Path, annotations: Sequence[Annotation]) -> None:
-    """Persist the full annotation set, syncing the ``annotations/`` folder.
+def save_annotations(
+    project_dir: str | Path,
+    annotations: Sequence[Annotation],
+    *,
+    owned: Iterable[str] | None = None,
+) -> None:
+    """Persist the annotation set into the ``annotations/`` folder.
 
-    Each annotation is (re)written to ``annotations/<unique-slug>/``. Folders
-    that no longer correspond to any annotation (deletions and renames) are
-    removed, so the on-disk folder always mirrors ``annotations`` exactly.
+    Each annotation is written to ``annotations/<unique-slug>/`` and its
+    ``folder`` attribute set to that name. A folder that no longer matches an
+    annotation (a deletion or a rename) is removed, within these limits:
+
+    - A folder whose ``annotation.json`` is missing or unreadable is never
+      removed, so an annotation that failed to load survives the save.
+    - With ``owned``, only the folders named in it may be removed or
+      overwritten; every other folder is left alone and new annotations take a
+      suffixed name instead. Pass the folders of the annotations you loaded
+      (their ``folder`` attributes) so that a set that is incomplete, because a
+      load failed or has not finished, cannot delete the rest.
+
+    Args:
+        project_dir: Project folder.
+        annotations: The full annotation set.
+        owned: Folder names this caller may remove or overwrite. None (the
+            default) lets the save mirror ``annotations`` exactly.
     """
     root = annotations_dir(project_dir)
     root.mkdir(parents=True, exist_ok=True)
+    existing = {child.name for child in root.iterdir() if child.is_dir()}
+    # Folders this save must neither overwrite nor remove.
+    foreign = set() if owned is None else existing - set(owned)
 
-    used: set[str] = set()
+    used = set(foreign)
+    written: set[str] = set()
     for annotation in annotations:
         folder_name = _unique_slug(slugify(annotation.title), used)
         used.add(folder_name)
+        written.add(folder_name)
         _write_annotation(root / folder_name, annotation)
+        annotation.folder = folder_name
 
-    for child in root.iterdir():
-        if child.is_dir() and child.name not in used:
+    for name in existing - written - foreign:
+        child = root / name
+        if _is_readable_annotation(child):
             shutil.rmtree(child, ignore_errors=True)
