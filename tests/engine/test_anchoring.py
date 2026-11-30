@@ -14,6 +14,7 @@ from verso.engine.anchoring import (
     infer_interpolation_axis,
     initialize_default_anchorings,
     interpolate_anchorings,
+    is_valid_plane,
     make_atlas_sample_grid,
     normalized_to_atlas,
     normalized_to_pixel,
@@ -65,6 +66,27 @@ def test_anchoring_round_trip():
 def test_anchoring_to_vectors_wrong_length():
     with pytest.raises(ValueError):
         anchoring_to_vectors([1.0] * 8)
+
+
+@pytest.mark.parametrize(
+    "anchoring",
+    [
+        None,
+        [],
+        [0.0] * 9,
+        [1.0] * 8,  # wrong length
+        [5.0, 5.0, 5.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0],  # u ∥ v: degenerate
+        [5.0, 5.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],  # zero u: degenerate
+        [0.0, 0.0, 0.0, float("nan"), 0.0, 0.0, 0.0, 1.0, 0.0],
+    ],
+)
+def test_is_valid_plane_rejects_missing_or_degenerate(anchoring):
+    assert not is_valid_plane(anchoring)
+
+
+def test_is_valid_plane_accepts_a_real_plane():
+    assert is_valid_plane(SAMPLE_ANCHORING)
+    assert is_valid_plane(np.asarray(SAMPLE_ANCHORING))
 
 
 def test_infer_interpolation_axis_recovers_plane():
@@ -450,7 +472,7 @@ def test_interpolate_anchorings_uses_decomposed_space(tmp_path):
             original_path=str(paths[0]),
             thumbnail_path=str(paths[0]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(current_anchoring=stored[0], status=AlignmentStatus.COMPLETE),
+            alignment=Alignment.from_plane(stored[0]),
         ),
         Section(
             id="s002",
@@ -465,7 +487,7 @@ def test_interpolate_anchorings_uses_decomposed_space(tmp_path):
             original_path=str(paths[2]),
             thumbnail_path=str(paths[2]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(current_anchoring=stored[2], status=AlignmentStatus.COMPLETE),
+            alignment=Alignment.from_plane(stored[2]),
         ),
     ]
 
@@ -480,6 +502,36 @@ def test_interpolate_anchorings_uses_decomposed_space(tmp_path):
     )
     np.testing.assert_allclose(sections[1].alignment.current_anchoring, expected[1])
     assert sections[1].alignment.status == AlignmentStatus.IN_PROGRESS
+
+
+def test_interpolated_proposal_drops_a_stale_saved_plane():
+    # A non-COMPLETE section must never keep a saved plane next to its proposal,
+    # or the stale plane would be written to project.json.
+    stored = propagate_series_anchorings(
+        image_sizes=[(1000, 800)] * 3,
+        slice_indices=[1, 2, 3],
+        atlas_shape=(528, 320, 456),
+        interpolation_axis=1,
+    )
+    sections = [
+        Section(
+            id=f"s{i}",
+            slice_index=i + 1,
+            original_path=f"s{i}.png",
+            thumbnail_path=f"s{i}.png",
+            resolution_thumbnail_wh=(1000, 800),
+            alignment=Alignment.from_plane(stored[i]),
+        )
+        for i in range(3)
+    ]
+    sections[1].alignment.status = AlignmentStatus.IN_PROGRESS  # saved plane, but not COMPLETE
+
+    interpolate_anchorings(sections, atlas_shape=(528, 320, 456))
+
+    middle = sections[1].alignment
+    assert middle.stored_anchoring is None
+    assert middle.source == "series_interpolation"
+    assert not middle.is_registered
 
 
 def test_interpolate_anchorings_with_one_keyframe_matches_series_interpolation(tmp_path):
@@ -498,10 +550,7 @@ def test_interpolate_anchorings_with_one_keyframe_matches_series_interpolation(t
             original_path=str(paths[0]),
             thumbnail_path=str(paths[0]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(
-                current_anchoring=SAMPLE_ANCHORING,
-                status=AlignmentStatus.COMPLETE,
-            ),
+            alignment=Alignment.from_plane(SAMPLE_ANCHORING),
         ),
         Section(
             id="s002",
@@ -565,13 +614,13 @@ def test_initialize_default_anchorings_preserves_manual_edits(tmp_path):
 
     assert sections[0].alignment.status == AlignmentStatus.IN_PROGRESS
     assert sections[0].alignment.source == "series_interpolation"
-    assert sections[0].alignment.is_anchored
+    assert sections[0].alignment.has_current_anchoring
 
     assert sections[1].alignment.current_anchoring == manual
     assert sections[1].alignment.source == "manual"
 
     assert sections[2].alignment.source == "series_interpolation"
-    assert sections[2].alignment.is_anchored
+    assert sections[2].alignment.has_current_anchoring
 
 
 def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling(tmp_path):
@@ -668,7 +717,7 @@ def test_interpolate_anchorings_handles_horizontally_flipped_stored_keyframe(
             original_path=str(paths[0]),
             thumbnail_path=str(paths[0]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(current_anchoring=left, status=AlignmentStatus.COMPLETE),
+            alignment=Alignment.from_plane(left),
         ),
         Section(
             id="s002",
@@ -739,10 +788,7 @@ def test_interpolate_anchorings_duplicate_serial_strips_inplane_rotation_keeps_t
             original_path=str(paths[1]),
             thumbnail_path=str(paths[1]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(
-                current_anchoring=stored_anchoring,
-                status=AlignmentStatus.COMPLETE,
-            ),
+            alignment=Alignment.from_plane(stored_anchoring),
         ),
         Section(
             id="s003",
@@ -906,7 +952,7 @@ def test_interpolate_anchorings_sagittal_axis_strips_in_plane_rotation(tmp_path)
             original_path=str(paths[0]),
             thumbnail_path=str(paths[0]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(current_anchoring=left, status=AlignmentStatus.COMPLETE),
+            alignment=Alignment.from_plane(left),
         ),
         Section(
             id="s002",
@@ -921,7 +967,7 @@ def test_interpolate_anchorings_sagittal_axis_strips_in_plane_rotation(tmp_path)
             original_path=str(paths[2]),
             thumbnail_path=str(paths[2]),
             resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(current_anchoring=right, status=AlignmentStatus.COMPLETE),
+            alignment=Alignment.from_plane(right),
         ),
     ]
 

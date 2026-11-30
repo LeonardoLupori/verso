@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from verso.engine.anchoring.core import anchoring_to_vectors, is_anchored, vectors_to_anchoring
+from verso.engine.anchoring.core import anchoring_to_vectors, is_valid_plane, vectors_to_anchoring
 
 if TYPE_CHECKING:
     from verso.engine.model.project import Section
@@ -229,7 +229,9 @@ def propagate_series_anchorings(
         raise ValueError("image dimensions must be positive")
 
     stored_anchorings = stored_anchorings or [None] * len(image_sizes)
-    stored_indices = [i for i, anchoring in enumerate(stored_anchorings) if is_anchored(anchoring)]
+    stored_indices = [
+        i for i, anchoring in enumerate(stored_anchorings) if is_valid_plane(anchoring)
+    ]
 
     def default_unpacked(axis_voxel: float) -> list[float]:
         midpoint = [0.0, 0.0, 0.0]
@@ -379,6 +381,19 @@ def _regression_extrapolated_unpacked(
 # ---------------------------------------------------------------------------
 
 
+def _saved_keyframes(sections: list) -> list[list[float] | None]:
+    """Each section's saved plane (a series keyframe), or ``None`` when it has none.
+
+    Only registered alignments act as keyframes; proposals and unsaved edits
+    never steer the interpolation.
+    """
+    keyframes: list[list[float] | None] = []
+    for section in sections:
+        plane = section.alignment.registered_anchoring
+        keyframes.append(list(plane) if plane is not None else None)
+    return keyframes
+
+
 def interpolate_anchorings(
     sections: list,
     atlas_shape: tuple[int, int, int],
@@ -392,43 +407,25 @@ def interpolate_anchorings(
     endpoint controls are synthesized (from ``atlas_shape``) before linear
     interpolation.
     """
-    from verso.engine.model.alignment import AlignmentStatus
-
     ordered = sorted(sections, key=lambda s: s.slice_index)
-    slice_indices = [section.slice_index for section in ordered]
-
-    stored_indices: list[int] = []
-    for idx, section in enumerate(ordered):
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(
-            section.alignment.stored_anchoring
-        ):
-            stored_indices.append(idx)
-
-    stored_anchorings_for_series = [
-        list(section.alignment.stored_anchoring) if idx in stored_indices else None
-        for idx, section in enumerate(ordered)
-    ]
     propagated_anchorings = propagate_series_anchorings(
         image_sizes=[section.resolution_thumbnail_wh for section in ordered],
-        slice_indices=slice_indices,
+        slice_indices=[section.slice_index for section in ordered],
         atlas_shape=atlas_shape,
         interpolation_axis=interpolation_axis,
-        stored_anchorings=stored_anchorings_for_series,
+        stored_anchorings=_saved_keyframes(ordered),
         reverse_axis=reverse_axis,
         center_proposals=center_proposals,
     )
 
     for section, anchoring in zip(ordered, propagated_anchorings, strict=False):
-        if section.alignment.status == AlignmentStatus.COMPLETE:
+        if section.alignment.is_registered:
             continue
-        section.alignment.current_anchoring = anchoring
-        section.alignment.status = AlignmentStatus.IN_PROGRESS
-        # Mark these as auto-generated proposals (same tag
-        # initialize_default_anchorings uses).  Without it, a later
-        # re-interpolation treats these IN_PROGRESS sections as manual
-        # edits and skips them, so a newly-saved keyframe's angle never
-        # propagates here.
-        section.alignment.source = "series_interpolation"
+        # Tagged as a proposal (the same tag initialize_default_anchorings
+        # uses) so a later re-interpolation re-seeds it instead of treating it
+        # as a manual edit — otherwise a newly saved keyframe's angle would
+        # never propagate here.
+        section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
 
 
 def initialize_default_anchorings(
@@ -454,23 +451,19 @@ def initialize_default_anchorings(
     """
     from verso.engine.model.alignment import AlignmentStatus
 
-    stored_anchorings = []
-    for section in sections:
-        is_complete = section.alignment.status == AlignmentStatus.COMPLETE
-        stored = section.alignment.stored_anchoring
-        stored_anchorings.append(list(stored) if is_complete and is_anchored(stored) else None)
+    keyframes = _saved_keyframes(sections)
     propagated = propagate_series_anchorings(
         image_sizes=[section.resolution_thumbnail_wh for section in sections],
         slice_indices=[section.slice_index for section in sections],
         atlas_shape=atlas_shape,
         interpolation_axis=interpolation_axis,
-        stored_anchorings=stored_anchorings,
+        stored_anchorings=keyframes,
         reverse_axis=reverse_axis,
         center_proposals=True,
     )
 
-    for section, anchoring, anch in zip(sections, propagated, stored_anchorings, strict=False):
-        if anch is not None:
+    for section, anchoring, keyframe in zip(sections, propagated, keyframes, strict=False):
+        if keyframe is not None:
             continue
         # Keep a section's own manual edit; only (re)seed sections that are
         # still an untouched default proposal or have no plane at all. A
@@ -478,15 +471,12 @@ def initialize_default_anchorings(
         # forcing it to mirror the stored plane would clobber a plane the user
         # had hand-placed but not yet saved.
         if (
-            section.alignment.is_anchored
+            section.alignment.has_current_anchoring
             and section.alignment.status != AlignmentStatus.NOT_STARTED
             and section.alignment.source != "series_interpolation"
         ):
             continue
-        section.alignment.current_anchoring = anchoring
-        if section.alignment.status == AlignmentStatus.NOT_STARTED:
-            section.alignment.status = AlignmentStatus.IN_PROGRESS
-        section.alignment.source = "series_interpolation"
+        section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
 
 
 def reset_in_progress_to_default_proposals(
@@ -496,30 +486,24 @@ def reset_in_progress_to_default_proposals(
     reverse_axis: bool = False,
     include_complete: bool = False,
 ) -> int:
-    """Clear editable suggestions and regenerate default series proposals."""
-    from verso.engine.model.alignment import AlignmentStatus
+    """Clear editable suggestions and regenerate default series proposals.
 
-    stored_anchorings = []
-    for section in sections:
-        is_stored = not include_complete and section.alignment.status == AlignmentStatus.COMPLETE
-        if not is_stored:
-            stored_anchorings.append(None)
-            continue
-        stored = section.alignment.stored_anchoring
-        stored_anchorings.append(list(stored) if is_anchored(stored) else None)
+    With ``include_complete`` the saved alignments are replaced too.
+    """
+    keyframes = [None] * len(sections) if include_complete else _saved_keyframes(sections)
     propagated = propagate_series_anchorings(
         image_sizes=[section.resolution_thumbnail_wh for section in sections],
         slice_indices=[section.slice_index for section in sections],
         atlas_shape=atlas_shape,
         interpolation_axis=interpolation_axis,
-        stored_anchorings=stored_anchorings,
+        stored_anchorings=keyframes,
         reverse_axis=reverse_axis,
         center_proposals=True,
     )
 
     changed = 0
-    for section, anchoring, stored in zip(sections, propagated, stored_anchorings, strict=False):
-        if stored is not None:
+    for section, anchoring, keyframe in zip(sections, propagated, keyframes, strict=False):
+        if keyframe is not None:
             continue
         section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
         section.warp.reset()

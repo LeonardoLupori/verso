@@ -77,7 +77,7 @@ def commit_alignment(section: Section) -> bool:
 
     No-op (returns False) when the section has no usable anchoring yet.
     """
-    if not section.alignment.is_anchored:
+    if not section.alignment.has_current_anchoring:
         return False
     section.alignment.stored_anchoring = list(section.alignment.current_anchoring)
     section.alignment.status = AlignmentStatus.COMPLETE

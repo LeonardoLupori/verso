@@ -19,14 +19,15 @@ import pytest
 import tifffile
 
 from verso.engine.atlas import AtlasVolume
+from verso.engine.export_rules import ExportRules, ExportStopped, Step
 from verso.engine.io import export_stack
 from verso.engine.io.export_stack import (
     ExportStackOptions,
-    _has_usable_anchoring,
     build_canonical_remap,
     export_aligned_stack,
     export_section_aligned,
     finalize_aligned_pages,
+    stack_uses,
     write_aligned_stack,
 )
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
@@ -65,7 +66,7 @@ def _canonical_section(
         preprocessing=Preprocessing(
             flip_horizontal=flip_h, flip_vertical=flip_v, slice_mask_path=mask_path
         ),
-        alignment=Alignment(current_anchoring=anchoring),
+        alignment=Alignment.from_plane(anchoring),
         warp=WarpState(control_points=cps or []),
     )
 
@@ -146,7 +147,7 @@ def test_build_canonical_remap_marks_uncovered_pixels():
     # Anchoring spans only the left half in LR (u = LR/2) → right half has s > 1.
     anchoring = [0.0, 4.0, 0.0, _LR / 2, 0.0, 0.0, 0.0, 0.0, float(_DV)]
     section = _canonical_section(atlas)
-    section.alignment.current_anchoring = anchoring
+    section.alignment = Alignment.from_plane(anchoring)
     map_x, _, out_w, _ = build_canonical_remap(section, atlas, 1, 1.0, 20, 12)
     covered = map_x >= 0
     assert covered[:, : out_w // 2].all()  # left half covered
@@ -159,8 +160,20 @@ def test_build_canonical_remap_marks_uncovered_pixels():
 def test_export_section_aligned_none_without_anchoring(monkeypatch):
     atlas = _fake_atlas()
     section = _canonical_section(atlas)
-    section.alignment.current_anchoring = [0.0] * 9  # degenerate
-    # ensure_working_copy must not even be called for a degenerate anchoring.
+    section.alignment = Alignment()  # no saved alignment
+    # ensure_working_copy must not even be called for an unaligned section.
+    monkeypatch.setattr(
+        export_stack, "ensure_working_copy", lambda *a, **k: pytest.fail("should not load")
+    )
+    assert export_section_aligned(section, _project(), atlas, scale=1.0) is None
+
+
+def test_export_section_aligned_ignores_a_proposal(monkeypatch):
+    # A live plane that was never saved (an automatic proposal) is not exported.
+    atlas = _fake_atlas()
+    section = _canonical_section(atlas)
+    plane = list(section.alignment.current_anchoring)
+    section.alignment.set_auto_proposal(plane, source="series_interpolation")
     monkeypatch.setattr(
         export_stack, "ensure_working_copy", lambda *a, **k: pytest.fail("should not load")
     )
@@ -332,40 +345,51 @@ def test_write_aligned_stack_rejects_empty():
         write_aligned_stack([], ["c0"], None)  # type: ignore[arg-type]
 
 
-# --- _has_usable_anchoring ---------------------------------------------------
-
-
-def test_has_usable_anchoring():
-    atlas = _fake_atlas()
-    assert _has_usable_anchoring(_canonical_section(atlas))
-    bad = _canonical_section(atlas)
-    bad.alignment.current_anchoring = [0.0] * 9
-    assert not _has_usable_anchoring(bad)
-
-
 # --- export_aligned_stack (driver) -------------------------------------------
 
 
-def test_export_aligned_stack_skips_unaligned_and_writes(monkeypatch, tmp_path):
+def _stack_project(rules: ExportRules) -> SimpleNamespace:
+    return SimpleNamespace(
+        working_scale=0.2,
+        interpolation_axis_index=1,
+        channels=[SimpleNamespace(name="c0")],
+        export_rules=rules,
+    )
+
+
+def test_export_aligned_stack_follows_the_rules_and_writes(monkeypatch, tmp_path):
     atlas = _fake_atlas()
     img = np.full((12, 20, 1), 100, dtype=np.uint8)
     monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: img.copy())
 
     good = _canonical_section(atlas, slice_index=1)
-    good.id = "good"
     bad = _canonical_section(atlas, slice_index=2)
-    bad.id = "bad"
-    bad.alignment.current_anchoring = [0.0] * 9
-    project = SimpleNamespace(
-        working_scale=0.2,
-        interpolation_axis_index=1,
-        channels=[SimpleNamespace(name="c0")],
-    )
-    out = tmp_path / "out.ome.tif"
+    bad.id, bad.original_path = "bad", "bad.tif"
+    bad.alignment = Alignment()  # no saved alignment
+    project = _stack_project(ExportRules(no_alignment="skip", no_control_points="alignment_only"))
 
-    written, skipped = export_aligned_stack([good, bad], project, atlas, ExportStackOptions(), out)
-    assert written == out and out.exists()
-    assert skipped == ["bad"]  # the degenerate section, by id
+    run = export_aligned_stack([good, bad], project, atlas, ExportStackOptions(), tmp_path)
+
+    (out,) = run.written
+    assert out.name == "aligned_stack.ome.tif" and out.parent.name.startswith("aligned_stack_")
+    assert [s.id for s in run.plan.skipped] == ["bad"]
+    assert (out.parent / "export_info.json").exists()
     # Only the good section made a page (tifffile squeezes the singleton Z/C).
     with tifffile.TiffFile(str(out)) as tf:
         assert len(tf.pages) == 1
+
+
+def test_export_aligned_stack_stops_by_default(tmp_path):
+    # The default rules stop on a section without control points: nothing is written.
+    atlas = _fake_atlas()
+    project = _stack_project(ExportRules())
+    with pytest.raises(ExportStopped, match="no warp control points"):
+        export_aligned_stack(
+            [_canonical_section(atlas)], project, atlas, ExportStackOptions(), tmp_path
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_stack_needs_the_mask_only_with_a_background_colour():
+    assert Step.MASK not in stack_uses(ExportStackOptions(background=None))
+    assert Step.MASK in stack_uses(ExportStackOptions(background="black"))

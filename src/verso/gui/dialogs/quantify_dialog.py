@@ -38,6 +38,7 @@ class QuantifyDialog(QDialog):
         kind: str,
         channel_names: list[str],
         annotation_titles: list[str] | None = None,
+        rules_summary: QWidget | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -72,16 +73,6 @@ class QuantifyDialog(QDialog):
         if kind == "dots":
             layout.addWidget(self._build_dot_intensity_box())
 
-        # --- Precondition handling -------------------------------------
-        gate_box = QGroupBox("If a step is missing")
-        gate_layout = QVBoxLayout(gate_box)
-        self._cb_no_mask = QCheckBox("Use sections without a slice mask (quantify whole frame)")
-        self._cb_no_cp = QCheckBox("Use sections without warping control points (affine only)")
-        gate_layout.addWidget(self._cb_no_mask)
-        gate_layout.addWidget(self._cb_no_cp)
-        gate_layout.addWidget(self._hint("Sections without an alignment always stop the run."))
-        layout.addWidget(gate_box)
-
         # --- Output ----------------------------------------------------
         out_box = QGroupBox("Output")
         out_layout = QVBoxLayout(out_box)
@@ -97,6 +88,10 @@ class QuantifyDialog(QDialog):
             self._hint("CSV files are written under the project's exports/ folder.")
         )
         layout.addWidget(out_box)
+
+        # --- Export rules (one line, from the caller) ------------------
+        if rules_summary is not None:
+            layout.addWidget(rules_summary)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -174,8 +169,6 @@ class QuantifyDialog(QDialog):
             channels = None if len(selected) == len(self._channel_names) else selected
 
         return QuantifyOptions(
-            include_unwarped_affine=self._cb_no_cp.isChecked(),
-            include_unmasked_wholeframe=self._cb_no_mask.isChecked(),
             channels=channels,
             aggregate=tuple(aggregate),
             per_slice=self._cb_per_slice.isChecked(),

@@ -31,7 +31,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from verso.engine.anchoring import infer_interpolation_axis, is_anchored
+from verso.engine.anchoring import infer_interpolation_axis, is_valid_plane
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import AXIS_INDEX_TO_NAME, AtlasRef, Project, Section
 
@@ -293,13 +293,8 @@ def load_quicknii(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
         if bg_shape is not None and any(anchoring):
             anchoring = _to_quicknii_convention(anchoring, bg_shape)
         anchorings.append(anchoring)
-        status = AlignmentStatus.COMPLETE if any(anchoring) else AlignmentStatus.NOT_STARTED
-        # A COMPLETE import is a saved plane; __post_init__ mirrors it into
-        # stored_anchoring (the persisted source of truth).
-        alignment = Alignment(
-            current_anchoring=anchoring,
-            status=status,
-        )
+        # An anchored slice is work already saved in QuickNII/VisuAlign.
+        alignment = Alignment.from_plane(anchoring) if is_valid_plane(anchoring) else Alignment()
         section = Section(
             id=f"s{i + 1:03d}",
             slice_index=parsed["nr"],
@@ -367,9 +362,10 @@ def load_deepslice(path: Path, atlas_name: str = "allen_mouse_25um") -> Project:
     """
     project = load_quicknii(path, atlas_name=atlas_name)
     for section in project.sections:
-        if section.alignment.status == AlignmentStatus.COMPLETE:
-            section.alignment.status = AlignmentStatus.IN_PROGRESS
-            section.alignment.source = "deepslice"
+        if section.alignment.is_registered:
+            section.alignment.set_auto_proposal(
+                section.alignment.current_anchoring, source="deepslice"
+            )
     return project
 
 
@@ -554,9 +550,9 @@ def save_quicknii_xml(
         line = (
             f"    <slice filename='{filename}' nr='{section.slice_index}' width='{w}' height='{h}"
         )
-        stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(stored):
-            a = _export_anchoring(stored, atlas_shape)
+        plane = section.alignment.registered_anchoring
+        if plane is not None:
+            a = _export_anchoring(plane, atlas_shape)
             for prefix, val in zip(prefixes, [round(v, 4) for v in a], strict=False):
                 line += f"{prefix}{val}"
         line += "'/>"
@@ -594,9 +590,9 @@ def save_quicknii(
             "width": w,
             "height": h,
         }
-        stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(stored):
-            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(stored, atlas_shape)]
+        plane = section.alignment.registered_anchoring
+        if plane is not None:
+            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(plane, atlas_shape)]
         slices_out.append(entry)
 
     data: dict[str, Any] = {
@@ -637,9 +633,9 @@ def save_visualign(
             "width": w,
             "height": h,
         }
-        stored = section.alignment.stored_anchoring
-        if section.alignment.status == AlignmentStatus.COMPLETE and is_anchored(stored):
-            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(stored, atlas_shape)]
+        plane = section.alignment.registered_anchoring
+        if plane is not None:
+            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(plane, atlas_shape)]
         if section.warp.control_points:
             # Markers are written in display space — the same space VERSO stores
             # control points in — with no flip applied. Flips are represented

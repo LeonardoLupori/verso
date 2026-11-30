@@ -67,6 +67,7 @@ def _section(
     control_points: list[dict] | None = None,
     work: tuple[int, int] = (48, 32),
     full: tuple[int, int] = (96, 64),
+    status: str = "complete",
 ) -> dict:
     return {
         "id": sid,
@@ -83,7 +84,7 @@ def _section(
         "alignment": {
             "anchoring": _canonical_anchoring(position),
             "position_mm": 0,
-            "status": "complete",
+            "status": status,
             "source": "manual",
         },
         "warp": {"control_points": control_points or [], "status": "in_progress"},
@@ -293,6 +294,14 @@ def _atlas_to_image_cases(projects: dict[str, dict]) -> list[dict]:
         # Uncovered: no section footprint covers the voxel → section_id "", invalid.
         _atlas_to_image_case(
             "uncovered", _project([_section("s1", 8.0)]), [[100.0, 8.0, 8.0]], projects
+        ),
+        # A plane whose status is not "complete" is not a saved alignment: the
+        # voxel nearest s1's plane (1 voxel away) matches s2 instead (5 away).
+        _atlas_to_image_case(
+            "only_complete_alignments",
+            _project([_section("s1", 8.0, status="in_progress"), _section("s2", 14.0)]),
+            [[12.0, 9.0, 8.0]],
+            projects,
         ),
     ]
 

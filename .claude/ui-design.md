@@ -35,8 +35,26 @@ vertically centered) and a 1 px bottom border. No buttons live in this bar.
 Hub for organizing sections and tracking progress. Implemented in
 `src/verso/gui/views/overview_view.py`.
 
-- Table columns: serial number, thumbnail, filename, AP position (mm),
-  status badges for Prep / Align / Warp.
+- Table columns: slice index, filename, dimensions, position along the
+  interpolation axis (mm), flip label, status dots for Slice mask / Align /
+  Warp, and **Ready**.
+- The Align dot is green only for a saved alignment (`Alignment.is_registered`);
+  automatic proposals stay gray.
+- **Ready** shows what the exports will do with each section under the export
+  rules, from the exports' own verdict (`section_verdict`, with every step as
+  for quantification), as one icon as narrow as the status dots: green check
+  (every step in place), amber warning (exported, but with a step missing),
+  red cross (stops the export), gray dash (skipped, no saved alignment). The
+  cell tooltip names what is missing and, for the amber warning, the option
+  chosen in the rules dialog ("no slice mask → use the whole image"); the
+  header tooltip is the legend. Unsaved alignment edits are
+  shown only by the Align dot: every export asks to save or discard them first,
+  and either way the icon stays the same. No disk access: a mask counts as
+  present when one is saved, like the Slice mask dot; the export itself checks
+  the file. Icons are Lucide SVGs in `gui/icons/` (`check`, `triangle-alert`,
+  `x`, `minus`, with stroke 3 instead of 2 so they weigh as much as the dots at
+  15 px), rendered once per size and colour by `_StatusDelegate`, which also
+  paints the dots.
 - Double-click a row → switch to Prep on that section.
 - Single-click sets the current section in the shared `AppState`.
 
@@ -58,8 +76,10 @@ Implemented in `src/verso/gui/views/align_view.py`.
 - Left rail: `NavigatorPanel` with translate / rotate / tilt buttons next to
   each axis label, driven by the atlas dimensions.
 - Space + mouse drag pans the overlay; navigator scale buttons stretch.
-- Anchoring edits are drafts; **Save** commits `anchoring → stored_anchoring`
-  and sets the slice's alignment status to `COMPLETE`. **Clear edits** reverts
+- Anchoring edits are drafts; **Save** commits `current_anchoring →
+  stored_anchoring` and sets the slice's alignment status to `COMPLETE` — the
+  only way a section becomes aligned for exports (saving an untouched proposal
+  accepts it). **Clear edits** reverts
   unsaved anchoring back to the last-saved plane. **Reset** wipes the
   alignment + the slice's warp control points (since they were anchored to
   the old plane).
@@ -164,7 +184,21 @@ checkable pill buttons. Right-aligned: the current project name.
   - **Warp**: Auto-generate control points for all slices; *Clear all manual
     control points*; *Clear all automatic control points* (each enabled only
     when control points of that kind exist in the project).
-- **Export** — Images with atlas overlay.
+- **Export** — Images with atlas overlay; Aligned section stack; For QUINT
+  (QuickNII XML / JSON, VisuAlign JSON); Quantify (Intensity / Dots / Area);
+  **Export rules…**.
+  - **Export rules…** edits `project.export_rules`: for each missing step
+    (saved alignment, warp control points, slice mask), *stop the export* or
+    its fallback (*skip*, *alignment only*, *whole image*), with a description
+    and the exports it applies to — all text from `RULES` in
+    `engine/export_rules.py`. Saving goes through the Save/Discard prompt when
+    there are unsaved edits, then writes `project.json`.
+  - The Quantify, Images and Aligned-stack dialogs show the rules that apply to
+    them on one line (`RulesSummary`) with **Change…**.
+  - When the rules stop an export, a prompt gives the counts per reason (full
+    list under details) and offers **Change rules…** (then re-checks) or **Show
+    sections** (switches to the Overview and selects them).
+  - QuickNII / VisuAlign exports ignore the rules.
 - **Help** — Atlas info; Project info; About VERSO (version, repo link, issue
   tracker link, and credits for QuickNII/VisuAlign/DeepSlice/Elastix/
   BrainGlobe/Allen Atlas API).

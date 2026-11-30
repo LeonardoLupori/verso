@@ -39,12 +39,16 @@ _EXPORTS = {
     # atlas
     "AtlasVolume": "verso.engine.atlas",
     "orientation_labels": "verso.engine.atlas",
+    # export_rules
+    "ExportRules": "verso.engine.export_rules",
+    "ExportStopped": "verso.engine.export_rules",
     # io.annotation_io
     "annotations_dir": "verso.engine.io.annotation_io",
     "load_annotations": "verso.engine.io.annotation_io",
     "save_annotations": "verso.engine.io.annotation_io",
     # io.export_images
     "ExportOptions": "verso.engine.io.export_images",
+    "export_images_with_overlay": "verso.engine.io.export_images",
     "export_section": "verso.engine.io.export_images",
     # io.export_stack
     "ExportStackOptions": "verso.engine.io.export_stack",
@@ -109,7 +113,9 @@ __all__ = [
     "DialogPrefs",
     "ElastixParams",
     "ExportOptions",
+    "ExportRules",
     "ExportStackOptions",
+    "ExportStopped",
     "PointSeries",
     "Preprocessing",
     "Project",
@@ -122,6 +128,7 @@ __all__ = [
     "annotations_dir",
     "build_quint_project",
     "export_aligned_stack",
+    "export_images_with_overlay",
     "export_section",
     "find_atlas_position",
     "load_annotations",
@@ -171,12 +178,17 @@ if TYPE_CHECKING:
         points_in_polygon,
     )
     from verso.engine.atlas import AtlasVolume, orientation_labels
+    from verso.engine.export_rules import ExportRules, ExportStopped
     from verso.engine.io.annotation_io import (
         annotations_dir,
         load_annotations,
         save_annotations,
     )
-    from verso.engine.io.export_images import ExportOptions, export_section
+    from verso.engine.io.export_images import (
+        ExportOptions,
+        export_images_with_overlay,
+        export_section,
+    )
     from verso.engine.io.export_stack import ExportStackOptions, export_aligned_stack
     from verso.engine.io.quint_import import build_quint_project, match_registration_images
     from verso.engine.io.quint_io import (

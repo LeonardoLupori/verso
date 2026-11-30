@@ -175,6 +175,13 @@ def build_menus(window: MainWindow) -> None:
     act_q_area.triggered.connect(window._export.quantify_area)
     quantify_menu.addAction(act_q_area)
 
+    export_menu.addSeparator()
+
+    act_export_rules = QAction("Export &rules…", window)
+    act_export_rules.setToolTip("What every export does when a section is missing a step")
+    act_export_rules.triggered.connect(window._export.edit_export_rules)
+    export_menu.addAction(act_export_rules)
+
     help_menu = require(mb.addMenu("&Help"))
     act_atlas_info = QAction("&Atlas info…", window)
     act_atlas_info.triggered.connect(window._show_atlas_info)

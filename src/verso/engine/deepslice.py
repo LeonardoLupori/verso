@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from verso.engine.anchoring import is_anchored
+from verso.engine.anchoring import is_valid_plane
 from verso.engine.model.project import Project, Section
 
 _log = logging.getLogger(__name__)
@@ -655,7 +655,7 @@ def _load_suggestions(path: Path) -> list[DeepSliceSectionSuggestion]:
 
     for i, raw_section in enumerate(raw_sections):
         anchoring = [float(x) for x in raw_section.get("anchoring", [])]
-        if len(anchoring) < 9 or not is_anchored(anchoring):
+        if not is_valid_plane(anchoring):
             continue
         confidence = raw_section.get("confidence")
         suggestions.append(

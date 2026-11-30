@@ -66,7 +66,7 @@ class ProjectController:
         if atlas is None:
             return
         for section in sections:
-            if section.alignment.is_anchored:
+            if section.alignment.has_current_anchoring:
                 section.alignment.position_mm = self.anchoring_position_mm(
                     section.alignment.current_anchoring
                 )
@@ -314,18 +314,13 @@ class ProjectController:
         ``dialog_prefs.show_align_deletion`` is True.  If the user ticks
         "Do not show again", the flag is persisted to the project.
 
-        ``section.alignment.status``/``anchoring`` alone aren't enough:
-        ``interpolate_anchorings`` seeds every not-yet-aligned section with an
-        IN_PROGRESS default guess on project load, which isn't something the
-        user did and isn't what flipping would actually destroy.  Instead,
-        check the same "saved" signal the Align save-bar uses
-        (``stored_anchoring``, only ever set by an explicit commit) plus the
-        per-step dirty flag for an in-progress unsaved edit.
+        A live plane alone isn't enough: every not-yet-aligned section carries
+        an automatic proposal, which isn't something the user did and isn't
+        what flipping would actually destroy. So check for a saved alignment
+        (``is_registered``) plus the per-step dirty flags for unsaved edits.
         """
-        from verso.engine.anchoring import is_anchored
-
         has_alignment = (
-            is_anchored(section.alignment.stored_anchoring)
+            section.alignment.is_registered
             or bool(section.warp.control_points)
             or self._state.is_dirty(section.id, "align")
             or self._state.is_dirty(section.id, "warp")
@@ -358,7 +353,7 @@ class ProjectController:
         has_alignment = (
             section.alignment.status != AlignmentStatus.NOT_STARTED
             or bool(section.warp.control_points)
-            or section.alignment.is_anchored
+            or section.alignment.has_current_anchoring
         )
         if not has_alignment:
             return False

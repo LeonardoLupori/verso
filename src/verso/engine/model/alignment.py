@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from verso.engine.anchoring.core import is_anchored
+from verso.engine.anchoring.core import is_valid_plane
 
 
 class AlignmentStatus(StrEnum):
@@ -71,10 +72,21 @@ class Alignment:
 
     Two planes are held:
 
-    - ``stored_anchoring`` — the **saved** plane; the single source of truth and
-      the only one persisted (as ``"anchoring"`` in JSON). Set on commit.
-    - ``current_anchoring`` — the **live** working copy, mutated during editing
-      and seeded from ``stored_anchoring`` on load. Transient; never persisted.
+    - ``stored_anchoring`` — the **saved** plane, and the only one persisted (as
+      ``"anchoring"`` in JSON). Set when the user saves
+      (:func:`~verso.engine.drafts.commit_alignment`), always with status
+      COMPLETE.
+    - ``current_anchoring`` — the **live** plane shown and edited in the GUI. It
+      starts as a copy of the saved plane; for sections that were never saved
+      it holds the automatic proposal (series interpolation or DeepSlice).
+
+    Which one to read:
+
+    - Exports, quantification and coordinate mapping read
+      :attr:`registered_anchoring` — the saved plane of a COMPLETE section, or
+      ``None``. Automatic proposals and unsaved edits never reach an output.
+    - Editing and display read ``current_anchoring``;
+      :attr:`has_current_anchoring` says whether it is a usable plane.
 
     ``position_mm`` is a derived display cache (not persisted).
     """
@@ -85,24 +97,47 @@ class Alignment:
     source: str | None = None
     stored_anchoring: list[float] | None = None
 
-    def __post_init__(self) -> None:
-        if (
-            self.status == AlignmentStatus.COMPLETE
-            and self.stored_anchoring is None
-            and is_anchored(self.current_anchoring)
-        ):
-            self.stored_anchoring = list(self.current_anchoring)
+    @classmethod
+    def from_plane(cls, anchoring: Sequence[float], *, source: str | None = None) -> Alignment:
+        """Create a saved, COMPLETE alignment from a 9-value anchoring.
+
+        The one way to build an alignment that counts as registered — used by
+        importers and scripts.
+        """
+        plane = [float(x) for x in anchoring]
+        return cls(
+            current_anchoring=plane,
+            status=AlignmentStatus.COMPLETE,
+            source=source,
+            stored_anchoring=list(plane),
+        )
 
     @property
-    def is_anchored(self) -> bool:
-        """True when the live working plane is a real (non-zero) plane.
+    def registered_anchoring(self) -> list[float] | None:
+        """The saved plane if this section counts as aligned for outputs, else ``None``."""
+        if self.status != AlignmentStatus.COMPLETE or not is_valid_plane(self.stored_anchoring):
+            return None
+        return self.stored_anchoring
 
-        Checks ``current_anchoring`` on purpose — this answers "does the section
-        have any plane at all, saved or in-progress" (used for UI enablement and
-        ``has_alignment`` checks). Export/interpolation read ``stored_anchoring``
-        instead, so only saved planes reach them.
+    @property
+    def is_registered(self) -> bool:
+        """True when the section has a saved, valid alignment (see :attr:`registered_anchoring`)."""
+        return self.registered_anchoring is not None
+
+    @property
+    def has_unsaved_plane_edits(self) -> bool:
+        """True when a saved plane exists and the live plane has been changed since."""
+        return self.stored_anchoring is not None and list(self.current_anchoring) != list(
+            self.stored_anchoring
+        )
+
+    @property
+    def has_current_anchoring(self) -> bool:
+        """True when the live plane is usable — saved, edited or proposed.
+
+        For editing and display only. Outputs must use :attr:`registered_anchoring`.
         """
-        return is_anchored(self.current_anchoring)
+        return is_valid_plane(self.current_anchoring)
 
     def set_auto_proposal(self, anchoring: list[float], *, source: str) -> None:
         """Reset this alignment to an automatically-generated IN_PROGRESS proposal.

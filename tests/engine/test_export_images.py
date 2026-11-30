@@ -1,10 +1,18 @@
 """Tests for engine/io/export_images.py."""
 
+import json
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 from scipy import ndimage
 
+from verso.engine.export_rules import ExportRules, ExportStopped
+from verso.engine.io import export_images
 from verso.engine.io.export_images import (
+    ExportOptions,
     _smooth_label_map,
+    export_images_with_overlay,
     render_overlay_rgba,
 )
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
@@ -43,7 +51,7 @@ def _make_section(*, flip_h: bool = False, flip_v: bool = False) -> Section:
         original_path="img.tif",
         thumbnail_path="thumb.png",
         preprocessing=Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v),
-        alignment=Alignment(current_anchoring=anchoring),
+        alignment=Alignment.from_plane(anchoring),
         warp=WarpState(control_points=[ControlPoint(60.0, 45.0, 110.0, 67.5)]),
     )
 
@@ -178,3 +186,45 @@ def test_smooth_label_map_matches_naive_reference():
     ref_edges[:-1, :] |= ref[:-1, :] != ref[1:, :]
     ref_edge_dilated = ndimage.binary_dilation(ref_edges, iterations=2)
     assert not (disagree & ~ref_edge_dilated).any()
+
+
+# --- export_images_with_overlay (driver) -------------------------------------
+
+
+def _driver_sections() -> list[Section]:
+    ok, broken, guess = _make_section(), _make_section(), _make_section()
+    broken.id, broken.original_path = "broken", "broken.tif"
+    guess.id, guess.original_path = "guess", "guess.tif"
+    guess.alignment.set_auto_proposal(list(guess.alignment.current_anchoring), source="deepslice")
+    return [ok, broken, guess]
+
+
+def test_overlay_export_follows_rules_and_collects_errors(monkeypatch, tmp_path):
+    def fake_export_section(section, _project, _atlas, _options, out_dir):
+        if section.id == "broken":
+            raise OSError("unreadable image")
+        path = out_dir / f"{section.id}.png"
+        path.write_bytes(b"")
+        return [path]
+
+    monkeypatch.setattr(export_images, "export_section", fake_export_section)
+    project = SimpleNamespace(export_rules=ExportRules(no_alignment="skip"))
+
+    run = export_images_with_overlay(
+        _driver_sections(), project, _StubAtlas(), ExportOptions(), tmp_path
+    )
+
+    assert [p.name for p in run.written] == ["s1.png"]
+    assert run.errors == ["broken.tif: unreadable image"]
+    assert [s.id for s in run.plan.skipped] == ["guess"]
+    info = json.loads((run.out_dir / "export_info.json").read_text())
+    assert info["no_alignment"]["sections"] == ["guess.tif"]
+
+
+def test_overlay_export_stops_before_writing_anything(tmp_path):
+    project = SimpleNamespace(export_rules=ExportRules())
+    with pytest.raises(ExportStopped, match=r"no saved alignment:\n  guess\.tif"):
+        export_images_with_overlay(
+            _driver_sections(), project, _StubAtlas(), ExportOptions(), tmp_path
+        )
+    assert list(tmp_path.iterdir()) == []

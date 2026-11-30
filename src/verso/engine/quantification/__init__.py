@@ -10,7 +10,11 @@ reads only ``project-verso.json``:
 
 All return **lists of dicts** (``pd.DataFrame(rows)`` for pandas users). With
 ``QuantifyOptions.out_dir`` set they are also written as CSVs under
-``exports/quantification_<ts>/``. See ``.claude/quantification.md``.
+``exports/quantification_<ts>/``, next to an ``export_info.json``. See
+``.claude/quantification.md``.
+
+Which sections are quantified, and how, is decided by the project's export
+rules (:mod:`verso.engine.export_rules`), like every other export.
 """
 
 from __future__ import annotations
@@ -21,6 +25,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from verso.engine.export_rules import (
+    ExportPlan,
+    ExportRules,
+    Step,
+    check_sections,
+    make_export_dir,
+    write_export_info,
+)
 from verso.engine.quantification.aggregate import (
     LEVELS,
     RegionAggregator,
@@ -55,18 +67,21 @@ __all__ = [
 
 
 class QuantificationError(RuntimeError):
-    """A precondition failed (unreachable images, missing alignment/CPs/masks)."""
+    """The run cannot proceed (no sections, unreachable images, unknown channel)."""
+
+
+# Quantification depends on every step; see verso.engine.export_rules.
+QUANTIFY_USES = frozenset(Step)
 
 
 @dataclass
 class QuantifyOptions:
     """Options shared by the three quantifications.
 
+    Which sections are used, and how, is not an option here: it follows the
+    export rules (``project.export_rules``, or the ``rules`` argument).
+
     Attributes:
-        include_unwarped_affine: If False (default), abort when any section lacks
-            warp control points; if True, such sections are mapped affine-only.
-        include_unmasked_wholeframe: If False (default), abort when any section
-            lacks a slice mask; if True, unmasked sections quantify the whole frame.
         channels: Channel names to quantify (intensity/area). ``None`` = all.
         aggregate: Subset of ``("mid", "coarse")`` — extra aggregated outputs.
         per_slice: If True, produce one independent output per section instead of
@@ -81,8 +96,6 @@ class QuantifyOptions:
             records only, write nothing.
     """
 
-    include_unwarped_affine: bool = False
-    include_unmasked_wholeframe: bool = False
     channels: list[str] | None = None
     aggregate: tuple[str, ...] = ()
     per_slice: bool = False
@@ -131,58 +144,26 @@ def _resolve_original(section: Section, project_dir: Path) -> Path:
     return p if p.is_absolute() else project_dir / p
 
 
-def check_originals_reachable(project: Project, project_dir: str | Path) -> list[str]:
-    """Return the basenames of sections whose original image is not on disk."""
+def check_originals_reachable(sections: list[Section], project_dir: str | Path) -> list[str]:
+    """Return the names of sections whose original image is not on disk."""
     pdir = Path(project_dir)
-    return [
-        Path(s.original_path).name
-        for s in project.sections
-        if not _resolve_original(s, pdir).exists()
-    ]
+    return [s.image_key for s in sections if not _resolve_original(s, pdir).exists()]
 
 
-def _check_preconditions(project: Project, project_dir: Path, options: QuantifyOptions) -> None:
-    """Raise :class:`QuantificationError` if the run cannot proceed (plan §2/§8)."""
+def _plan_sections(project: Project, project_dir: Path, rules: ExportRules | None) -> ExportPlan:
+    """Apply the export rules, then check that the chosen sections can be read."""
     if not project.sections:
         raise QuantificationError("The project has no sections.")
-
-    missing = check_originals_reachable(project, project_dir)
+    plan = check_sections(project.sections, rules or project.export_rules, QUANTIFY_USES)
+    if not plan.sections:
+        raise QuantificationError("Every section was skipped by the export rules.")
+    missing = check_originals_reachable(plan.sections, project_dir)
     if missing:
         raise QuantificationError(
             "Some original images are not reachable; fix the paths and retry:\n  "
             + "\n  ".join(missing)
         )
-
-    unaligned = [s for s in project.sections if not s.alignment.is_anchored]
-    if unaligned:
-        raise QuantificationError(
-            "These sections have no alignment (required):\n  "
-            + "\n  ".join(Path(s.original_path).name for s in unaligned)
-        )
-
-    if not options.include_unwarped_affine:
-        no_cp = [s for s in project.sections if not s.warp.control_points]
-        if no_cp:
-            raise QuantificationError(
-                "These sections have no warp control points (tick 'use sections "
-                "without control points' to map them affine-only):\n  "
-                + "\n  ".join(Path(s.original_path).name for s in no_cp)
-            )
-
-    if not options.include_unmasked_wholeframe:
-        no_mask = [
-            s
-            for s in project.sections
-            if not (
-                s.preprocessing.slice_mask_path and Path(s.preprocessing.slice_mask_path).exists()
-            )
-        ]
-        if no_mask:
-            raise QuantificationError(
-                "These sections have no slice mask (tick 'use sections without a "
-                "mask' to quantify the whole frame):\n  "
-                + "\n  ".join(Path(s.original_path).name for s in no_mask)
-            )
+    return plan
 
 
 def _channel_plan(
@@ -237,23 +218,22 @@ def _make_ticker(
 # ---------------------------------------------------------------------------
 
 
-def _write_pooled(options: QuantifyOptions, files: dict[str, list[dict]]) -> None:
+def _write_outputs(
+    options: QuantifyOptions, plan: ExportPlan, tables: dict[str, dict[str, list[dict]]]
+) -> None:
+    """Write the CSV tables and ``export_info.json`` into a new output folder.
+
+    ``tables`` maps a subfolder to its files: ``{"": files}`` for a pooled run,
+    ``{slug: files}`` per slice.
+    """
     if options.out_dir is None:
         return
-    from verso.engine.io.quant_export import make_output_dir, write_result_tables
+    from verso.engine.io.quant_export import write_result_tables
 
-    root = make_output_dir(options.out_dir)
-    write_result_tables(root, files)
-
-
-def _write_per_slice(options: QuantifyOptions, file_map: dict[str, dict[str, list[dict]]]) -> None:
-    if options.out_dir is None:
-        return
-    from verso.engine.io.quant_export import make_output_dir, write_result_tables
-
-    root = make_output_dir(options.out_dir)
-    for slug, files in file_map.items():
-        write_result_tables(root / slug, files)
+    root = make_export_dir(options.out_dir, "quantification")
+    for subfolder, files in tables.items():
+        write_result_tables(root / subfolder, files)
+    write_export_info(root, plan)
 
 
 # ---------------------------------------------------------------------------
@@ -302,16 +282,16 @@ def _pixel_unit(
 
 
 def _run_pixel_analysis(
-    project, project_dir, atlas, options, scope_factory, file_prefix, on_progress=None
+    project, project_dir, atlas, options, rules, scope_factory, file_prefix, on_progress=None
 ) -> dict:
     """Shared driver for intensity/area (``scope_factory`` builds the per-section scope)."""
     reg, proj, atl, pdir = _prepare(project, project_dir, atlas)
-    _check_preconditions(proj, pdir, options)
-    sample = _resolve_original(proj.sections[0], pdir)
-    idxs, names = _channel_plan(proj, options.channels, sample)
+    plan = _plan_sections(proj, pdir, rules)
+    sections = plan.sections
+    idxs, names = _channel_plan(proj, options.channels, _resolve_original(sections[0], pdir))
     agg = _aggregator(atl, options)
     scope_fn = scope_factory(proj, pdir)
-    tick = _make_ticker(on_progress, len(proj.sections))
+    tick = _make_ticker(on_progress, len(sections))
 
     if options.per_slice:
         from verso.engine.io.quant_export import slug_for_section
@@ -319,20 +299,20 @@ def _run_pixel_analysis(
         result: dict = {}
         file_map: dict[str, dict] = {}
         used: set[str] = set()
-        for section in proj.sections:
+        for section in sections:
             ret, files = _pixel_unit(
                 reg, atl, [section], pdir, options, idxs, names, agg, scope_fn, file_prefix, tick
             )
             slug = slug_for_section(section, used)
             result[slug] = ret
             file_map[slug] = files
-        _write_per_slice(options, file_map)
+        _write_outputs(options, plan, file_map)
         return result
 
     ret, files = _pixel_unit(
-        reg, atl, proj.sections, pdir, options, idxs, names, agg, scope_fn, file_prefix, tick
+        reg, atl, sections, pdir, options, idxs, names, agg, scope_fn, file_prefix, tick
     )
-    _write_pooled(options, files)
+    _write_outputs(options, plan, {"": files})
     return ret
 
 
@@ -342,6 +322,7 @@ def quantify_intensity(
     project_dir: str | Path | None = None,
     atlas: AtlasVolume | None = None,
     options: QuantifyOptions | None = None,
+    rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
 ) -> dict:
     """Per-region, per-channel intensity (mean + total) within the slice mask.
@@ -352,6 +333,7 @@ def quantify_intensity(
             :class:`Project` (defaults to the JSON's parent otherwise).
         atlas: Pre-loaded :class:`AtlasVolume` to reuse (else built from the project).
         options: :class:`QuantifyOptions`.
+        rules: Export rules to apply; ``None`` uses ``project.export_rules``.
         on_progress: Called as ``(done, total, image_name)`` before each section,
             for driving a progress bar. Optional.
 
@@ -359,6 +341,11 @@ def quantify_intensity(
         Pooled: ``{"regions": [...], "regions_mid": [...], "regions_coarse": [...]}``
         (aggregation keys only for requested levels). Per-slice: a dict keyed by the
         slugified unique image name, each value the same shape.
+
+    Raises:
+        ExportStopped: When the export rules stop the run (see
+            :mod:`verso.engine.export_rules`).
+        QuantificationError: When no section is left or an image is unreachable.
     """
     options = options or QuantifyOptions()
 
@@ -366,7 +353,7 @@ def quantify_intensity(
         return lambda _section, slice_sc: slice_sc
 
     return _run_pixel_analysis(
-        project, project_dir, atlas, options, scope_factory, "intensity", on_progress
+        project, project_dir, atlas, options, rules, scope_factory, "intensity", on_progress
     )
 
 
@@ -377,6 +364,7 @@ def quantify_area(
     project_dir: str | Path | None = None,
     atlas: AtlasVolume | None = None,
     options: QuantifyOptions | None = None,
+    rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
 ) -> dict:
     """Per-region intensity restricted to an area annotation (``slice ∧ area``).
@@ -399,7 +387,7 @@ def quantify_area(
         return scope_fn
 
     return _run_pixel_analysis(
-        project, project_dir, atlas, options, scope_factory, "area", on_progress
+        project, project_dir, atlas, options, rules, scope_factory, "area", on_progress
     )
 
 
@@ -499,6 +487,7 @@ def quantify_dots(
     project_dir: str | Path | None = None,
     atlas: AtlasVolume | None = None,
     options: QuantifyOptions | None = None,
+    rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
 ) -> dict:
     """Quantify a point series: per-dot atlas table + per-region counts/density.
@@ -516,21 +505,22 @@ def quantify_dots(
     """
     options = options or QuantifyOptions()
     reg, proj, atl, pdir = _prepare(project, project_dir, atlas)
-    _check_preconditions(proj, pdir, options)
+    plan = _plan_sections(proj, pdir, rules)
+    sections = plan.sections
 
     from verso.engine.annotations import point_coords_by_image
 
     series = _load_annotation(pdir, annotation, kind="points")
     coords_by_image = point_coords_by_image(series)
 
-    sample = _resolve_original(proj.sections[0], pdir)
+    sample = _resolve_original(sections[0], pdir)
     if intensity_channels:
         intensity_idxs, _ = _channel_plan(proj, intensity_channels, sample)
     else:
         intensity_idxs = []
     _, all_names = _channel_plan(proj, None, sample)
     agg = _aggregator(atl, options)
-    tick = _make_ticker(on_progress, len(proj.sections))
+    tick = _make_ticker(on_progress, len(sections))
 
     if options.per_slice:
         from verso.engine.io.quant_export import slug_for_section
@@ -538,7 +528,7 @@ def quantify_dots(
         result: dict = {}
         file_map: dict[str, dict] = {}
         used: set[str] = set()
-        for section in proj.sections:
+        for section in sections:
             ret, files = _dots_unit(
                 reg,
                 atl,
@@ -555,13 +545,13 @@ def quantify_dots(
             slug = slug_for_section(section, used)
             result[slug] = ret
             file_map[slug] = files
-        _write_per_slice(options, file_map)
+        _write_outputs(options, plan, file_map)
         return result
 
     ret, files = _dots_unit(
         reg,
         atl,
-        proj.sections,
+        sections,
         pdir,
         options,
         coords_by_image,
@@ -571,5 +561,5 @@ def quantify_dots(
         dot_diameter_px,
         tick,
     )
-    _write_pooled(options, files)
+    _write_outputs(options, plan, {"": files})
     return ret

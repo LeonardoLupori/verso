@@ -15,6 +15,7 @@ import pytest
 import tifffile
 
 from verso.engine.atlas import AtlasVolume
+from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io.annotation_io import save_annotations
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
 from verso.engine.model.annotation import AnnotationPoint, PointSeries
@@ -138,7 +139,7 @@ def _make_project(
                 resolution_original_wh=(full_w, full_h),
                 resolution_thumbnail_wh=(work_w, work_h),
                 preprocessing=Preprocessing(slice_mask_path=str(mask_path) if mask_path else None),
-                alignment=Alignment(current_anchoring=_anchoring(3.0 + i)),
+                alignment=Alignment.from_plane(_anchoring(3.0 + i)),
                 warp=WarpState(control_points=cps),
             )
         )
@@ -506,7 +507,7 @@ def _bright_left_project(
         resolution_original_wh=(full_w, full_h),
         resolution_thumbnail_wh=(work_w, work_h),
         preprocessing=Preprocessing(flip_horizontal=flip_horizontal, flip_vertical=flip_vertical),
-        alignment=Alignment(current_anchoring=_anchoring(3.0)),
+        alignment=Alignment.from_plane(_anchoring(3.0)),
         warp=WarpState(control_points=[]),
     )
     project = Project(
@@ -544,11 +545,8 @@ def test_hemisphere_follows_display_convention_under_flips(
         project,
         project_dir=pdir,
         atlas=atlas,
-        options=QuantifyOptions(
-            split_hemispheres=True,
-            include_unmasked_wholeframe=True,
-            include_unwarped_affine=True,
-        ),
+        options=QuantifyOptions(split_hemispheres=True),
+        rules=ExportRules(no_mask="whole_image", no_control_points="alignment_only"),
     )["regions"]
     tot_by_hemi: dict[str, float] = {}
     for r in rows:
@@ -668,7 +666,8 @@ def test_quantify_dots_hemisphere_split(tmp_path):
         "cells",
         project_dir=pdir,
         atlas=atlas,
-        options=QuantifyOptions(split_hemispheres=True, include_unmasked_wholeframe=True),
+        options=QuantifyOptions(split_hemispheres=True),
+        rules=ExportRules(no_mask="whole_image"),
     )
     per_dot = res["dots"]
     assert len(per_dot) == 2
@@ -713,35 +712,73 @@ def test_precondition_missing_image_aborts(tmp_path):
 def test_precondition_missing_alignment_aborts(tmp_path):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1)
     project.sections[0].alignment = Alignment()  # unanchored
-    with pytest.raises(QuantificationError, match="no alignment"):
+    with pytest.raises(ExportStopped, match="no saved alignment"):
+        quantify_intensity(project, project_dir=pdir, atlas=atlas)
+
+
+def test_precondition_automatic_proposal_aborts(tmp_path):
+    # The GUI fills unsaved sections with a series-interpolation proposal; that
+    # live plane must not be quantified as if the user had aligned the section.
+    project, pdir, atlas = _make_project(tmp_path, n_sections=1)
+    alignment = project.sections[0].alignment
+    alignment.set_auto_proposal(list(alignment.current_anchoring), source="series_interpolation")
+    with pytest.raises(ExportStopped, match="no saved alignment"):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
 
 
 def test_precondition_missing_cps_aborts_unless_allowed(tmp_path):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1, with_cps=False)
-    with pytest.raises(QuantificationError, match="control points"):
+    with pytest.raises(ExportStopped, match="control points"):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
-    # Allowed -> runs (affine-only)
+    # Allowed -> runs (alignment only)
     res = quantify_intensity(
         project,
         project_dir=pdir,
         atlas=atlas,
-        options=QuantifyOptions(include_unwarped_affine=True),
+        rules=ExportRules(no_control_points="alignment_only"),
     )
     assert res["regions"]
 
 
 def test_precondition_missing_mask_aborts_unless_allowed(tmp_path):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1, with_mask=False)
-    with pytest.raises(QuantificationError, match="slice mask"):
+    with pytest.raises(ExportStopped, match="slice mask"):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
     res = quantify_intensity(
         project,
         project_dir=pdir,
         atlas=atlas,
-        options=QuantifyOptions(include_unmasked_wholeframe=True),
+        rules=ExportRules(no_mask="whole_image"),
     )
     assert res["regions"]
+
+
+def test_project_rules_apply_and_skipped_sections_are_recorded(tmp_path):
+    import json
+
+    project, pdir, atlas = _make_project(tmp_path, n_sections=2)
+    project.sections[1].alignment = Alignment()  # never aligned
+    project.export_rules = ExportRules(no_alignment="skip")
+    out = tmp_path / "exports"
+
+    res = quantify_intensity(
+        project, project_dir=pdir, atlas=atlas, options=QuantifyOptions(out_dir=out)
+    )
+
+    assert res["regions"]
+    (run_dir,) = out.iterdir()
+    info = json.loads((run_dir / "export_info.json").read_text())
+    assert info["exported"] == [project.sections[0].image_key]
+    assert info["no_alignment"] == {"rule": "skip", "sections": [project.sections[1].image_key]}
+
+
+def test_every_section_skipped_is_an_error(tmp_path):
+    project, pdir, atlas = _make_project(tmp_path, n_sections=1)
+    project.sections[0].alignment = Alignment()
+    with pytest.raises(QuantificationError, match="Every section was skipped"):
+        quantify_intensity(
+            project, project_dir=pdir, atlas=atlas, rules=ExportRules(no_alignment="skip")
+        )
 
 
 # ---------------------------------------------------------------------------

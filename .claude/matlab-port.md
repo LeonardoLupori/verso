@@ -95,6 +95,12 @@ port:
 - **Anchoring plane**: `atlas_voxel = o + s*u + t*v` for normalized section
   coordinates `(s, t) ∈ [0, 1]²`, where `anchoring = [ox,oy,oz,ux,uy,uz,vx,vy,vz]`
   (9-element vector, exactly as stored in `project-verso.json`).
+- **Which sections are aligned**: only a section whose `alignment.status` is
+  `"complete"` and whose saved `"anchoring"` spans a real plane (`u × v ≠ 0`).
+  `loadProjectJson` treats anything else as unaligned — mirroring
+  `Alignment.registered_anchoring` on the Python side (see
+  [data-model.md](data-model.md#when-is-a-section-aligned)). The parity fixture
+  case `only_complete_alignments` pins this.
 - **Voxel indexing convention** (`_sample_voxel_indices` in
   `engine/atlas.py`): given a continuous atlas coordinate `(lr, ap, dv)`,
   the sampled voxel index is `lr_idx = floor(lr)`, `ap_idx = ceil(ap)`,

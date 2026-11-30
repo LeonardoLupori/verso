@@ -15,6 +15,9 @@ from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoin
 from verso.engine.model.project import Preprocessing, Section
 from verso.engine.model.status import STATUS_COLOR, section_step_status
 
+# A valid (non-degenerate) anchoring for sections that need a plane.
+_PLANE = [1.0, 2.0, 3.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]
+
 
 def _section(**kw) -> Section:
     return Section(
@@ -61,14 +64,12 @@ def test_prep_status_from_saved_state():
 
 def test_align_status_green_only_when_complete():
     interp = _section(
-        alignment=Alignment(current_anchoring=[1.0] * 9, status=AlignmentStatus.IN_PROGRESS)
+        alignment=Alignment(current_anchoring=_PLANE, status=AlignmentStatus.IN_PROGRESS)
     )
     # An interpolated/proposed plane is not a user save → gray, not green.
     assert section_step_status(interp, "align", dirty=False) == AlignmentStatus.NOT_STARTED
 
-    saved = _section(
-        alignment=Alignment(current_anchoring=[1.0] * 9, status=AlignmentStatus.COMPLETE)
-    )
+    saved = _section(alignment=Alignment.from_plane(_PLANE))
     assert section_step_status(saved, "align", dirty=False) == AlignmentStatus.COMPLETE
 
 
@@ -117,7 +118,9 @@ def test_status_color_covers_all_states():
 
 
 def test_commit_alignment_promotes_to_stored_complete():
-    section = _section(alignment=Alignment(current_anchoring=[1.0, 2.0] + [0.0] * 7))
+    section = _section(
+        alignment=Alignment(current_anchoring=[1.0, 2.0, 3.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0])
+    )
     assert commit_alignment(section) is True
     assert section.alignment.status == AlignmentStatus.COMPLETE
     assert section.alignment.stored_anchoring == section.alignment.current_anchoring
@@ -132,9 +135,7 @@ def test_commit_alignment_noop_on_zero_plane():
 def test_commit_warp_empty_resets_to_not_started():
     # A warp with no control points is not a finished warp: it resets to
     # NOT_STARTED even when a usable plane exists, matching the per-view save.
-    section = _section(
-        alignment=Alignment(current_anchoring=[1.0] * 9, status=AlignmentStatus.COMPLETE)
-    )
+    section = _section(alignment=Alignment.from_plane(_PLANE))
     section.warp.status = AlignmentStatus.COMPLETE
     assert commit_warp(section) is False
     assert section.warp.status == AlignmentStatus.NOT_STARTED
@@ -153,7 +154,7 @@ def test_commit_warp_promotes_proposal_plane():
     # that plane to COMPLETE so the next save's interpolation can't overwrite it.
     section = _section(
         alignment=Alignment(
-            current_anchoring=[1.0, 2.0] + [0.0] * 7,
+            current_anchoring=[1.0, 2.0, 3.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0],
             status=AlignmentStatus.IN_PROGRESS,
             source="series_interpolation",
         ),
@@ -168,8 +169,8 @@ def test_commit_warp_promotes_proposal_plane():
 def test_reset_alignment_resets_everything():
     section = _section(
         alignment=Alignment(
-            current_anchoring=[1.0] * 9,
-            stored_anchoring=[1.0] * 9,
+            current_anchoring=_PLANE,
+            stored_anchoring=_PLANE,
             status=AlignmentStatus.COMPLETE,
             source="manual",
         ),
@@ -220,7 +221,7 @@ def test_commit_prep_draft_preserves_alignment_through_flip(tmp_path):
         original_path=str(tmp_path / "img.png"),
         thumbnail_path=str(tmp_path / "thumbnails" / "img.tif"),
         alignment=Alignment(
-            current_anchoring=[1.0] * 9, stored_anchoring=[1.0] * 9, status=AlignmentStatus.COMPLETE
+            current_anchoring=_PLANE, stored_anchoring=_PLANE, status=AlignmentStatus.COMPLETE
         ),
     )
     section.preprocessing.flip_horizontal = True  # current differs from base (False)
@@ -228,4 +229,4 @@ def test_commit_prep_draft_preserves_alignment_through_flip(tmp_path):
     commit_prep_draft(section, None)
 
     assert section.alignment.status == AlignmentStatus.COMPLETE
-    assert section.alignment.stored_anchoring == [1.0] * 9
+    assert section.alignment.stored_anchoring == _PLANE

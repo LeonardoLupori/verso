@@ -12,7 +12,8 @@ function proj = loadProjectJson(jsonPath)
 %       Id, OriginalPath, WorkW, WorkH, FullW, FullH,
 %       O, U, V (1x3 each, atlas voxel space),
 %       SrcPx, DstPx (Nx2 each, working-resolution pixel control points),
-%       FlipH, FlipV (logical), Aligned (logical, non-degenerate plane)
+%       FlipH, FlipV (logical), Aligned (logical: a saved, COMPLETE alignment
+%       with a non-degenerate plane)
 %
 %   Mirrors engine/registration.py::VersoRegistration._init_from_project and
 %   ::_build_snapshot. Note: control points (ControlPoint.src_x/y, dst_x/y)
@@ -63,7 +64,10 @@ function snap = iBuildSnapshot(s)
             "file is not self-contained for coordinate math.", string(s.id));
     end
 
-    if isfield(s.alignment, "anchoring")
+    % Only a saved, COMPLETE alignment is used -- mirrors
+    % Alignment.registered_anchoring. Anything else maps as unaligned.
+    isComplete = isfield(s.alignment, "status") && string(s.alignment.status) == "complete";
+    if isComplete && isfield(s.alignment, "anchoring")
         anchoring = s.alignment.anchoring;
     else
         anchoring = zeros(1, 9);

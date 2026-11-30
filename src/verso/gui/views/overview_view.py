@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import os
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QItemSelectionModel, QPoint, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -15,6 +16,7 @@ from PyQt6.QtGui import (
     QDropEvent,
     QPainter,
     QPen,
+    QPixmap,
     QShowEvent,
 )
 from PyQt6.QtWidgets import (
@@ -33,11 +35,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from verso.engine.export_rules import RULE_FOR, ExportRules, section_verdict
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS
 from verso.engine.model.alignment import AlignmentStatus
 from verso.engine.model.project import Preprocessing, Project, Section
 from verso.engine.model.status import STATUS_COLOR as _STATUS_COLOR
 from verso.engine.model.status import section_step_status
+from verso.engine.quantification import QUANTIFY_USES
 from verso.gui.utils import colored_svg_pixmap, require
 
 if TYPE_CHECKING:
@@ -47,7 +51,7 @@ _STEPS = ("Flip", "Slice mask", "Align", "Warp")
 
 # Every step renders the same dot; the colour carries the meaning, matching the
 # filmstrip convention (gray = not started, yellow = unsaved edits, green =
-# saved).  The cell holds only the colour (ForegroundRole) — _StatusDotDelegate
+# saved).  The cell holds only the colour (ForegroundRole) — _StatusDelegate
 # paints the circle.  See verso.engine.model.status.STATUS_COLOR.
 
 _COL_SERIAL = 0
@@ -55,6 +59,63 @@ _COL_FILE = 1
 _COL_DIMS = 2
 _COL_AP = 3
 _COL_STEPS_START = 4  # Flip, Slice, Align, Warp
+_COL_READY = _COL_STEPS_START + len(_STEPS)
+
+# The Ready column shows one icon per section: (icon file in gui/icons, colour).
+# Colours come from the status palette, plus red for "stops the export".
+_READY_ICON = ("check.svg", _STATUS_COLOR[AlignmentStatus.COMPLETE])
+_FALLBACK_ICON = ("triangle-alert.svg", _STATUS_COLOR[AlignmentStatus.IN_PROGRESS])
+_SKIPPED_ICON = ("minus.svg", _STATUS_COLOR[AlignmentStatus.NOT_STARTED])
+_STOPS_ICON = ("x.svg", "#E05A4F")
+_READY_TOOLTIP = (
+    "What the exports will do with each section under the export rules "
+    "(Export ▸ Export rules…):\n"
+    "green check — exported with every step\n"
+    "amber warning — exported, but with a step missing (the rules say what is used instead)\n"
+    "red cross — stops the export\n"
+    "grey dash — left out (no saved alignment)\n\n"
+    "Shown for quantification, which needs every step; image exports do not use "
+    "the slice mask. Hover a section for details."
+)
+# Item data role holding the icon file of a status cell (see _StatusDelegate).
+_ICON_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def _ready_cell(section: Section, rules: ExportRules) -> tuple[str, str, str]:
+    """Icon file, colour and tooltip of the Ready column for one section.
+
+    Uses the exports' own verdict, without disk access: a slice mask counts as
+    present when one is saved, like the Slice mask dot. The export itself also
+    checks that the mask file is still on disk. Unsaved alignment edits are left
+    to the Align dot: every export asks to save or discard them first, and
+    either way the icon shown here stays the same.
+    """
+    has_mask = bool(section.preprocessing.slice_mask_path)
+    verdict = section_verdict(section, rules, QUANTIFY_USES, has_mask=has_mask)
+    if verdict.stops:
+        missing = ", ".join(RULE_FOR[step].missing for step in verdict.stops)
+        return (
+            *_STOPS_ICON,
+            f"Stops the export: {missing}. Fix the section or change the export "
+            "rules (Export ▸ Export rules…).",
+        )
+    if verdict.skipped:
+        return (*_SKIPPED_ICON, "Left out of the exports: no saved alignment.")
+    if verdict.fallbacks:
+        # Echo the option chosen in the rules dialog, e.g. "use the whole image".
+        lines = [
+            f"{RULE_FOR[step].missing} → {RULE_FOR[step].fallback_label.lower()}"
+            for step in verdict.fallbacks
+        ]
+        return (*_FALLBACK_ICON, "Exported, but with a step missing:\n" + "\n".join(lines))
+    return (*_READY_ICON, "Ready: every step is in place.")
+
+
+@functools.cache
+def _icon_pixmap(name: str, color: str, device_px: int) -> QPixmap:
+    """A status icon, rendered once per name, colour and size so painting stays cheap."""
+    return colored_svg_pixmap(name, color, device_px)
+
 
 # Modern table styling, tuned to the app's dark theme (#2a2a2a chrome,
 # #1e5a8a accent — see main_window / view_chrome).  Flat, gridline-free rows
@@ -169,20 +230,21 @@ class _SliceIndexDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class _StatusDotDelegate(QStyledItemDelegate):
-    """Paints the per-step status as a filled circle.
+class _StatusDelegate(QStyledItemDelegate):
+    """Paints a status cell: a filled circle, or the icon named in ``_ICON_ROLE``.
 
     Drawn rather than rendered as a text glyph: the ``::item:selected`` rule in
     ``_TABLE_STYLE`` recolours item text white, which would wipe out the status
-    colour on the selected row.  Painting the dot ourselves keeps the colour
+    colour on the selected row.  Painting the mark ourselves keeps the colour
     under every state and sizes it independently of the table font.
     """
 
     _DIAMETER = 9.0
+    _ICON_SIZE = 15
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
         # Let the style paint the cell chrome (alternating band / selection
-        # highlight) but suppress its text, since we draw the dot ourselves.
+        # highlight) but suppress its text, since we draw the mark ourselves.
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         opt.text = ""
@@ -194,13 +256,21 @@ class _StatusDotDelegate(QStyledItemDelegate):
             return
         color = brush.color() if isinstance(brush, QBrush) else QColor(brush)
 
-        r = self._DIAMETER / 2.0
         center = QRectF(option.rect).center()
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawEllipse(center, r, r)
+        icon = index.data(_ICON_ROLE)
+        if icon:
+            size = self._ICON_SIZE
+            device_px = round(size * require(painter.device()).devicePixelRatioF())
+            pixmap = _icon_pixmap(icon, color.name(), device_px)
+            target = QRectF(round(center.x() - size / 2), round(center.y() - size / 2), size, size)
+            painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
+        else:
+            r = self._DIAMETER / 2.0
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawEllipse(center, r, r)
         painter.restore()
 
 
@@ -295,11 +365,19 @@ class OverviewView(QWidget):
 
     def _setup_table(self) -> None:
         t = self._table
-        n_cols = _COL_STEPS_START + len(_STEPS)
+        n_cols = _COL_READY + 1
         t.setColumnCount(n_cols)
         axis_name = self._project.interpolation_axis if self._project is not None else "AP"
-        headers = ["Slice index", "File", "Dimensions", f"{axis_name} (mm)", *list(_STEPS)]
+        headers = [
+            "Slice index",
+            "File",
+            "Dimensions",
+            f"{axis_name} (mm)",
+            *list(_STEPS),
+            "Ready",
+        ]
         t.setHorizontalHeaderLabels(headers)
+        require(t.horizontalHeaderItem(_COL_READY)).setToolTip(_READY_TOOLTIP)
 
         hheader = require(t.horizontalHeader())
         vheader = require(t.verticalHeader())
@@ -338,11 +416,11 @@ class OverviewView(QWidget):
         t.setMouseTracking(True)
         t.setItemDelegateForColumn(_COL_SERIAL, _SliceIndexDelegate(t))
 
-        # Slice mask / Align / Warp are status dots — painted, not text, so the
-        # selection highlight can't recolour them (see _StatusDotDelegate).
-        dot_delegate = _StatusDotDelegate(t)
-        for col in range(_COL_STEPS_START + 1, _COL_STEPS_START + len(_STEPS)):
-            t.setItemDelegateForColumn(col, dot_delegate)
+        # Slice mask / Align / Warp dots and the Ready icon are painted, not
+        # text, so the selection highlight can't recolour them (see _StatusDelegate).
+        status_delegate = _StatusDelegate(t)
+        for col in range(_COL_STEPS_START + 1, _COL_READY + 1):
+            t.setItemDelegateForColumn(col, status_delegate)
 
         t.cellDoubleClicked.connect(self._on_double_click)
         t.currentCellChanged.connect(self._on_selection_changed)
@@ -419,6 +497,18 @@ class OverviewView(QWidget):
             return []
         rows = {idx.row() for idx in require(self._table.selectionModel()).selectedRows()}
         return sorted(rows)
+
+    def select_sections(self, section_ids: set[str]) -> None:
+        """Select the rows of the given sections and scroll to the first one."""
+        t = self._table
+        model, selection = require(t.model()), require(t.selectionModel())
+        rows = [row for row in range(t.rowCount()) if self._section_id_for_row(row) in section_ids]
+        selection.clearSelection()
+        flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+        for row in rows:
+            selection.select(model.index(row, 0), flags)
+        if rows:
+            t.scrollTo(model.index(rows[0], 0))
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -629,6 +719,13 @@ class OverviewView(QWidget):
             item = self._make_cell("")
             item.setForeground(QColor(_STATUS_COLOR[status]))
             t.setItem(row, _COL_STEPS_START + 1 + i, item)
+
+        icon, color, tooltip = _ready_cell(section, require(self._project).export_rules)
+        ready_item = self._make_cell("")
+        ready_item.setData(_ICON_ROLE, icon)
+        ready_item.setForeground(QColor(color))
+        ready_item.setToolTip(tooltip)
+        t.setItem(row, _COL_READY, ready_item)
 
         return warp_status
 

@@ -29,14 +29,29 @@ Two optional post-steps:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from verso.engine.anchoring import anchoring_center, anchoring_to_vectors, make_atlas_sample_grid
+from verso.engine.anchoring import (
+    anchoring_center,
+    anchoring_to_vectors,
+    make_atlas_sample_grid,
+)
 from verso.engine.atlas import AtlasVolume
+from verso.engine.export_rules import (
+    ExportRules,
+    ExportRun,
+    Step,
+    check_sections,
+    has_slice_mask,
+    make_export_dir,
+    run_per_section,
+    write_export_info,
+)
 from verso.engine.io.image_io import ensure_working_copy
 from verso.engine.model.project import Project, Section
 from verso.engine.preprocessing import apply_flip, load_mask
@@ -56,23 +71,12 @@ class ExportStackOptions:
     # Output resolution relative to the atlas voxel grid: 1 == one output pixel
     # per atlas voxel along the plane, higher == bigger.
     scale: float = 4.0
-    # Export every section vs. a caller-supplied subset (see GUI handler).
-    all_sections: bool = True
     # ``None`` keeps the full section (uncovered area stays black). "black" or
     # "white" sets every pixel outside the slice mask (and outside coverage) to
     # that flat colour.
     background: str | None = None
     # Max-project pages that share a ``slice_index`` into one page.
     merge_by_slice_index: bool = False
-
-
-def _has_usable_anchoring(section: Section) -> bool:
-    """True if the section's anchoring defines a non-degenerate plane."""
-    anchoring = section.alignment.current_anchoring
-    if not anchoring or len(anchoring) != 9:
-        return False
-    _, u, v = anchoring_to_vectors(anchoring)
-    return int(np.linalg.matrix_rank(np.column_stack([u, v]))) == 2
 
 
 def build_canonical_remap(
@@ -104,14 +108,17 @@ def build_canonical_remap(
     out_h = max(1, round(height_vox * scale))
 
     # Canonical (straight) atlas plane at this section's registered position.
-    position = float(anchoring_center(section.alignment.current_anchoring)[axis])
+    plane = section.alignment.registered_anchoring
+    if plane is None:
+        raise ValueError(f"Section {section.id!r} has no saved alignment.")
+    position = float(anchoring_center(plane)[axis])
     canonical = atlas.canonical_plane_anchoring(position, axis)
     grid = make_atlas_sample_grid(canonical, out_w, out_h)  # (H, W, 3) atlas voxels
 
     # Inverse affine: atlas voxel -> section atlas-overlay (s, t). Solve the
     # least-squares system grid - o = s·u + t·v for every pixel at once via the
     # anchoring's pseudo-inverse (vectorised atlas_to_normalized).
-    o, u, v = anchoring_to_vectors(section.alignment.current_anchoring)
+    o, u, v = anchoring_to_vectors(plane)
     pinv = np.linalg.pinv(np.column_stack([u, v]))  # (2, 3)
     st = (grid - o) @ pinv.T  # (H, W, 2)
 
@@ -161,7 +168,7 @@ def export_section_aligned(
         ``valid`` is an ``(out_h, out_w)`` bool mask of pixels carrying real data.
         ``None`` if the section has no usable anchoring or no working image.
     """
-    if not _has_usable_anchoring(section):
+    if not section.alignment.is_registered:
         return None
     work = ensure_working_copy(section, project.working_scale)
     if work is None:
@@ -179,8 +186,8 @@ def export_section_aligned(
     covered = map_x >= 0.0
 
     valid = covered
-    mask_path = section.preprocessing.slice_mask_path
-    if apply_slice_mask and mask_path and Path(mask_path).exists():
+    if apply_slice_mask and has_slice_mask(section):
+        mask_path = section.preprocessing.slice_mask_path
         mask = apply_flip(
             load_mask(mask_path, (work_h, work_w)).astype(np.uint8), section.preprocessing
         )
@@ -280,48 +287,69 @@ def write_aligned_stack(
     return out_path
 
 
+def stack_uses(options: ExportStackOptions) -> frozenset[Step]:
+    """The steps an aligned stack depends on: the mask only with a background colour."""
+    uses = {Step.ALIGNMENT, Step.CONTROL_POINTS}
+    if options.background is not None:
+        uses.add(Step.MASK)
+    return frozenset(uses)
+
+
 def export_aligned_stack(
     sections: list[Section],
     project: Project,
     atlas: AtlasVolume,
     options: ExportStackOptions,
-    out_path: Path,
-) -> tuple[Path, list[str]]:
-    """Resample sections onto canonical atlas planes and write a TIFF stack.
+    exports_dir: Path,
+    *,
+    rules: ExportRules | None = None,
+    on_progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+) -> ExportRun:
+    """Resample sections onto canonical atlas planes and write one OME-TIFF stack.
 
-    Convenience driver for scripting; the GUI loops :func:`export_section_aligned`
-    itself so it can show progress and allow cancellation.
+    Writes ``aligned_stack_<ts>/aligned_stack.ome.tif`` and ``export_info.json``
+    under ``exports_dir``. Sections are chosen by the export rules; a section that
+    cannot be resampled is reported in ``ExportRun.errors`` and left out. Nothing
+    is written when the run is cancelled or no section produced a page
+    (``ExportRun.out_dir`` is then ``None``).
 
     Args:
         sections: Sections to export, in the desired page order.
         project: Owning project.
         atlas: Atlas volume defining the canonical plane.
         options: Export options (scale, background, merge).
-        out_path: Destination ``.ome.tif`` path.
+        exports_dir: Folder the timestamped output folder is created in.
+        rules: Export rules to apply; ``None`` uses ``project.export_rules``.
+        on_progress: Called as ``(done, total, image_name)`` before each section.
+        should_cancel: Polled before each section; returning True stops the run.
 
-    Returns:
-        ``(written_path, skipped)`` where ``skipped`` lists section ids that were
-        omitted (no usable anchoring or unreadable working image).
+    Raises:
+        ExportStopped: When the export rules stop the export.
     """
-    _log.info("Exporting aligned stack: %d section(s) → %s", len(sections), out_path)
-    entries: list[tuple[int, np.ndarray, np.ndarray]] = []
-    skipped: list[str] = []
-    for section in sections:
+    plan = check_sections(sections, rules or project.export_rules, stack_uses(options))
+
+    def resample(section: Section) -> tuple[int, np.ndarray, np.ndarray]:
         result = export_section_aligned(
             section, project, atlas, options.scale, apply_slice_mask=options.background is not None
         )
         if result is None:
-            skipped.append(section.id)
-        else:
-            page, valid = result
-            entries.append((section.slice_index, page, valid))
+            raise ValueError("no readable working image")
+        page, valid = result
+        return section.slice_index, page, valid
+
+    entries, errors, cancelled = run_per_section(
+        plan.sections, resample, on_progress=on_progress, should_cancel=should_cancel
+    )
+    if cancelled or not entries:
+        return ExportRun(plan, None, errors=errors, cancelled=cancelled)
 
     pages = finalize_aligned_pages(entries, options)
     channel_names = [c.name for c in project.channels] or [
-        f"Ch {i}" for i in range(pages[0].shape[2] if pages else 0)
+        f"Ch {i}" for i in range(pages[0].shape[2])
     ]
-    write_aligned_stack(pages, channel_names, out_path)
-    if skipped:
-        _log.warning("Aligned-stack export skipped %d section(s): %s", len(skipped), skipped)
+    out_dir = make_export_dir(exports_dir, "aligned_stack")
+    out_path = write_aligned_stack(pages, channel_names, out_dir / "aligned_stack.ome.tif")
+    write_export_info(out_dir, plan)
     _log.info("Aligned stack written: %d page(s) → %s", len(pages), out_path)
-    return out_path, skipped
+    return ExportRun(plan, out_dir, [out_path], errors)
