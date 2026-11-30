@@ -26,6 +26,11 @@ come from reviewer reading with file and line references.
 > - `f53b86f` (branch `fix-flip-restores-alignment`): toggling a flip back
 >   restores the alignment it wiped, as long as no project write happened in
 >   between. This is part of bug 9 / issue #53; the rest of bug 9 is open.
+> - PR #93 (`unify-frame-conversions`): every section flip goes through
+>   `engine/frames.py` (`flip_array`, `flip_points` for continuous coordinates,
+>   `flip_pixel_indices` for array indices). Fixes bugs 3 and 4 and the
+>   flipped-points gap in section 1 (#87), and most of the flip duplicates in
+>   section 3. This is the flip half of step 3 of the suggested order.
 > - Dead-code cleanup (`8a938ab`, `45c24da`, `246dde9`, `34a2d6a`): the quint_io
 >   copy of the anchoring flip helpers and `ExportStackOptions.all_sections`.
 >
@@ -86,6 +91,8 @@ Ways the GUI and a script on the same saved JSON produce different output:
    atlas shape; a script falls back to a hardcoded Allen-mouse table and skips
    the axis conversion for rat or Kim atlases.
 4. **What the user sees vs what gets quantified:** clipping [#88](https://github.com/LeonardoLupori/verso/issues/88); flipped points [#87](https://github.com/LeonardoLupori/verso/issues/87) (re-check: only annotation *points* are off; whole-image label maps are consistent).
+   **Flipped points solved (PR #93):** Annotate now uses `frames.flip_points`
+   (`W − x`), the same flip as `VersoRegistration`. Clipping is still open.
    - The point warp clips to [0,1]
      ([warping.py:128-140](../src/verso/engine/warping.py#L128-L140)); the
      display warp doesn't. Near the frame edges the display shows nothing,
@@ -103,8 +110,8 @@ Ways the GUI and a script on the same saved JSON produce different output:
 |---|---|---|
 | 1 | [#71](https://github.com/LeonardoLupori/verso/issues/71) · **Exported overlay warp is in the wrong place.** Control points (working-resolution pixels) are divided by the export size instead of the working size. Found independently four times. The test misses it because its fixture uses the same size for both. ✓ | [export_images.py:255](../src/verso/engine/io/export_images.py#L255) |
 | 2 | [#72](https://github.com/LeonardoLupori/verso/issues/72) · **Large region IDs are corrupted in exports.** Labels are remapped as `float32`, which cannot hold Allen IDs above 2²⁴ (e.g. 312782574), so those regions get the wrong colour. ✓ | [export_images.py:257](../src/verso/engine/io/export_images.py#L257) |
-| 3 | [#73](https://github.com/LeonardoLupori/verso/issues/73) · **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
-| 4 | [#74](https://github.com/LeonardoLupori/verso/issues/74) · **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
+| 3 | [#73](https://github.com/LeonardoLupori/verso/issues/73) · **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ **Fixed (PR #93):** `prepare_registration_inputs` flips the image and mask into the displayed frame. | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
+| 4 | [#74](https://github.com/LeonardoLupori/verso/issues/74) · **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ **Fixed (PR #93):** PNGs are written flipped and always rewritten; the export offers a refresh even when none is missing. | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
 | 5 | [#75](https://github.com/LeonardoLupori/verso/issues/75) · **Add images never records image dimensions.** `populate_metadata` runs only in New/Import, so added sections stay at (0,0). `VersoRegistration` then rejects the **whole project**, so quantification fails for everything. ✓ | [project_controller.py:469](../src/verso/gui/controllers/project_controller.py#L469) |
 | 6 | [#76](https://github.com/LeonardoLupori/verso/issues/76) · **Batch actions use the old project after "Discard".** For example, Clear all masks deletes the PNGs, but the reloaded project still points to them. ✓ | [job_controller.py:313](../src/verso/gui/controllers/job_controller.py#L313) |
 | 7 | **The project file name contradicts the docs:** `{slug}_verso.json` is written, but `DEFAULT_PROJECT_FILENAME` and CLAUDE.md say `project-verso.json`. ✓ **Re-checked 30 Nov: not a functional bug.** `DEFAULT_PROJECT_FILENAME` is only the Save As suggestion; Open filters on `*.json` and every loader takes an explicit path, so only the docs (CLAUDE.md, docstrings, MATLAB examples) disagree. Not filed as an issue. | [new_project.py:567](../src/verso/gui/dialogs/new_project.py#L567) |
@@ -135,11 +142,15 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   handling.
 - **Inverse projection, three times:** `registration.coord_atlas_to_image`
   (pinv), `export_stack` (pinv), `anchoring.atlas_to_normalized` (lstsq).
-- **Flips:**
-  - `preprocessing.apply_flip` is re-implemented in `channel_display`,
-    `prep_view`, `annotate_view`, `deepslice` and `filmstrip`.
-  - Point flips exist in two versions with different formulas.
-  - The stroke→mask conversion is copied between Prep and Annotate.
+- **Flips:** **Mostly solved (PR #93):** array, point and pixel-index flips
+  live in `engine/frames.py` and every engine and GUI call site uses it.
+  Still left:
+  - ~~`preprocessing.apply_flip` is re-implemented in `channel_display`,
+    `prep_view`, `annotate_view`, `deepslice` and `filmstrip`.~~ Only the
+    filmstrip still mirrors its tiles itself, with a Qt transform (display only).
+  - ~~Point flips exist in two versions with different formulas.~~
+  - The stroke→mask conversion (clamp, then flip) is still copied between Prep
+    and Annotate.
 - **Boundary mask:** `atlas.boundary_mask` and `export_images._boundary_mask`
   are identical.
 - **Voxel-sampling block:** copied three times in `atlas.py`, plus a fourth
@@ -289,6 +300,10 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 3. **Put all frame conversions in one engine module** (point and array flips,
    working↔full scale), used by both registration and the GUI. That settles
    `W − x` vs `(w−1) − x` and fixes bugs 3–4.
+   **Flips done (PR #93):** `engine/frames.py`; bugs 3–4 and #87 fixed. The
+   working↔full conversion (uniform `working_scale` vs per-axis ratio, section
+   4) is still open; it changes registration numerics, so it needs a MATLAB
+   parity update too.
 4. **One warp implementation and one inverse projection,** with the same edge
    behaviour everywhere.
 5. **Engine batch functions with progress and cancel** (overlay export, aligned
