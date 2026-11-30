@@ -31,7 +31,7 @@ come from reviewer reading with file and line references.
 >   `flip_pixel_indices` for array indices). Fixes bugs 3 and 4 and the
 >   flipped-points gap in section 1 (#87), and most of the flip duplicates in
 >   section 3. This is the flip half of step 3 of the suggested order.
-> - Follow-up to PR #93 (`unify-working-full-scale`): the working↔full point
+> - PR #94 (`unify-working-full-scale`): the working↔full point
 >   conversion also lives in `engine/frames.py`; Annotate no longer uses the
 >   uniform `working_scale` for points (section 4). Step 3 is done.
 > - Dead-code cleanup (`8a938ab`, `45c24da`, `246dde9`, `34a2d6a`): the quint_io
@@ -310,7 +310,7 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
    working↔full scale), used by both registration and the GUI. That settles
    `W − x` vs `(w−1) − x` and fixes bugs 3–4.
    **Done.** Flips in PR #93 (`engine/frames.py`; bugs 3–4 and #87 fixed);
-   working↔full point conversion in the follow-up PR (per-axis ratio
+   working↔full point conversion in PR #94 (per-axis ratio
    everywhere, registration and MATLAB numerics unchanged).
 4. **One warp implementation and one inverse projection,** with the same edge
    behaviour everywhere.
