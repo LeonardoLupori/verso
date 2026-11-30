@@ -24,6 +24,7 @@ from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from verso.engine.annotations import point_coords_by_image
+from verso.engine.frames import flip_array, flip_pixel_indices, flip_points
 from verso.engine.model.annotation import AreaAnnotation, PointSeries
 from verso.engine.preprocessing import apply_brush_stroke, apply_freehand_stroke, mask_to_rgba
 from verso.gui.utils import require
@@ -317,8 +318,8 @@ class AnnotateView(QWidget):
                 xs = ys = np.empty(0, dtype=np.float64)
             else:
                 xo, yo = coords
-                xs = (w - 1) - xo * scale if flip_h else xo * scale
-                ys = (h - 1) - yo * scale if flip_v else yo * scale
+                disp = flip_points(np.column_stack([xo, yo]) * scale, w, h, flip_h, flip_v)
+                xs, ys = disp[:, 0], disp[:, 1]
             layers.append(
                 {
                     "xs": xs,
@@ -339,14 +340,8 @@ class AnnotateView(QWidget):
             mask = self._section_mask(ann, filename)
             if mask is None or not mask.any():
                 continue
-            disp = mask
-            if flip_h:
-                disp = np.fliplr(disp)
-            if flip_v:
-                disp = np.flipud(disp)
-            rgba = mask_to_rgba(
-                np.ascontiguousarray(disp), negative=False, opacity=1.0, color=ann.color
-            )
+            disp = flip_array(mask, flip_h, flip_v)
+            rgba = mask_to_rgba(disp, negative=False, opacity=1.0, color=ann.color)
             layers.append({"rgba": rgba, "w": w, "h": h, "opacity": ann.opacity})
         return layers
 
@@ -621,12 +616,8 @@ class AnnotateView(QWidget):
         pts = np.asarray(points, dtype=float)
         pts[:, 0] = np.clip(pts[:, 0], 0.0, float(w - 1))
         pts[:, 1] = np.clip(pts[:, 1], 0.0, float(h - 1))
-        section = require(self._section)
-        if section.preprocessing.flip_horizontal:
-            pts[:, 0] = float(w - 1) - pts[:, 0]
-        if section.preprocessing.flip_vertical:
-            pts[:, 1] = float(h - 1) - pts[:, 1]
-        return pts
+        pp = require(self._section).preprocessing
+        return flip_pixel_indices(pts, w, h, pp.flip_horizontal, pp.flip_vertical)
 
     @staticmethod
     def _shift_held() -> bool:
@@ -635,17 +626,15 @@ class AnnotateView(QWidget):
     def _display_to_original(self, x: float, y: float) -> tuple[float, float]:
         """Map a canvas (display) coordinate back to original-resolution pixels.
 
-        Inverse of the render transform in :meth:`_render_annotations`: undo the
-        section flips, then divide by ``working_scale``. The display coordinate is
-        clamped to the working image so clicks just outside stay in-bounds.
+        Inverse of the render transform in :meth:`_build_point_layers`: undo the
+        section flips (continuous coordinates, ``W - x``), then divide by
+        ``working_scale``. The display coordinate is clamped to the working image
+        ``[0, W] x [0, H]`` so clicks just outside stay in-bounds.
         """
         h, w = self._raw_image.shape[:2]
-        section = require(self._section)
+        pp = require(self._section).preprocessing
         scale = require(self._state.project).working_scale
-        dx = min(max(x, 0.0), float(w - 1))
-        dy = min(max(y, 0.0), float(h - 1))
-        if section.preprocessing.flip_horizontal:
-            dx = (w - 1) - dx
-        if section.preprocessing.flip_vertical:
-            dy = (h - 1) - dy
-        return dx / scale, dy / scale
+        dx = min(max(x, 0.0), float(w))
+        dy = min(max(y, 0.0), float(h))
+        disk = flip_points(np.array([[dx, dy]]), w, h, pp.flip_horizontal, pp.flip_vertical)
+        return float(disk[0, 0]) / scale, float(disk[0, 1]) / scale

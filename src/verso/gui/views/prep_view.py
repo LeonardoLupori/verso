@@ -19,9 +19,11 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.drafts import commit_prep_draft
+from verso.engine.frames import flip_pixel_indices
 from verso.engine.model.project import ChannelSpec, Preprocessing, Section
 from verso.engine.preprocessing import (
     apply_brush_stroke,
+    apply_flip,
     apply_freehand_stroke,
     detect_foreground,
     load_mask,
@@ -505,12 +507,9 @@ class PrepView(BaseCanvasView):
         if self._current_mask is None:
             raise RuntimeError("No mask loaded")
 
-        mask = self._current_mask
-        if self._section and self._section.preprocessing.flip_horizontal:
-            mask = np.fliplr(mask)
-        if self._section and self._section.preprocessing.flip_vertical:
-            mask = np.flipud(mask)
-        return np.ascontiguousarray(mask)
+        if self._section is None:
+            return np.ascontiguousarray(self._current_mask)
+        return apply_flip(self._current_mask, self._section.preprocessing)
 
     # ------------------------------------------------------------------
     # Tool / stroke handling
@@ -620,8 +619,7 @@ class PrepView(BaseCanvasView):
         pts = np.asarray(points, dtype=float)
         pts[:, 0] = np.clip(pts[:, 0], 0.0, float(w - 1))
         pts[:, 1] = np.clip(pts[:, 1], 0.0, float(h - 1))
-        if self._section and self._section.preprocessing.flip_horizontal:
-            pts[:, 0] = float(w - 1) - pts[:, 0]
-        if self._section and self._section.preprocessing.flip_vertical:
-            pts[:, 1] = float(h - 1) - pts[:, 1]
-        return pts
+        if self._section is None:
+            return pts
+        pp = self._section.preprocessing
+        return flip_pixel_indices(pts, w, h, pp.flip_horizontal, pp.flip_vertical)

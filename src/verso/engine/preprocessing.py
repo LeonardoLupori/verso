@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from verso.engine.frames import flip_array
 from verso.engine.model.project import Preprocessing
 
 _MAX_HOLE_SIZE = 3500
@@ -17,7 +18,9 @@ _EROSION_AMOUNT = 3
 
 
 def apply_flip(image: np.ndarray, preprocessing: Preprocessing) -> np.ndarray:
-    """Return a flipped copy of *image* according to *preprocessing* flags.
+    """Return *image* in the displayed frame, mirrored by *preprocessing* flips.
+
+    See :mod:`verso.engine.frames` for the frame conventions.
 
     Args:
         image: H×W or H×W×C uint8 array.
@@ -26,12 +29,7 @@ def apply_flip(image: np.ndarray, preprocessing: Preprocessing) -> np.ndarray:
     Returns:
         Flipped image array (same dtype and shape).
     """
-    out = image
-    if preprocessing.flip_horizontal:
-        out = np.fliplr(out)
-    if preprocessing.flip_vertical:
-        out = np.flipud(out)
-    return np.ascontiguousarray(out)
+    return flip_array(image, preprocessing.flip_horizontal, preprocessing.flip_vertical)
 
 
 def apply_mask(image: np.ndarray, mask: np.ndarray) -> np.ndarray:

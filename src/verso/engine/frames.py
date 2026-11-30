@@ -1,0 +1,91 @@
+"""Conversions between a section's on-disk frame and its displayed frame.
+
+A section's Prep flips mirror the image for display. Everything VERSO stores
+about the alignment (anchoring, control points) lives in the *displayed*
+frame; images, slice masks and annotation points live in the *on-disk* frame.
+Every conversion between the two goes through this module, so the GUI,
+registration, quantification and exports agree on where a pixel lands.
+
+Two coordinate conventions exist and each has its own flip:
+
+* **Continuous coordinates** (canvas scene coordinates, annotation points,
+  control points): pixel ``i`` covers ``[i, i + 1)``, so a frame of width
+  ``W`` spans ``[0, W]`` and the flip is ``x -> W - x``.
+  Use :func:`flip_points`.
+* **Pixel indices** (array rows/columns, rasterised strokes): pixel ``i`` is
+  the integer ``i``, so the flip is ``i -> W - 1 - i``, exactly what
+  ``np.fliplr`` does to an array. Use :func:`flip_pixel_indices` and
+  :func:`flip_array`.
+
+All three flips are involutions: the same call maps on-disk to displayed and
+displayed back to on-disk.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def flip_array(image: np.ndarray, flip_h: bool, flip_v: bool) -> np.ndarray:
+    """Mirror an image or mask between the on-disk and displayed frames.
+
+    Args:
+        image: ``(H, W)`` or ``(H, W, C)`` array.
+        flip_h: Mirror left-right.
+        flip_v: Mirror top-bottom.
+
+    Returns:
+        A C-contiguous array with the same dtype and shape. It is the input
+        itself when no flip applies and the input is already contiguous.
+    """
+    out = image
+    if flip_h:
+        out = np.fliplr(out)
+    if flip_v:
+        out = np.flipud(out)
+    return np.ascontiguousarray(out)
+
+
+def flip_points(
+    xy: np.ndarray, width: float, height: float, flip_h: bool, flip_v: bool
+) -> np.ndarray:
+    """Mirror continuous ``(x, y)`` coordinates of a ``width`` x ``height`` frame.
+
+    Args:
+        xy: ``(N, 2)`` array of continuous coordinates (pixel ``i`` covers
+            ``[i, i + 1)``).
+        width: Frame width in the same units as ``xy``.
+        height: Frame height in the same units as ``xy``.
+        flip_h: Mirror ``x -> width - x``.
+        flip_v: Mirror ``y -> height - y``.
+
+    Returns:
+        A new ``(N, 2)`` float64 array.
+    """
+    out = np.array(xy, dtype=np.float64, copy=True).reshape(-1, 2)
+    if flip_h:
+        out[:, 0] = width - out[:, 0]
+    if flip_v:
+        out[:, 1] = height - out[:, 1]
+    return out
+
+
+def flip_pixel_indices(
+    xy: np.ndarray, width: int, height: int, flip_h: bool, flip_v: bool
+) -> np.ndarray:
+    """Mirror ``(col, row)`` pixel indices of a ``width`` x ``height`` array.
+
+    This is the index form of :func:`flip_array`: index ``(c, r)`` of the
+    input lands on index ``(width - 1 - c, r)`` of ``np.fliplr(input)``.
+
+    Args:
+        xy: ``(N, 2)`` array of ``(col, row)`` indices (may be fractional).
+        width: Array width in pixels.
+        height: Array height in pixels.
+        flip_h: Mirror ``col -> width - 1 - col``.
+        flip_v: Mirror ``row -> height - 1 - row``.
+
+    Returns:
+        A new ``(N, 2)`` float64 array.
+    """
+    return flip_points(xy, width - 1, height - 1, flip_h, flip_v)
