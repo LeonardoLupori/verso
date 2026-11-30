@@ -364,6 +364,28 @@ def test_image_to_atlas_annotation_with_warp():
     assert not np.array_equal(labels_warped, labels_unwarped)
 
 
+@pytest.mark.parametrize(("flip_h", "flip_v"), [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("kind", ["annotation", "template"])
+def test_image_to_atlas_flips_mirror_pixels_exactly(kind, flip_h, flip_v):
+    # A flipped section is displayed as np.fliplr/flipud of the on-disk image,
+    # so its per-pixel atlas map must be the exact pixel mirror of the
+    # unflipped one -- not shifted by a pixel, with no edge row/column lost.
+    flat = _reg_with_fake_volume([_section("s1", 10.0, full=(96, 64), work=(48, 32))])
+    flip = _reg_with_fake_volume(
+        [_section("s1", 10.0, full=(96, 64), work=(48, 32), flip_h=flip_h, flip_v=flip_v)]
+    )
+
+    img_flat, valid_flat = flat.image_to_atlas("s1", kind=kind, return_valid=True)
+    img_flip, valid_flip = flip.image_to_atlas("s1", kind=kind, return_valid=True)
+
+    mirror = (
+        slice(None, None, -1) if flip_v else slice(None),
+        slice(None, None, -1) if flip_h else slice(None),
+    )
+    np.testing.assert_array_equal(img_flip, img_flat[mirror])
+    np.testing.assert_array_equal(valid_flip, valid_flat[mirror])
+
+
 def test_image_to_atlas_template():
     sec = _section("s1", 10.0, full=(96, 64), work=(48, 32))
     reg = _reg_with_fake_volume([sec])

@@ -245,21 +245,30 @@ classdef VersoRegistration < handle
             % Pixel index -> normalized plane coord uses ``i / N`` (pixel
             % left/top edge), VisuAlign/QUINT's getInt32Slice convention, so the
             % region map matches VisuAlign/PyNutil. Mirrors registration.py.
-            xs = (0:outW - 1) / outW;
+            %
+            % Flips mirror pixel *indices* (on-disk pixel i is displayed pixel
+            % N - 1 - i, as np.fliplr/flipud), and the i / N convention is then
+            % applied in display space. Mirroring the coordinate (1 - i / N)
+            % instead would sample each pixel's right/bottom edge: a one-pixel
+            % shift, with the first column/row landing on s = 1.0, outside the
+            % atlas.
+            cols0 = 0:outW - 1;
+            if snap.FlipH
+                cols0 = outW - 1 - cols0;
+            end
+            xs = cols0 / outW;
 
             row0 = 0;
             while row0 < outH
                 row1 = min(outH - 1, row0 + rowsPerChunk - 1);   % 0-based, inclusive
                 rows0 = (row0:row1)';                             % 0-based row indices
-                ys = rows0 / outH;
+                sampleRows = rows0;
+                if snap.FlipV
+                    sampleRows = outH - 1 - sampleRows;
+                end
+                ys = sampleRows / outH;
 
                 [ssGrid, ttGrid] = meshgrid(xs, ys);   % (chunkRows, outW)
-                if snap.FlipH
-                    ssGrid = 1.0 - ssGrid;
-                end
-                if snap.FlipV
-                    ttGrid = 1.0 - ttGrid;
-                end
 
                 st = [ssGrid(:), ttGrid(:)];
                 if ~isempty(snap.SrcPx)

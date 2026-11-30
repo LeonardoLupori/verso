@@ -34,8 +34,10 @@ function out = barycentricMap(triPts, valuePts, query, scale)
 
     valX = valuePts(:, 1);
     valY = valuePts(:, 2);
-    xVerts = valX(vertIdx);  % linear indexing preserves shape: (Nvalid, 3)
-    yVerts = valY(vertIdx);  % (Nvalid, 3)
+    % reshape: indexing a column vector with a 1x3 row (Nvalid == 1) returns
+    % a 3x1 column, not 1x3, which would broadcast against baryValid.
+    xVerts = reshape(valX(vertIdx), size(vertIdx));  % (Nvalid, 3)
+    yVerts = reshape(valY(vertIdx), size(vertIdx));  % (Nvalid, 3)
     outX = sum(baryValid .* xVerts, 2);
     outY = sum(baryValid .* yVerts, 2);
 

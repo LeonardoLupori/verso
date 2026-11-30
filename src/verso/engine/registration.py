@@ -429,16 +429,24 @@ class VersoRegistration:
         # point-mapping (``_image_px_to_st`` also divides by ``work_w``). Not
         # ``(i + 0.5) / N``: pixel centers would bias every boundary half a pixel
         # off the downstream tools.
-        xs = np.arange(out_w, dtype=np.float64) / out_w
+        #
+        # Flips mirror pixel *indices* (on-disk pixel i is displayed pixel
+        # N - 1 - i, as np.fliplr/flipud), and the i / N convention is then
+        # applied in display space. Mirroring the coordinate (1 - i / N) instead
+        # would sample each pixel's right/bottom edge: a one-pixel shift, with
+        # the first column/row landing on s = 1.0, outside the atlas.
+        cols = np.arange(out_w, dtype=np.float64)
+        if snap.flip_h:
+            cols = out_w - 1 - cols
+        xs = cols / out_w
         rows_per_chunk = max(1, _IMAGE_TO_ATLAS_CHUNK_PIXELS // out_w)
         for r0 in range(0, out_h, rows_per_chunk):
             r1 = min(out_h, r0 + rows_per_chunk)
-            ys = np.arange(r0, r1, dtype=np.float64) / out_h
-            ss, tt = np.meshgrid(xs, ys)  # (rows, out_w)
-            if snap.flip_h:
-                ss = 1.0 - ss
+            rows = np.arange(r0, r1, dtype=np.float64)
             if snap.flip_v:
-                tt = 1.0 - tt
+                rows = out_h - 1 - rows
+            ys = rows / out_h
+            ss, tt = np.meshgrid(xs, ys)  # (rows, out_w)
 
             st = np.column_stack([ss.ravel(), tt.ravel()])
             if len(snap.src_px):
