@@ -295,3 +295,10 @@ Where the implementation differs from the plan above, and why:
 - **MATLAB tests were not run**: MATLAB R2023b is installed on the development
   machine but has no license. The Python parity fixture was regenerated and
   passes; run `runtests('matlab/tests')` before merging.
+- **The Ready column shows icons, not text** (decided after the first version):
+  a green check, an amber warning for a fallback, a red cross for "stops", a
+  gray dash for "skipped", as narrow as the status dots. There is no *Unsaved*
+  state: the Align dot already shows unsaved edits, every export asks to save
+  or discard them first, and either way the icon stays the same. For this,
+  `section_verdict` now reports the missing steps also when the alignment has
+  unsaved edits, flagged alongside.

@@ -42,11 +42,19 @@ Hub for organizing sections and tracking progress. Implemented in
   automatic proposals stay gray.
 - **Ready** shows what the exports will do with each section under the export
   rules, from the exports' own verdict (`section_verdict`, with every step as
-  for quantification): *Ready* (green), the fallbacks used — *Alignment only*,
-  *Whole image* (yellow) —, *Skipped* (gray), *Stops export* (red), or
-  *Unsaved* (yellow, the alignment has unsaved edits). The tooltip names what is
-  missing. No disk access: a mask counts as present when one is saved, like the
-  Slice mask dot; the export itself checks the file.
+  for quantification), as one icon as narrow as the status dots: green check
+  (every step in place), amber warning (exported, but with a step missing),
+  red cross (stops the export), gray dash (skipped, no saved alignment). The
+  cell tooltip names what is missing and, for the amber warning, the option
+  chosen in the rules dialog ("no slice mask → use the whole image"); the
+  header tooltip is the legend. Unsaved alignment edits are
+  shown only by the Align dot: every export asks to save or discard them first,
+  and either way the icon stays the same. No disk access: a mask counts as
+  present when one is saved, like the Slice mask dot; the export itself checks
+  the file. Icons are Lucide SVGs in `gui/icons/` (`check`, `triangle-alert`,
+  `x`, `minus`, with stroke 3 instead of 2 so they weigh as much as the dots at
+  15 px), rendered once per size and colour by `_StatusDelegate`, which also
+  paints the dots.
 - Double-click a row → switch to Prep on that section.
 - Single-click sets the current section in the shared `AppState`.
 
