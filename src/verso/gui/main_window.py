@@ -619,13 +619,14 @@ class MainWindow(QMainWindow):
         if not self._project.confirm_flip(section):
             (flip_widget.set_flip_h if horizontal else flip_widget.set_flip_v)(not value)
             return
+        previous_flips = (prep.flip_horizontal, prep.flip_vertical)
         if horizontal:
             prep.flip_horizontal = value
         else:
             prep.flip_vertical = value
         self._prep.mark_flip_changed()
         self._refresh_filmstrip_flips()
-        if self._project.invalidate_alignment_for_flip(section):
+        if self._project.invalidate_alignment_for_flip(section, previous_flips):
             self._overview.refresh_row(self._state.section_index)
             self._refresh_filmstrip_dots()
         self._prep.refresh_display()

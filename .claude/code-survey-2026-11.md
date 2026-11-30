@@ -10,6 +10,29 @@ reviewers covered engine core, engine I/O, GUI views, GUI controllers, and
 MATLAB/tests. Findings marked ✓ were re-checked in the code by hand; the rest
 come from reviewer reading with file and line references.
 
+> **Status update (30 Nov 2026).** Several findings were fixed after the
+> survey was written; each is marked **Solved** where it appears below.
+> - PR #67 (single definition of aligned, export rules): section 1 gap 1,
+>   bug 10, the aligned-stack loop in `export_controller`, and step 1 of the
+>   suggested order. `Alignment.registered_anchoring` / `is_registered` is now
+>   read by `VersoRegistration`, quantification, both image exports, elastix
+>   and the QuickNII/VisuAlign writers, and every export picks sections through
+>   `check_sections` (`engine/export_rules.py`).
+> - PR #70 (`fix-matlab-image-parity`): bugs 8 and 12, plus whole-image
+>   `image_to_atlas` parity cases (`b2f8f94`; flipped sections not yet
+>   covered).
+> - PR #68 (`fix-matlab-tests`): MATLAB `image_to_atlas` now mirrors pixel
+>   indices for flipped sections, as Python does.
+> - `f53b86f` (branch `fix-flip-restores-alignment`): toggling a flip back
+>   restores the alignment it wiped, as long as no project write happened in
+>   between. This is part of bug 9 / issue #53; the rest of bug 9 is open.
+> - Dead-code cleanup (`8a938ab`, `45c24da`, `246dde9`, `34a2d6a`): the quint_io
+>   copy of the anchoring flip helpers and `ExportStackOptions.all_sections`.
+>
+> The bugs that are still open were re-checked against the code on the same
+> date and each confirmed one is tracked as a GitHub issue (see the bugs
+> table).
+
 ## Short answer
 
 - **Quantification is in good shape.** The GUI calls exactly the same
@@ -23,6 +46,11 @@ come from reviewer reading with file and line references.
 
 ## 1. Are GUI, scripting and quantification on the same pipeline?
 
+> **Solved in part (PR #67).** The "Plane it reads" column below is out of
+> date: every row now reads the saved, `complete` plane
+> (`registered_anchoring`), so gap 1 is solved. The flip, clipping and
+> frame-edge differences in the other columns are still open.
+
 | Path | Section→atlas mapping | Plane it reads | Flips |
 |---|---|---|---|
 | **Quantification and scripting** (`VersoRegistration`) | per-point warp, result clipped to [0,1] | live `current_anchoring` | `W − x` |
@@ -34,7 +62,10 @@ come from reviewer reading with file and line references.
 
 Ways the GUI and a script on the same saved JSON produce different output:
 
-1. **The GUI quantifies and exports sections the user never aligned (✓).**
+1. **Solved (PR #67, `91727e8`, `d8a9b91`).** Quantification and
+   `VersoRegistration` now read `registered_anchoring`, so interpolated guess
+   planes no longer reach any output. Original finding:
+   **The GUI quantifies and exports sections the user never aligned (✓).**
    - On project load and after every Save all, the GUI fills each
      not-yet-saved section with an interpolated guess plane
      ([main_window.py:500](../src/verso/gui/main_window.py#L500)).
@@ -49,12 +80,12 @@ Ways the GUI and a script on the same saved JSON produce different output:
      `Alignment` docstring
      ([alignment.py:97](../src/verso/engine/model/alignment.py#L97)) claims
      exports read only the saved plane; only the QuickNII export actually does.
-2. **Channel edits are never tracked as unsaved.** Renaming a channel changes
+2. [#81](https://github.com/LeonardoLupori/verso/issues/81) · **Channel edits are never tracked as unsaved.** Renaming a channel changes
    the CSV column names in a GUI run, but the edit may never reach the JSON.
-3. **QuickNII export for non-Allen-mouse atlases.** The GUI passes the loaded
+3. [#79](https://github.com/LeonardoLupori/verso/issues/79) · **QuickNII export for non-Allen-mouse atlases.** The GUI passes the loaded
    atlas shape; a script falls back to a hardcoded Allen-mouse table and skips
    the axis conversion for rat or Kim atlases.
-4. **What the user sees vs what gets quantified:**
+4. **What the user sees vs what gets quantified:** clipping [#88](https://github.com/LeonardoLupori/verso/issues/88); flipped points [#87](https://github.com/LeonardoLupori/verso/issues/87) (re-check: only annotation *points* are off; whole-image label maps are consistent).
    - The point warp clips to [0,1]
      ([warping.py:128-140](../src/verso/engine/warping.py#L128-L140)); the
      display warp doesn't. Near the frame edges the display shows nothing,
@@ -70,29 +101,29 @@ Ways the GUI and a script on the same saved JSON produce different output:
 
 | # | Bug | Where |
 |---|---|---|
-| 1 | **Exported overlay warp is in the wrong place.** Control points (working-resolution pixels) are divided by the export size instead of the working size. Found independently four times. The test misses it because its fixture uses the same size for both. ✓ | [export_images.py:255](../src/verso/engine/io/export_images.py#L255) |
-| 2 | **Large region IDs are corrupted in exports.** Labels are remapped as `float32`, which cannot hold Allen IDs above 2²⁴ (e.g. 312782574), so those regions get the wrong colour. ✓ | [export_images.py:257](../src/verso/engine/io/export_images.py#L257) |
-| 3 | **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
-| 4 | **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
-| 5 | **Add images never records image dimensions.** `populate_metadata` runs only in New/Import, so added sections stay at (0,0). `VersoRegistration` then rejects the **whole project**, so quantification fails for everything. ✓ | [project_controller.py:469](../src/verso/gui/controllers/project_controller.py#L469) |
-| 6 | **Batch actions use the old project after "Discard".** For example, Clear all masks deletes the PNGs, but the reloaded project still points to them. ✓ | [job_controller.py:313](../src/verso/gui/controllers/job_controller.py#L313) |
-| 7 | **The project file name contradicts the docs:** `{slug}_verso.json` is written, but `DEFAULT_PROJECT_FILENAME` and CLAUDE.md say `project-verso.json`. ✓ | [new_project.py:567](../src/verso/gui/dialogs/new_project.py#L567) |
+| 1 | [#71](https://github.com/LeonardoLupori/verso/issues/71) · **Exported overlay warp is in the wrong place.** Control points (working-resolution pixels) are divided by the export size instead of the working size. Found independently four times. The test misses it because its fixture uses the same size for both. ✓ | [export_images.py:255](../src/verso/engine/io/export_images.py#L255) |
+| 2 | [#72](https://github.com/LeonardoLupori/verso/issues/72) · **Large region IDs are corrupted in exports.** Labels are remapped as `float32`, which cannot hold Allen IDs above 2²⁴ (e.g. 312782574), so those regions get the wrong colour. ✓ | [export_images.py:257](../src/verso/engine/io/export_images.py#L257) |
+| 3 | [#73](https://github.com/LeonardoLupori/verso/issues/73) · **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
+| 4 | [#74](https://github.com/LeonardoLupori/verso/issues/74) · **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
+| 5 | [#75](https://github.com/LeonardoLupori/verso/issues/75) · **Add images never records image dimensions.** `populate_metadata` runs only in New/Import, so added sections stay at (0,0). `VersoRegistration` then rejects the **whole project**, so quantification fails for everything. ✓ | [project_controller.py:469](../src/verso/gui/controllers/project_controller.py#L469) |
+| 6 | [#76](https://github.com/LeonardoLupori/verso/issues/76) · **Batch actions use the old project after "Discard".** For example, Clear all masks deletes the PNGs, but the reloaded project still points to them. ✓ | [job_controller.py:313](../src/verso/gui/controllers/job_controller.py#L313) |
+| 7 | **The project file name contradicts the docs:** `{slug}_verso.json` is written, but `DEFAULT_PROJECT_FILENAME` and CLAUDE.md say `project-verso.json`. ✓ **Re-checked 30 Nov: not a functional bug.** `DEFAULT_PROJECT_FILENAME` is only the Save As suggestion; Open filters on `*.json` and every loader takes an explicit path, so only the docs (CLAUDE.md, docstrings, MATLAB examples) disagree. Not filed as an issue. | [new_project.py:567](../src/verso/gui/dialogs/new_project.py#L567) |
 | 8 | **MATLAB template gray values are off by one:** Python truncates, MATLAB rounds. ✓ **Fixed:** MATLAB now multiplies in single precision and truncates, as Python does; on a real 100 µm atlas this was about a third of `image_to_atlas` template pixels. The parity fixture now covers every gray value (`sample_reference_at` cases). | `atlas.py:479`, `sampleReferenceAt.m:26` |
-| 9 | **Unsaved edits reach the disk on any project write — marked to fix later.** Only the alignment plane and slice masks keep a separate saved copy. Warp control points, flips, and the alignment wipe a flip triggers are edited in place on the project, so anything that writes `project.json` saves them: the per-view Save of a *different* section, a slice-index edit, Import settings, the elastix-parameters dialog. A later Discard all then reloads those "unsaved" edits from disk, and an unsaved flip can permanently remove a saved alignment. Fix direction: give warp points and flips the same saved/live split as the alignment, or make `to_dict` write only saved values. ✓ | [warp_view.py:365](../src/verso/gui/views/warp_view.py#L365), [main_window.py:617-623](../src/verso/gui/main_window.py#L617-L623), [main_window.py:325](../src/verso/gui/main_window.py#L325), [project_controller.py:150](../src/verso/gui/controllers/project_controller.py#L150), [project_controller.py:429](../src/verso/gui/controllers/project_controller.py#L429), [job_controller.py:407](../src/verso/gui/controllers/job_controller.py#L407) |
+| 9 | [#77](https://github.com/LeonardoLupori/verso/issues/77) · **Unsaved edits reach the disk on any project write — marked to fix later.** Only the alignment plane and slice masks keep a separate saved copy. Warp control points, flips, and the alignment wipe a flip triggers are edited in place on the project, so anything that writes `project.json` saves them: the per-view Save of a *different* section, a slice-index edit, Import settings, the elastix-parameters dialog. A later Discard all then reloads those "unsaved" edits from disk, and an unsaved flip can permanently remove a saved alignment. (Flip-and-back no longer loses it: the flip's wipe is undone when the section returns to its original orientation, unless the project was written in between -- issue #53.) Fix direction: give warp points and flips the same saved/live split as the alignment, or make `to_dict` write only saved values. ✓ | [warp_view.py:365](../src/verso/gui/views/warp_view.py#L365), [main_window.py:617-623](../src/verso/gui/main_window.py#L617-L623), [main_window.py:325](../src/verso/gui/main_window.py#L325), [project_controller.py:150](../src/verso/gui/controllers/project_controller.py#L150), [project_controller.py:429](../src/verso/gui/controllers/project_controller.py#L429), [job_controller.py:407](../src/verso/gui/controllers/job_controller.py#L407) |
 | 10 | **Batch auto control points run on discarded planes.** The section list is built before the Save/Discard prompt; after Discard the project is reloaded, but elastix runs on the old in-memory sections and the points are written onto the reloaded ones by id. Fixed by Phase A of [plan-export-rules.md](plan-export-rules.md). ✓ | [job_controller.py:453-478](../src/verso/gui/controllers/job_controller.py#L453-L478), [job_controller.py:531-541](../src/verso/gui/controllers/job_controller.py#L531-L541) |
-| 11 | **Thumbnail and mask paths are stored absolute, so a project folder can't be moved or copied — marked to fix later.** New project, Add images and QuickNII import write `thumbnail_path` as an absolute path into the project's `thumbnails/`. `slice_mask_path` is derived from it (`masks/` next to `thumbnails/`) and is absolute too. Every reader uses the stored path as-is; only `populate_metadata` resolves relative paths. After **moving** the folder: each thumbnail is regenerated from the original when first needed, and written back into the *old* folder (`ensure_working_copy` takes the canonical path from the stored one and runs `mkdir(parents=True)`). If the original can't be reached either, the section has no image. Saved masks are no longer found, so Prep shows none and exports treat them as missing, while the Overview still shows them as done. New masks also go into the old folder. A **copied** project is worse: it reads and writes the source project's thumbnails and masks, and Clear mask, Clear all masks or Remove sections in the copy delete the source project's files. Originals can stay absolute, since they usually live outside the project. Fix direction: store thumbnail and mask paths relative to the project folder and resolve them in one helper, or don't store them at all and derive them from the project folder (both file names are already canonical: `thumbnail_filename`, `slice_mask_path_for`). ✓ | [new_project.py:584](../src/verso/gui/dialogs/new_project.py#L584), [sections.py:136](../src/verso/engine/sections.py#L136), [quint_import.py:314](../src/verso/engine/io/quint_import.py#L314), [drafts.py:32](../src/verso/engine/drafts.py#L32), [image_io.py:437-450](../src/verso/engine/io/image_io.py#L437-L450), [image_io.py:552-555](../src/verso/engine/io/image_io.py#L552-L555), [sections.py:164-168](../src/verso/engine/sections.py#L164-L168), [prep_view.py:383](../src/verso/gui/views/prep_view.py#L383), [job_controller.py:334](../src/verso/gui/controllers/job_controller.py#L334), [project_metadata.py:24-31](../src/verso/engine/io/project_metadata.py#L24-L31) |
+| 11 | [#78](https://github.com/LeonardoLupori/verso/issues/78) · **Thumbnail and mask paths are stored absolute, so a project folder can't be moved or copied — marked to fix later.** New project, Add images and QuickNII import write `thumbnail_path` as an absolute path into the project's `thumbnails/`. `slice_mask_path` is derived from it (`masks/` next to `thumbnails/`) and is absolute too. Every reader uses the stored path as-is; only `populate_metadata` resolves relative paths. After **moving** the folder: each thumbnail is regenerated from the original when first needed, and written back into the *old* folder (`ensure_working_copy` takes the canonical path from the stored one and runs `mkdir(parents=True)`). If the original can't be reached either, the section has no image. Saved masks are no longer found, so Prep shows none and exports treat them as missing, while the Overview still shows them as done. New masks also go into the old folder. A **copied** project is worse: it reads and writes the source project's thumbnails and masks, and Clear mask, Clear all masks or Remove sections in the copy delete the source project's files. Originals can stay absolute, since they usually live outside the project. Fix direction: store thumbnail and mask paths relative to the project folder and resolve them in one helper, or don't store them at all and derive them from the project folder (both file names are already canonical: `thumbnail_filename`, `slice_mask_path_for`). ✓ | [new_project.py:584](../src/verso/gui/dialogs/new_project.py#L584), [sections.py:136](../src/verso/engine/sections.py#L136), [quint_import.py:314](../src/verso/engine/io/quint_import.py#L314), [drafts.py:32](../src/verso/engine/drafts.py#L32), [image_io.py:437-450](../src/verso/engine/io/image_io.py#L437-L450), [image_io.py:552-555](../src/verso/engine/io/image_io.py#L552-L555), [sections.py:164-168](../src/verso/engine/sections.py#L164-L168), [prep_view.py:383](../src/verso/gui/views/prep_view.py#L383), [job_controller.py:334](../src/verso/gui/controllers/job_controller.py#L334), [project_metadata.py:24-31](../src/verso/engine/io/project_metadata.py#L24-L31) |
 | 12 | **Points exactly on a voxel boundary pick a random neighbouring voxel, differently in Python and MATLAB** (found after the survey, comparing `image_to_atlas` on a real atlas). A warped coordinate that is mathematically an integer, i.e. a voxel boundary, arrives a few ulps off it — below in one language, above in the other (e.g. 32.999999999999993 vs 33) — so `floor`/`ceil` select different voxels. On a real 100 µm atlas with control points, 7 annotation and 25 template pixels of 145,920 differed. ✓ **Fixed:** both `_sample_voxel_indices` and `sampleVoxelIndices.m` snap coordinates within 1e-9 voxel of an integer before `floor`/`ceil`; Python and MATLAB `image_to_atlas` are now identical on that atlas. Python's own output changes only at such boundary points. | [atlas.py:21](../src/verso/engine/atlas.py#L21), `sampleVoxelIndices.m` |
 
-Reported by reviewers, not re-checked by hand:
+Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓):
 
-- **Annotations can be deleted:** saving runs `rmtree` on any annotation folder
+- [#82](https://github.com/LeonardoLupori/verso/issues/82) ✓ **Annotations can be deleted:** saving runs `rmtree` on any annotation folder
   that isn't in memory, including folders that failed to load or a set dropped
   during a background load.
-- **DeepSlice matches results by slice index,** so duplicate indices collide on
+- [#83](https://github.com/LeonardoLupori/verso/issues/83) ✓ **DeepSlice matches results by slice index,** so duplicate indices collide on
   one section.
-- **DeepSlice always uses the mouse model,** even for rat projects.
-- **Running-job results can land in another project** if one is opened mid-job.
-- **Python warnings never reach the log file,** because `logconf` captures them
+- [#84](https://github.com/LeonardoLupori/verso/issues/84) ✓ **DeepSlice always uses the mouse model,** even for rat projects.
+- [#85](https://github.com/LeonardoLupori/verso/issues/85) ✓ **Running-job results can land in another project** (DeepSlice and batch masks; modal jobs are safe) if one is opened mid-job.
+- [#86](https://github.com/LeonardoLupori/verso/issues/86) ✓ **Python warnings never reach the log file,** because `logconf` captures them
   to a logger outside `verso`.
 
 ## 3. Duplicate functions
@@ -128,7 +159,7 @@ Reported by reviewers, not re-checked by hand:
 - `project_metadata._resolve` and `quantification._resolve_original` are the
   same helper. Five other readers (`export_images`, `export_stack`, `elastix`,
   `slice_scope`, `drafts`) don't resolve relative paths at all.
-- `-scene{NN}` naming is coded three times. Three places ignore
+- [#80](https://github.com/LeonardoLupori/verso/issues/80) · `-scene{NN}` naming is coded three times. Three places ignore
   `scene_index`, so sections from one multi-scene CZI can overwrite each
   other's output files.
 - `slugify` and the natural-sort key are copied into the GUI. The "slices or
@@ -149,7 +180,10 @@ Reported by reviewers, not re-checked by hand:
 
 **GUI re-implementing engine drivers:**
 
-- The aligned-stack export loop is re-written in `export_controller`.
+- ~~The aligned-stack export loop is re-written in `export_controller`.~~
+  **Solved (`34a2d6a`):** `export_aligned_stack` and the new
+  `export_images_with_overlay` own their loops (progress, cancel, per-section
+  errors); the controller only runs them.
 - New Project and Import each build the project themselves.
 - Channel seeding appears three times, and there are three hand-built progress
   dialogs.
@@ -165,7 +199,7 @@ Reported by reviewers, not re-checked by hand:
   `0.2`, `"#fff500"`, `10`, `"AP"`, and others. The control-point colour
   default has four different representations (`"#fff500"`, `(255,245,0)`,
   `"Yellow"`, `"Orange"`).
-- **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
+- [#91](https://github.com/LeonardoLupori/verso/issues/91) · **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
   in `section_canvas_panel` therefore shows a coronal plane in sagittal
   projects.
 - **Two working↔full conversions:** a uniform `working_scale` in the GUI versus
@@ -194,10 +228,10 @@ Reported by reviewers, not re-checked by hand:
   output distance only; the input must always be voxels.
 - **Fragile mask path:** `slice_mask_path_for` finds the project folder via
   `thumbnail_path.parent.parent`.
-- **Working copy re-stretched on reload:** `ensure_working_copy` re-stretches
+- [#90](https://github.com/LeonardoLupori/verso/issues/90) · **Working copy re-stretched on reload:** `ensure_working_copy` re-stretches
   the cached thumbnail, and copies with more than 8 channels come back with the
   wrong layout.
-- **Silent `except` blocks** in about 15 places. Risky example:
+- **Silent `except` blocks** in about 15 places (Prep mask case: [#89](https://github.com/LeonardoLupori/verso/issues/89); it overwrites only after the user edits the blank mask). Risky example:
   [prep_view.py:459](../src/verso/gui/views/prep_view.py#L459) shows an
   unreadable mask as empty, and the next Save overwrites the file.
 - **Docs out of date:**
@@ -217,6 +251,9 @@ Reported by reviewers, not re-checked by hand:
   `pixel_to_normalized`/`normalized_to_pixel`, `apply_mask`,
   `series_default_anchoring`, the never-connected `overlay_mode_changed`
   signal, the never-read `ExportStackOptions.all_sections`.
+  **Partly solved:** `ExportStackOptions.all_sections` and the quint_io copy
+  of the flip helpers are removed (`34a2d6a`, `8a938ab`); the others are still
+  present.
 - **Private names used across modules:** `_export_image_filename`,
   `_to_quicknii_convention`, `_stretch_per_channel`, `atlas._annotation`.
   Controllers also reach into window internals.
@@ -245,8 +282,8 @@ Reported by reviewers, not re-checked by hand:
 
 ## Suggested order of work
 
-1. **Define "aligned" once** (saved plane and COMPLETE) and use it in
-   quantification, exports and `VersoRegistration`.
+1. ~~**Define "aligned" once** (saved plane and COMPLETE) and use it in
+   quantification, exports and `VersoRegistration`.~~ **Done (PR #67).**
 2. **Fix export bugs 1–2.** Better: route the overlay export through the same
    mapping as quantification.
 3. **Put all frame conversions in one engine module** (point and array flips,
@@ -256,5 +293,7 @@ Reported by reviewers, not re-checked by hand:
    behaviour everywhere.
 5. **Engine batch functions with progress and cancel** (overlay export, aligned
    stack, `create_project`), so the GUI makes exactly the calls a script makes.
+   **Partly done (`34a2d6a`):** overlay export and aligned stack; `create_project`
+   is still open.
 6. **One constants module** (atlas shape from the project, folder names, step
    names, defaults), shared test fixtures, and MATLAB in CI.
