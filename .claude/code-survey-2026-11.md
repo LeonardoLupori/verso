@@ -129,7 +129,7 @@ Ways the GUI and a script on the same saved JSON produce different output:
 
 | # | Bug | Where |
 |---|---|---|
-| 1 | [#71](https://github.com/LeonardoLupori/verso/issues/71) · **Exported overlay warp is in the wrong place.** Control points (working-resolution pixels) are divided by the export size instead of the working size. Found independently four times. The test misses it because its fixture uses the same size for both. ✓ | [export_images.py:255](../src/verso/engine/io/export_images.py#L255) |
+| 1 | [#71](https://github.com/LeonardoLupori/verso/issues/71) · **Exported overlay warp is in the wrong place.** Control points (working-resolution pixels) are divided by the export size instead of the working size. Found independently four times. The test misses it because its fixture uses the same size for both. ✓ **Fixed:** `render_overlay_rgba` normalises by `section.resolution_thumbnail_wh`, as the Warp view and `VersoRegistration` do, and raises if it is missing; a test checks the warp lands at the control point for export sizes below and above the working size. The cause was `bd923ae`, which turned the old `aspect=out_w/out_h` argument into `out_w, out_h` when control points became pixels; `warping.md` still described that old API and is updated. | [export_images.py:255](../src/verso/engine/io/export_images.py#L255) |
 | 2 | [#72](https://github.com/LeonardoLupori/verso/issues/72) · **Large region IDs are corrupted in exports.** Labels are remapped as `float32`, which cannot hold Allen IDs above 2²⁴ (e.g. 312782574), so those regions get the wrong colour. ✓ | [export_images.py:257](../src/verso/engine/io/export_images.py#L257) |
 | 3 | [#73](https://github.com/LeonardoLupori/verso/issues/73) · **Elastix auto control points ignore flips:** no flip is applied anywhere in `elastix.py`. ✓ **Fixed (PR #93):** `prepare_registration_inputs` flips the image and mask into the displayed frame. | [elastix.py:372](../src/verso/engine/elastix.py#L372) |
 | 4 | [#74](https://github.com/LeonardoLupori/verso/issues/74) · **QuickNII/VisuAlign PNGs are written unflipped**, although the comments say flips are "baked into the exported images". PNGs that already exist are skipped, so they go stale after edits. ✓ **Fixed (PR #93):** PNGs are written flipped and always rewritten; the export offers a refresh even when none is missing. | [quint_io.py:439](../src/verso/engine/io/quint_io.py#L439) |
@@ -291,7 +291,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   [prep_view.py:459](../src/verso/gui/views/prep_view.py#L459) shows an
   unreadable mask as empty, and the next Save overwrites the file.
 - **Docs out of date:**
-  - `warping.md` documents an old API, which is the likely origin of bug 1.
+  - ~~`warping.md` documents an old API, which is the likely origin of bug 1.~~
+    **Solved** with bug 1: signatures, control-point units and the working-size
+    rule are current.
   - `prep-view.md` and `ui-design.md` cite methods and sizes that no longer
     exist.
   - `matlab-port.md`; `quantification.md` (wrong `region_map` signature).
