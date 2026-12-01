@@ -135,7 +135,7 @@ class AtlasVolume:
         self.atlas_name = atlas_name
         self.resolution_um: float = float(self._bg.resolution[0])
         self._annotation: np.ndarray = self._bg.annotation  # (AP, DV, LR)
-        self._reference: np.ndarray = self._bg.reference  # (AP, DV, LR)
+        self._reference: np.ndarray = self._bg.template  # (AP, DV, LR)
         self._hemispheres: np.ndarray = self._bg.hemispheres  # (AP, DV, LR), 1=left 2=right
         self._left_val: int = int(getattr(self._bg, "left_hemisphere_value", 1))
         self._right_val: int = int(getattr(self._bg, "right_hemisphere_value", 2))

@@ -14,11 +14,11 @@ Given a `project-verso.json` written by VERSO, it lets you:
 
 ## Requirements
 
-- MATLAB with the **Image Processing Toolbox** (for `tiffreadVolume`).
+- Base MATLAB — no toolboxes, add-ons or Python.
 - Internet access **the first time** `image_to_atlas` is used for a given
-  atlas, unless you already have it cached locally (from having run VERSO's
-  Python side at least once) or pass `AtlasDir` explicitly. `coord_image_to_atlas`
-  / `coord_atlas_to_image` never need the atlas volume and work fully offline.
+  atlas, unless it is already cached locally (for example because VERSO's
+  Python side has used it). `coord_image_to_atlas` / `coord_atlas_to_image`
+  never need the atlas volume and work fully offline.
 
 ## Setup
 
@@ -47,22 +47,27 @@ basename (same resolution rules as the Python side).
 ### Atlas volume location
 
 `image_to_atlas` needs the actual BrainGlobe atlas volumes (annotation +
-reference). By default it:
+template). It uses the same atlas cache as VERSO's Python side
+(brainglobe-atlasapi v3), so an atlas downloaded by either is reused by the
+other. The first `image_to_atlas` call in a session:
 
-1. Looks for an already-downloaded copy under the standard BrainGlobe cache
-   (`~/.brainglobe/{atlas_name}_v*/`).
-2. If not found, downloads it from the BrainGlobe/GIN remote automatically.
+1. Looks for the atlas in the BrainGlobe cache,
+   `~/.brainglobe/brainglobe-atlasapi/` (or the `brainglobe_dir` set in
+   BrainGlobe's `bg_config.conf`).
+2. If it is not there, downloads it from BrainGlobe's servers.
+3. Loads the volumes — about 1 s for a 100 µm atlas, 15–30 s for 25 µm. Keep
+   the `VersoRegistration` object and reuse it to load only once.
 
-To point at a specific folder instead (e.g. a copy on a shared drive, or a
-machine that has never run Python at all):
+To use a different BrainGlobe folder (e.g. a shared drive), pass the folder
+that contains `brainglobe-atlasapi/`:
 
 ```matlab
-r = verso.VersoRegistration("project-verso.json", "AtlasDir", "D:/atlases/allen_mouse_25um_v1.2");
+r = verso.VersoRegistration("project-verso.json", "BrainglobeDir", "D:/brainglobe");
 ```
 
-That folder must contain `annotation.tiff`, `reference.tiff`,
-`structures.json`, and `metadata.json` (the standard BrainGlobe atlas folder
-layout — see `.claude/matlab-port.md` in the repo root).
+The former `AtlasDir` option (a BrainGlobe v2 atlas folder with
+`annotation.tiff`, ...) is no longer supported, because brainglobe-atlasapi v3
+no longer uses that format; see `.claude/matlab-port.md` in the repo root.
 
 ## Tests
 
@@ -71,7 +76,8 @@ runtests("matlab/tests")
 ```
 
 Tests run fully offline against small synthetic projects/atlases — no
-network access or real BrainGlobe atlas required.
+network access or real BrainGlobe atlas required. Their fixtures are written by
+the Python test suite; see `.claude/matlab-port.md` to regenerate them.
 
 ## Maintenance
 

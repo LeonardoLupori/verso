@@ -21,70 +21,112 @@ public operations:
 > the parity rule below — the three original kinds remain in strict parity.
 
 The MATLAB class is a from-scratch reimplementation (no Python interop, no
-`py.*` bridge) so it works on a machine with only MATLAB + Image Processing
-Toolbox installed. This doc records the facts that reimplementation depends
+`py.*` bridge) so it works on a machine with only base MATLAB installed (no
+toolboxes). This doc records the facts that reimplementation depends
 on, so future changes to `registration.py` can be ported correctly.
 
 **Critical requirement:** whenever `registration.py`'s public API changes,
 `matlab/+verso/VersoRegistration.m` must change with it in the same commit —
 same method names, same calling semantics, same numeric results.
 
-## Atlas data: reading BrainGlobe's cache directly
+## Atlas data: brainglobe-atlasapi v3's cache, read and filled natively
 
-VERSO's Python side uses `brainglobe_atlasapi.BrainGlobeAtlas(atlas_name)` to
-get the annotation/reference volumes. That library caches every atlas as a
-**plain folder** — no Python needed to read it once it's cached — so the
-MATLAB port reads these files directly:
+VERSO's Python side gets the annotation/template volumes from
+`brainglobe_atlasapi.BrainGlobeAtlas(atlas_name, check_latest=False)` (v3). The
+MATLAB port cannot call that library, so it reads -- and when needed fills --
+the **same on-disk cache** itself. Either language can download an atlas and
+the other then uses it as is.
+
+### Cache layout (v3)
+
+v3 splits an atlas into separately versioned parts that atlases can share, all
+under `{brainglobe_dir}/brainglobe-atlasapi/` (the cache of the default remote
+`s3://brainglobe/atlas`):
 
 ```
-{brainglobe_dir}/{atlas_name}_v{X.Y}/
-├── annotation.tiff     region-ID volume, multi-page TIFF, uint32
-├── reference.tiff      grayscale template volume, same shape
-├── structures.json     [{id, name, rgb_triplet:[r,g,b], ...}, ...]
-├── metadata.json       {resolution:[um,...], shape:[AP,DV,LR], symmetric, ...}
-├── hemispheres.tiff     (not used by VERSO)
-└── meshes/              (not used by VERSO)
+brainglobe-atlasapi/
+├── remote.txt                         "s3://brainglobe/atlas" (which remote this mirrors)
+├── atlases/{atlas_name}/{X_Y}/manifest.json   resolution, shape, orientation,
+│                                              symmetric + locations of the parts below
+├── templates/{name}/{X_Y}/template.ome.zarr/              grayscale template (uint16)
+├── annotation-sets/{name}/{X_Y}/
+│   ├── annotations_compressed.ome.zarr/   region-ID volume (uint32) -- what VERSO reads
+│   ├── annotations.ome.zarr/              one-hot region masks (not used by VERSO)
+│   ├── hemispheres.ome.zarr/              asymmetric atlases only (not used by MATLAB)
+│   └── annotations.precomputed/mesh/      meshes (not used by VERSO)
+├── terminologies/{name}/{X_Y}/terminology.csv   region tree: annotation_value, color_hex_triplet, ...
+└── coordinate-spaces/{name}/{X_Y}/              (not used by VERSO)
 ```
 
 - `brainglobe_dir` defaults to `~/.brainglobe`; overridable via a
   `bg_config.conf` INI file (`[default_dirs] brainglobe_dir = ...`) under
-  `$BRAINGLOBE_CONFIG_DIR` or `~/.config/brainglobe/`.
-- `annotation.tiff`/`reference.tiff` are read in Python via
-  `tifffile.imread(path)`, which returns shape `(pages, rows, cols)` = `(AP,
-  DV, LR)` — page axis first. **MATLAB's `tiffreadVolume` (Image Processing
-  Toolbox) returns `(rows, cols, pages)` instead** — the page axis is last,
-  not first. Every volume load in MATLAB must do:
-  ```matlab
-  vol = permute(tiffreadVolume(path), [3 1 2]);  % -> (AP, DV, LR), matches Python
-  ```
-  Getting this permute wrong silently transposes every plane and produces
-  garbage that still "looks like" a brain — verify against a known landmark
-  (e.g. compare a region ID at a known voxel to the Python side) after any
-  change here.
-- `structures.json` entries key region IDs to `name`/`rgb_triplet` — same
-  role as `AtlasVolume._color_dict` in `engine/atlas.py`.
-- `metadata.json.resolution[0]` is `resolution_um`; `metadata.json.shape` is
-  `(AP, DV, LR)`, matching `AtlasRef.shape` in `project-verso.json`.
+  `$BRAINGLOBE_CONFIG_DIR` or `~/.config/brainglobe/`, or per call with the
+  constructor's `BrainglobeDir` option (Python: `brainglobe_dir=`).
+- Several versions can be cached side by side; like Python, the port uses the
+  **newest cached** version folder (compared as numeric tuples, `3_1` > `3_0`).
+- Volumes are **OME-Zarr** (Zarr v3, OME-NGFF 0.5): chunked, **zstd**-compressed,
+  with several resolution levels (`s0`, `s1`, ... -- e.g. the Allen template
+  store holds 10/25/50/100 um and every Allen atlas shares it). The level used
+  is the one whose `scale` coordinate transformation equals the manifest
+  resolution in millimetres (Python's `core._determine_pyramid_level`).
+- The store's axis order is `(z, y, x)` = `(AP, DV, LR)` for BrainGlobe's
+  `asr` orientation, exactly Python's array order, so **no permute** is needed
+  (the old v2 TIFF path needed one). A non-`asr` atlas raises a warning and is
+  used as stored, as Python does.
+- Region colours: `id = annotation_value`, colour = `color_hex_triplet`
+  (left zero-padded to 6 hex digits), same as Python's
+  `load_structures_from_csv` -> `AtlasVolume._color_dict`.
 
-### Auto-download when no local cache exists
+### Reading Zarr v3 / zstd without toolboxes
 
-If the constructor's `AtlasDir` argument is omitted and no matching
-`{atlas_name}_v*` folder exists locally, the MATLAB port downloads the atlas
-itself, mirroring `brainglobe_atlasapi/bg_atlas.py`:
+MATLAB has no built-in zstd decoder and no Zarr v3 reader (MathWorks' Zarr
+add-on reads only Zarr v2 and needs Python), so the port carries its own, in
+plain MATLAB -- no add-ons, Java or MEX:
 
-1. `webread` the version index:
-   `https://gin.g-node.org/brainglobe/atlases/raw/master/last_versions.conf`
-   — an INI file, `[atlases]` section, lines `{atlas_name} = X.Y`.
-2. Build the download URL:
-   `https://gin.g-node.org/brainglobe/atlases/raw/master/{atlas_name}_v{X.Y}.tar.gz`
-3. `websave` it to a temp file, then `untar` it into `brainglobe_dir` (MATLAB's
-   `untar` handles `.tar.gz` natively) — this creates
-   `{brainglobe_dir}/{atlas_name}_v{X.Y}/` with the files listed above.
-4. Delete the downloaded archive.
+- `zstdDecompress.m` -- Zstandard decoder (RFC 8878): raw/RLE/compressed
+  blocks, Huffman literals, FSE sequences, repeat offsets, skippable and
+  concatenated frames. No dictionaries; content checksums are skipped. For
+  speed, backward bitstreams are expanded into a 32-bit window lookup with
+  vector operations, and blocks of many short sequences are executed with
+  cumsum + pointer doubling instead of a per-sequence loop.
+- `readZarrArray.m` -- regular chunk grid, `default`/`v2` chunk keys, the
+  `bytes` codec (either endianness) optionally followed by `zstd`, padded edge
+  chunks, unwritten chunks = fill value. Anything else (sharding, transpose,
+  other codecs) raises `verso:zarr:unsupported` rather than misreading.
 
-If more than one `{atlas_name}_v*` folder already exists locally, error out
-(ambiguous — mirrors `brainglobe_atlasapi`'s own `FileExistsError` for the
-same situation) rather than guessing which to use.
+Load times (first `image_to_atlas` in a session, data already cached): about
+0.6 s for 100 um and 12-30 s for 25 um, almost all of it zstd decoding of the
+template.
+
+### Download when the atlas is not cached
+
+`resolveAtlasManifest` -> `downloadBrainglobeAtlas` mirror
+`BrainGlobeAtlas.download()` **file for file** (verified: an atlas downloaded
+by MATLAB and by Python gives byte-identical caches), over anonymous HTTPS to
+the public bucket (`https://brainglobe.s3.us-west-2.amazonaws.com/atlas/`;
+folder listings via the S3 `ListObjectsV2` API, `s3ListKeys.m`):
+
+1. Read the released version from `atlases/last_versions.conf` (`[atlases]`
+   section, `{atlas_name} = X.Y`; the folder name is `X_Y`).
+2. Fetch `atlases/{atlas_name}/{X_Y}/manifest.json`.
+3. Fetch, each only if its local folder does not exist yet: the terminology
+   and coordinate-space folders; every `.json` of `annotations_compressed.ome.zarr`
+   and `annotations.ome.zarr`, plus `annotations.ome.zarr/annotation_values/`;
+   for asymmetric atlases the `hemispheres.ome.zarr` `.json`s; the template's
+   `.json`s; and those of any `additional_references`. Create the empty
+   `annotations.precomputed/mesh/` folder.
+4. On any failure, delete the manifest so the next run retries (Python does
+   the same). Write `remote.txt` once the atlas is in the cache.
+
+Volume **chunks** are not part of the download: like Python, a resolution
+level's chunks are fetched the first time that level is read, and a level is
+considered present when its `c/` folder exists. `fetchZarrLevel.m` downloads
+into a temporary sibling folder renamed to `c/` only once complete -- Python
+writes `c/` directly, so an interrupted Python download can leave a partial
+level that both sides would then treat as complete.
+
+Only the default BrainGlobe remote is supported (Python can also search other
+configured remotes).
 
 ## Coordinate conventions (shared with the Python side)
 
@@ -175,6 +217,18 @@ reached from the test via `Hidden, Static` `*ForTesting` forwarders on
 `VersoRegistration` (same pattern as `setAtlasVolumeForTesting`) — they are not
 public API. Flipped sections are not yet covered by the `image_to_atlas` cases.
 
+The atlas-reading stack has its own golden fixtures, written by Python's
+reference libraries and regenerated the same way (`UPDATE_PARITY_FIXTURES=1`):
+
+| Python writer | MATLAB test | Checks |
+|---|---|---|
+| `test_matlab_zstd_fixtures.py` -> `fixtures/zstd/` | `tZstd.m` | zstd frames from the reference library decode byte for byte (payloads come from deterministic generators implemented in both languages) |
+| `test_matlab_zarr_fixtures.py` -> `fixtures/zarr/` | `tZarr.m` | small Zarr v3 stores written by `zarr` read back exactly |
+| `test_matlab_atlas_fixture.py` -> `fixtures/brainglobe/` | `tAtlasLoading.m` | a tiny fake v3 atlas cache, which the real `brainglobe_atlasapi` loads offline, loads with the same volumes and colours |
+
+These fixtures are binary and must not get line-ending conversion
+(`.gitattributes`).
+
 **Workflow after an intentional numeric change** (either language):
 
 ```bash
@@ -189,7 +243,8 @@ runtests('matlab/tests')                                                   # con
 matlab/
 ├── +verso/
 │   ├── VersoRegistration.m      public API (classdef, handle)
-│   │                            + Hidden Static *ForTesting warp/anchoring/voxel forwarders
+│   │                            + Hidden Static *ForTesting forwarders (warp, anchoring,
+│   │                              voxel indices, zstd, Zarr, atlas loading)
 │   └── private/                  helpers, package-internal only
 │       ├── loadProjectJson.m
 │       ├── anchoringToVectors.m
@@ -200,13 +255,21 @@ matlab/
 │       ├── barycentricMap.m             shared triangulate + interpolate core
 │       ├── sampleVoxelIndices.m
 │       ├── boundaryMask.m
-│       ├── resolveAtlasDir.m
-│       ├── downloadBrainglobeAtlas.m
-│       └── loadAtlasVolume.m
+│       ├── resolveAtlasManifest.m       find the cached v3 atlas (or download it)
+│       ├── downloadBrainglobeAtlas.m    mirror of BrainGlobeAtlas.download()
+│       ├── fetchZarrLevel.m             fetch one resolution level's chunks
+│       ├── brainglobeRemote.m           remote URLs / cache folder name
+│       ├── s3ListKeys.m                 S3 folder listing over HTTPS
+│       ├── s3Download.m                 one-file download (atomic rename)
+│       ├── loadAtlasVolume.m            manifest -> volumes + colour table
+│       ├── readZarrArray.m              Zarr v3 reader
+│       └── zstdDecompress.m             zstd decoder
 ├── tests/
 │   ├── tVersoRegistration.m      matlab.unittest, offline (fake in-memory atlas)
 │   ├── tParity.m                 cross-language parity vs the Python golden fixture
-│   └── fixtures/                 parity.json + projects/*.json (generated by Python)
+│   ├── tZstd.m, tZarr.m, tAtlasLoading.m   atlas-reading stack (see above)
+│   └── fixtures/                 parity.json, projects/, zstd/, zarr/, brainglobe/
+│                                 (all generated by Python)
 └── README.md
 ```
 
@@ -219,6 +282,5 @@ res = r.coord_atlas_to_image(xyz);
 labels = r.image_to_atlas("s001", "Kind", "annotation");
 ```
 
-Requires MATLAB with the **Image Processing Toolbox** (for `tiffreadVolume`)
-and, for the one-time atlas download path, internet access. Everything else
-(JSON parsing, anchoring/warp math, atlas indexing) is base MATLAB.
+Requires base MATLAB only (no toolboxes) and, to download an atlas that is not
+cached yet, internet access.
