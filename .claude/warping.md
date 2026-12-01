@@ -18,9 +18,12 @@ This matches VisuAlign's `sample(x, y)` approach. Not TPS or RBF.
 
 ### How it works
 
-Each control point holds two normalised positions:
-- `src_x, src_y` ∈ [0, 1] — position in the **atlas overlay** (where the feature lives in the atlas plane).
-- `dst_x, dst_y` ∈ [0, 1] — position in the **section image** (where the user dragged the feature to).
+Each control point holds two positions in **working-resolution pixels**:
+- `src_x, src_y` — position in the **atlas overlay** (where the feature lives in the atlas plane).
+- `dst_x, dst_y` — position in the **section image** (where the user dragged the feature to).
+
+The warp functions normalise both to `[0, 1]` by dividing by the working size
+(`work_w`, `work_h`); all the math below runs in those normalised coordinates.
 
 The warp uses a **backward remap** (needed by `cv2.remap`):
 
@@ -87,26 +90,35 @@ thus a visibly different interior warp, from VisuAlign. (Measured: at aspect
 1.425 the topology differs in ~75% of random control-point sets, displacing
 interior points by up to ~11% of the image width.)
 
-The warp functions therefore take an `aspect = width / height` argument and
-triangulate in `[aspect, 1]`-scaled space (`_tri_scale`), restoring the
-section's true pixel aspect up to a uniform factor Delaunay *is* invariant to.
-Barycentric interpolation is affine-invariant, so only *which* triangle a point
-falls in changes — the interpolated coordinates are unchanged in value. Callers
-pass the section's working `width/height` (the Warp view from `panel.raw_image`;
-export from `out_w/out_h`); the default `aspect=1.0` assumes a square section.
-This is what makes exported VisuAlign markers reproduce VERSO's warp (and vice
-versa) exactly inside the frame.
+The warp functions therefore triangulate in `[aspect, 1]`-scaled space
+(`_tri_scale`, with `aspect = work_w / work_h`), restoring the section's true
+pixel aspect up to a uniform factor Delaunay *is* invariant to. Barycentric
+interpolation is affine-invariant, so only *which* triangle a point falls in
+changes — the interpolated coordinates are unchanged in value. This is what
+makes exported VisuAlign markers reproduce VERSO's warp (and vice versa)
+exactly inside the frame.
+
+`work_w`, `work_h` must be the **working size the control points were placed
+in**, never the size of the grid being warped: they both normalise the control
+points and set the aspect. The Warp view passes `panel.raw_image`'s shape;
+`VersoRegistration` and the overlay export pass `section.resolution_thumbnail_wh`;
+the aligned-stack export passes the working copy's shape. The output grid
+(`h`, `w` of `build_backward_remap`) can be any size — the display overlay, the
+export's atlas-voxel base grid — and only sets how finely the warp is sampled.
+Passing the output size instead put the exported overlay's warp in the wrong
+place (#71).
 
 ### Public functions
 
 | Function | Purpose |
 |---|---|
-| `warp_overlay(overlay, src_norm, dst_norm, aspect=1.0)` | Compute the backward remap and apply `cv2.remap`; returns the warped overlay (same shape/dtype). Do **not** pass corner anchors — they are added internally. Pass `aspect=width/height` for VisuAlign parity. |
-| `find_atlas_position(s, t, src_norm, dst_norm, aspect=1.0)` | Given a section-space cursor `(s, t) ∈ [0, 1]`, return the matching atlas-space `(u, v)`. Used by the Warp view to display atlas region labels under the cursor. |
+| `warp_overlay(overlay, src_px, dst_px, work_w, work_h)` | Compute the backward remap and apply `cv2.remap`; returns the warped overlay (same shape/dtype). Do **not** pass corner anchors — they are added internally. |
+| `find_atlas_position(s, t, src_px, dst_px, work_w, work_h)` | Given a section-space cursor `(s, t) ∈ [0, 1]`, return the matching atlas-space `(u, v)`. Used by the Warp view to display atlas region labels under the cursor. |
+| `warp_points_section_to_atlas` / `warp_points_atlas_to_section(points_norm, src_px, dst_px, work_w, work_h)` | Batch point mapping in either direction; used by `VersoRegistration`, quantification and the aligned-stack export. |
 
-Internally, `build_backward_remap(h, w, src_norm, dst_norm, aspect=1.0)`
-produces the `(map_x, map_y)` arrays consumed by `warp_overlay`. All four warp
-functions share the same `aspect` convention (see [Triangulation space](#triangulation-space--aspect-ratio-visualign-parity)).
+`build_backward_remap(h, w, src_px, dst_px, work_w, work_h)` produces the
+`(map_x, map_y)` arrays consumed by `warp_overlay` and the overlay export. All
+of these take the working size the same way (see [Triangulation space](#triangulation-space--aspect-ratio-visualign-parity)).
 
 ### Performance budget
 

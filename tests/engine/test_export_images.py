@@ -52,6 +52,7 @@ def _make_section(*, flip_h: bool = False, flip_v: bool = False) -> Section:
         flip_v=flip_v,
         plane=CORONAL_25UM,
         cps=[ControlPoint(60.0, 45.0, 110.0, 67.5)],
+        work=(200, 150),
     )
 
 
@@ -89,6 +90,47 @@ def test_overlay_export_invariant_to_both_flips():
     flipped = _render(_make_section(flip_h=True, flip_v=True))
     assert base[..., 3].any()
     np.testing.assert_array_equal(base, flipped)
+
+
+# --- Warp placement ----------------------------------------------------------
+
+
+class _SplitAtlas(_StubAtlas):
+    """Label 1 on the left half of the atlas plane, label 2 on the right half."""
+
+    def sample_labels(self, anchoring, out_w, out_h):
+        labels = np.full((out_h, out_w), 2, dtype=np.int32)
+        labels[:, : out_w // 2] = 1
+        return labels, np.ones((out_h, out_w), dtype=bool)
+
+
+@pytest.mark.parametrize("out_size", [(200, 150), (800, 600)])
+def test_overlay_export_places_warp_by_working_size(out_size):
+    """The warp lands where the control point puts it, whatever the export size.
+
+    Control points are working-resolution pixels. One pulls the atlas midline
+    (s = 0.5) to s = 0.7 on the middle row of a 100 x 75 working image, so the
+    exported boundary must sit at 70% of the width both for an export smaller
+    and larger than the working image. Normalising by the export size instead
+    (#71) moves the control point to a different spot for every size.
+    """
+    out_w, out_h = out_size
+    section = make_section(
+        plane=CORONAL_25UM, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)], work=(100, 75)
+    )
+    rgba = render_overlay_rgba(
+        section, _SplitAtlas(), out_w, out_h, scale=4.0, smoothing=0.0, overlay_style="filled"
+    )
+    middle_row = rgba[out_h // 2, :, :3]
+    boundary = int(np.argmax((middle_row == (0, 255, 0)).all(axis=1)))  # first label-2 pixel
+    assert abs(boundary - 0.7 * out_w) <= 4.0  # one base pixel at scale 4
+
+
+def test_overlay_export_rejects_control_points_without_working_size():
+    """Without a working size the control points cannot be placed: fail, don't guess."""
+    section = make_section(plane=CORONAL_25UM, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)])
+    with pytest.raises(ValueError, match="working-resolution size"):
+        render_overlay_rgba(section, _SplitAtlas(), 200, 150)
 
 
 # --- Filled-regions mode -----------------------------------------------------

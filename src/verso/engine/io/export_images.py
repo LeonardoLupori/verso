@@ -242,6 +242,10 @@ def render_overlay_rgba(
 
     Returns:
         uint8 ``(out_h, out_w, 4)`` RGBA. Background pixels have alpha 0.
+
+    Raises:
+        ValueError: If the section has control points but no working-resolution
+            size (``resolution_thumbnail_wh``) to place them with.
     """
     anchoring = section.alignment.registered_anchoring
     if anchoring is None:
@@ -260,9 +264,18 @@ def render_overlay_rgba(
     # staircase together with the atlas voxel staircase.
     cps = section.warp.control_points
     if cps:
+        # Control points are in working-resolution pixels, so they are normalised
+        # by the working size, as in the Warp view and VersoRegistration. The
+        # base grid only sets how finely the warp is sampled (#71).
+        work_w, work_h = section.resolution_thumbnail_wh
+        if min(work_w, work_h) <= 0:
+            raise ValueError(
+                f"Section {section.id!r} has no working-resolution size, "
+                "so its control points cannot be placed."
+            )
         src = np.array([[cp.src_x, cp.src_y] for cp in cps], dtype=np.float64)
         dst = np.array([[cp.dst_x, cp.dst_y] for cp in cps], dtype=np.float64)
-        map_x, map_y = build_backward_remap(base_h, base_w, src, dst, out_w, out_h)
+        map_x, map_y = build_backward_remap(base_h, base_w, src, dst, work_w, work_h)
         labels = cv2.remap(
             labels.astype(np.float32),
             map_x,
