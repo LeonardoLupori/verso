@@ -107,6 +107,10 @@ Ways the GUI and a script on the same saved JSON produce different output:
 3. [#79](https://github.com/LeonardoLupori/verso/issues/79) · **QuickNII export for non-Allen-mouse atlases.** The GUI passes the loaded
    atlas shape; a script falls back to a hardcoded Allen-mouse table and skips
    the axis conversion for rat or Kim atlases.
+   **Solved (branch `atlas-registry`):** VERSO supports only the atlases in the
+   `SUPPORTED_ATLASES` registry; the loaders take the atlas from the file
+   (`document_atlas`) and the writers take the shape from the registry, so the
+   conversion always applies and a script writes the same file as the GUI.
 4. **What the user sees vs what gets quantified:** clipping [#88](https://github.com/LeonardoLupori/verso/issues/88); flipped points [#87](https://github.com/LeonardoLupori/verso/issues/87) (re-check: only annotation *points* are off; whole-image label maps are consistent).
    **Flipped points solved (PR #93):** Annotate now uses `frames.flip_points`
    (`W − x`), the same flip as `VersoRegistration`.
@@ -150,6 +154,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 - [#83](https://github.com/LeonardoLupori/verso/issues/83) ✓ **DeepSlice matches results by slice index,** so duplicate indices collide on
   one section.
 - [#84](https://github.com/LeonardoLupori/verso/issues/84) ✓ **DeepSlice always uses the mouse model,** even for rat projects.
+  **Solved (branch `atlas-registry`):** only supported atlases can be used, and
+  `deepslice_unsupported_reason` refuses non-coronal projects and atlases
+  without `ccf_space`.
 - [#85](https://github.com/LeonardoLupori/verso/issues/85) ✓ **Running-job results can land in another project** (DeepSlice and batch masks; modal jobs are safe) if one is opened mid-job.
 - [#86](https://github.com/LeonardoLupori/verso/issues/86) ✓ **Python warnings never reach the log file,** because `logconf` captures them
   to a logger outside `verso`.
@@ -234,15 +241,15 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   `deepslice`, `_elastix_worker` and `navigator`.~~ **Solved (branch
   `constants-module`):** one `ALLEN_MOUSE_25UM_SHAPE` in `engine/constants.py`.
   DeepSlice's grid and the elastix prewarm really are Allen 25 µm; the
-  navigator uses it only until `set_atlas` passes the real shape. The QuickNII
-  writers still look the shape up by atlas name rather than reading
-  `project.atlas.shape`, on purpose: the reader can only convert atlases it
-  knows by name, so using the project's shape for other atlases would make
-  export and import disagree.
+  navigator's placeholder (until `set_atlas` passes the real shape) now reads
+  the default atlas's registry entry. The QuickNII writers and readers take the
+  shape from the atlas registry, not `project.atlas.shape`, so export and
+  import always convert with the same shape.
 - ~~**Atlas lists:** three separate copies (`_KNOWN_ATLASES`, `_BG_ATLAS_SHAPE`,
-  `startswith("allen_mouse")`).~~ **Solved:** `KNOWN_ATLASES`,
-  `KNOWN_ATLAS_SHAPES` / `known_atlas_shape` and `is_allen_mouse` in
-  `engine/constants.py`.
+  `startswith("allen_mouse")`).~~ **Solved:** one registry,
+  `SUPPORTED_ATLASES` in `engine/constants.py`, with each atlas's shape,
+  VisuAlign target and capabilities (see
+  [data-model.md](data-model.md#supported-atlases)).
 - ~~**Model defaults written twice,** in the field and again in `from_dict`:
   `0.2`, `"#fff500"`, `10`, `"AP"`, and others.~~ **Solved:** `Project`,
   `AtlasRef` and `ChannelSpec.from_dict` read the field defaults; the

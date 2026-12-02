@@ -254,7 +254,7 @@ class AtlasVolume:
         VERSO's user-facing left/right follows the **display / QuickNII (RAS)**
         axis: the side shown on the left of the canvas — which is also exported to
         QuickNII ``LR = 0`` and quantified as "left" by PyNutil — is reported as
-        ``"l"``. For the ``asr``-oriented Allen/Kim atlases VERSO targets,
+        ``"l"``. For the ``asr``-oriented Allen atlases VERSO supports,
         brainglobe's ``hemispheres`` volume marks that same (low-LR) side with its
         *right* value, i.e. its raw values run opposite to VERSO's display axis. We
         therefore map ``right_hemisphere_value -> "l"`` and

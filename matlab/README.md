@@ -15,6 +15,8 @@ Given a `project-verso.json` written by VERSO, it lets you:
 ## Requirements
 
 - Base MATLAB — no toolboxes, add-ons or Python.
+- A project on an atlas VERSO supports (Allen mouse CCFv3 at 10, 25 or 50 µm);
+  `VersoRegistration` refuses any other, as VERSO itself does.
 - Internet access **the first time** `image_to_atlas` is used for a given
   atlas, unless it is already cached locally (for example because VERSO's
   Python side has used it). `coord_image_to_atlas` / `coord_atlas_to_image`
@@ -55,8 +57,8 @@ other. The first `image_to_atlas` call in a session:
    `~/.brainglobe/brainglobe-atlasapi/` (or the `brainglobe_dir` set in
    BrainGlobe's `bg_config.conf`).
 2. If it is not there, downloads it from BrainGlobe's servers.
-3. Loads the volumes — about 1 s for a 100 µm atlas, 15–30 s for 25 µm. Keep
-   the `VersoRegistration` object and reuse it to load only once.
+3. Loads the volumes — 15–30 s for the 25 µm atlas. Keep the
+   `VersoRegistration` object and reuse it to load only once.
 
 To use a different BrainGlobe folder (e.g. a shared drive), pass the folder
 that contains `brainglobe-atlasapi/`:
