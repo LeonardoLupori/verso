@@ -289,8 +289,13 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   while `image_to_atlas` and the GUI overlay treat them as background. No effect
   on Allen mouse 25 µm, whose volume faces are all unlabelled (checked), but an
   atlas whose brain reaches the volume edge would paint regions outside the
-  atlas in exports only. Fix: zero labels where `in_bounds` is false in
-  `export_images._overlay_labels`.
+  atlas in exports only. **Solved:** `render_overlay_rgba` makes out-of-volume
+  pixels transparent with the base-grid `in_bounds` mask, as the GUI does,
+  keeping the clamped labels so no outline appears along the volume edge
+  (zeroing the labels would draw one there; the volume edge is not an
+  anatomical boundary). Allen output is byte-identical. Still different:
+  `image_to_atlas(kind="boundary")` zeroes the labels and so marks that edge;
+  quantification counts are unaffected.
 - [#90](https://github.com/LeonardoLupori/verso/issues/90) · **Working copy re-stretched on reload:** `ensure_working_copy` re-stretches
   the cached thumbnail, and copies with more than 8 channels come back with the
   wrong layout.
