@@ -128,16 +128,6 @@ def supported_atlas(atlas_name: str) -> SupportedAtlas:
     raise UnsupportedAtlasError(f"Atlas {atlas_name!r} is not supported. VERSO supports: {names}.")
 
 
-#: BrainGlobe atlases offered in the atlas pickers, default first. Every name
-#: must exist in BrainGlobe (``brainglobe_atlasapi.list_atlases``).
-KNOWN_ATLASES: tuple[str, ...] = (
-    "allen_mouse_25um",
-    "allen_mouse_10um",
-    "allen_mouse_50um",
-    "kim_mouse_25um",
-)
-
-
 def is_allen_mouse(atlas_name: str) -> bool:
     """Whether ``atlas_name`` is an Allen mouse CCF atlas, at any resolution.
 
