@@ -124,6 +124,10 @@ class MainWindow(QMainWindow):
         if not self.confirm_discard_active_draft():
             event.ignore()
             return
+        if self._state.is_loading_atlas:
+            # Closing waits for the atlas load (see AppState.shutdown), which can
+            # take minutes on a first download: don't leave a frozen window up.
+            self.hide()
         # Stop background work before the window is destroyed: the elastix
         # child process, and the filmstrip/atlas loader QThreads.
         self._jobs.shutdown()
@@ -501,7 +505,13 @@ class MainWindow(QMainWindow):
 
     def _on_atlas_error(self, message: str) -> None:
         self._update_deepslice_enabled()
-        QMessageBox.warning(self, "Atlas load failed", message)
+        QMessageBox.warning(
+            self,
+            "Atlas load failed",
+            "Could not load the reference atlas. An internet connection is required "
+            "the first time an atlas is used; reopen the project to try again."
+            f"\n\nDetails: {message}",
+        )
 
     def _on_section_changed(self, index: int) -> None:
         # Unsaved edits persist across the swap without an explicit flush: Prep's

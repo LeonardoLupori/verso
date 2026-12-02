@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QDockWidget, QStackedWidget, QWidget
+from PyQt6.QtWidgets import QDockWidget, QLabel, QStackedWidget, QWidget
 
 from verso.gui.utils import require
 from verso.gui.views.align_view import AlignView
@@ -115,6 +115,20 @@ def build_status_bar(window: MainWindow) -> None:
     font.setPointSizeF(max(1.0, font.pointSizeF() - 1.0))
     bar.setFont(font)
     bar.setMaximumHeight(bar.fontMetrics().height() + 4)
+
+    # A permanent widget, so the transient showMessage texts don't hide it. A
+    # first download can take minutes; say what is going on until it is done.
+    atlas_status = QLabel()
+    atlas_status.hide()
+    bar.addPermanentWidget(atlas_status)
+
+    def show_atlas_loading(name: str) -> None:
+        atlas_status.setText(f"Loading atlas {name}… (downloaded on first use)")
+        atlas_status.show()
+
+    window._state.atlas_loading.connect(show_atlas_loading)
+    window._state.atlas_changed.connect(atlas_status.hide)
+    window._state.atlas_error.connect(atlas_status.hide)
 
 
 def connect_signals(window: MainWindow) -> None:

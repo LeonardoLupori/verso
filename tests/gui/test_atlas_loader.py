@@ -1,0 +1,109 @@
+"""AppState loads one atlas at a time in the background and never blocks the UI (#66)."""
+
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from verso.gui.state import AppState
+
+
+class _Loads:
+    """Fake ``AtlasVolume``: each load blocks until the test releases its name."""
+
+    def __init__(self) -> None:
+        self.started: list[str] = []
+        self.release: dict[str, threading.Event] = {}
+        self.fail: set[str] = set()
+        self.running = 0
+        self.most_running = 0
+        self._lock = threading.Lock()
+        loads = self
+
+        class FakeAtlasVolume:
+            def __init__(self, name: str) -> None:
+                with loads._lock:
+                    loads.started.append(name)
+                    loads.running += 1
+                    loads.most_running = max(loads.most_running, loads.running)
+                try:
+                    assert loads.event(name).wait(10), f"{name} never released"
+                    if name in loads.fail:
+                        raise OSError(f"{name}: offline")
+                    self.atlas_name = name
+                finally:
+                    with loads._lock:
+                        loads.running -= 1
+
+        self.cls = FakeAtlasVolume
+
+    def event(self, name: str) -> threading.Event:
+        with self._lock:
+            return self.release.setdefault(name, threading.Event())
+
+
+@pytest.fixture
+def loads(monkeypatch) -> _Loads:
+    loads = _Loads()
+    monkeypatch.setattr("verso.engine.atlas.AtlasVolume", loads.cls)
+    return loads
+
+
+@pytest.fixture
+def state(loads):
+    """An AppState recording its atlas signals in ``state.seen``."""
+    state = AppState()
+    seen: list[str] = []
+    state.atlas_loading.connect(lambda name: seen.append(f"loading {name}"))
+    state.atlas_changed.connect(lambda: seen.append(f"ready {state.atlas.atlas_name}"))
+    state.atlas_error.connect(lambda message: seen.append(f"error {message}"))
+    state.seen = seen
+    yield state
+    for event in list(loads.release.values()):  # never leave a load blocked
+        event.set()
+    state.shutdown()
+
+
+def test_a_newer_request_waits_and_the_stale_result_is_dropped(qtbot, state, loads):
+    loads.fail.add("X")
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: loads.started == ["X"])
+
+    state.load_atlas("Y")  # returns at once even though X is still downloading
+    assert state.is_loading_atlas
+    assert loads.started == ["X"]  # Y waits: one load at a time
+
+    loads.event("X").set()  # X fails, but nobody wants it any more
+    qtbot.waitUntil(lambda: loads.started == ["X", "Y"])
+    loads.event("Y").set()
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    assert state.seen == ["loading X", "loading Y", "ready Y"]
+    assert loads.most_running == 1
+
+
+def test_asking_again_for_the_atlas_being_loaded_reuses_that_load(qtbot, state, loads):
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: loads.started == ["X"])
+    state.load_atlas("Y")
+    state.load_atlas("X")  # e.g. the project was reopened before X finished
+
+    loads.event("X").set()
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    assert loads.started == ["X"]
+    assert state.seen[-1] == "ready X"
+
+
+def test_shutdown_waits_for_the_running_load_and_starts_no_other(qtbot, state, loads):
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: loads.started == ["X"])
+    state.load_atlas("Y")
+
+    threading.Timer(0.2, loads.event("X").set).start()
+    state.shutdown()  # blocks until X's load has finished
+
+    assert not state.is_loading_atlas
+    qtbot.wait(100)  # let any queued thread-finished slot run
+    assert loads.started == ["X"]
