@@ -171,8 +171,8 @@ it is correct for asymmetric atlases too.
 
 > **L/R convention (issue #40).** The reported `l`/`r` follows VERSO's
 > **display / QuickNII (RAS)** axis — the canvas-left side (exported to QuickNII
-> `LR = 0`, quantified "left" by PyNutil) is `l`. For the `asr`-oriented Allen/Kim
-> atlases VERSO targets, brainglobe's raw `hemispheres` values run *opposite* to
+> `LR = 0`, quantified "left" by PyNutil) is `l`. For the `asr`-oriented Allen
+> atlases VERSO supports, brainglobe's raw `hemispheres` values run *opposite* to
 > that axis (low-LR = its `right_hemisphere_value`), so `AtlasVolume.hemisphere_label`
 > maps `right_hemisphere_value -> "l"` and `left_hemisphere_value -> "r"`. This
 > keeps quantification consistent with what the user sees and with QuickNII/PyNutil;
@@ -209,6 +209,13 @@ it is correct for asymmetric atlases too.
   footprint (no divide-by-zero).
 
 ## 5. Aggregation (mid / coarse)
+
+Aggregation needs an atlas with the Allen structure hierarchy (`allen_terminology`
+in the atlas registry; see [data-model.md](data-model.md#supported-atlases)); the
+finest level reports the atlas's own region IDs and works on any atlas.
+`region_grouping_unsupported_reason` is checked once in `_prepare`, before the atlas
+is loaded, whenever `options.aggregate` is set (raising `QuantificationError`); the
+Quantify dialog disables the mid/coarse boxes with the reason as their tooltip.
 
 The granularity is defined by two Allen structure sets (pinned, matching the
 reference implementation in

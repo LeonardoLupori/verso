@@ -70,7 +70,8 @@ class SupportedAtlas:
 #: Every atlas VERSO supports, default first. A feature that depends on a
 #: property of the atlas reads the capability fields, never the name. To add an
 #: atlas: check its BrainGlobe manifest (space, template, terminology, shape,
-#: orientation, symmetry), set its capabilities honestly, and add tests.
+#: orientation, symmetry), set its capabilities honestly, extend the MATLAB list
+#: (``matlab/+verso/private/supportedAtlases.m``), and add tests.
 SUPPORTED_ATLASES: tuple[SupportedAtlas, ...] = (
     SupportedAtlas(
         name="allen_mouse_25um",

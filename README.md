@@ -36,9 +36,9 @@ VERSO's guiding philosophy is simple: **save you as much time as possible withou
 
 Three features that make you faster:
 
-- **DeepSlice-powered alignment.** With the optional [DeepSlice](https://github.com/PolarBean/DeepSlice) integration, VERSO predicts the atlas position and cutting angle for an entire series of sections at once. Because DeepSlice reasons about the whole series jointly, it recovers a consistent anteroposterior progression and angle across all your slices, giving you a solid affine starting point in a single click instead of positioning each section by hand.
+- **DeepSlice-powered alignment.** With the optional [DeepSlice](https://github.com/PolarBean/DeepSlice) integration, VERSO predicts the atlas position and cutting angle for an entire series of coronal sections at once. Because DeepSlice reasons about the whole series jointly, it recovers a consistent anteroposterior progression and angle across all your slices, giving you a solid affine starting point in a single click instead of positioning each section by hand.
 - **Progressive interpolation for large serial datasets.** Borrowed from [QuickNII](https://github.com/Neural-Systems-at-UIO/QuickNII), this lets you align just a handful of keyframe sections by hand; VERSO linearly interpolates the atlas position and angle for every section in between. As you anchor more keyframes, the proposals for the surrounding sections refine progressively — so a whole serial dataset can be aligned by perfecting a few sections and letting the rest follow.
-- **Automatic control-point placement for warping.** Warping normally means clicking dozens of matching points by hand to bend the atlas onto a distorted section. VERSO does this for you: it automatically figures out how each section is deformed relative to the atlas and drops control points onto recognizable landmarks (cortex, ventricles, hippocampus, midline, and more). You get a complete set of warp points to use as-is or adjust by hand. (Available for Allen mouse atlases.)
+- **Automatic control-point placement for warping.** Warping normally means clicking dozens of matching points by hand to bend the atlas onto a distorted section. VERSO does this for you: it automatically figures out how each section is deformed relative to the atlas and drops control points onto recognizable landmarks (cortex, ventricles, hippocampus, midline, and more). You get a complete set of warp points to use as-is or adjust by hand.
 
 The output of all these automation steps is never locked: review the proposals, flag bad sections, and refine alignment or control points manually whenever you want.
 
@@ -83,6 +83,8 @@ https://github.com/user-attachments/assets/508459f4-92ff-4030-955d-810cd7acdbc0
 ## Compatibility
 
 VERSO reads and writes the QuickNII/VisuAlign JSON alignment format natively, so projects can be exchanged with existing tools in the QUINT pipeline.
+
+VERSO currently supports the Allen mouse CCFv3 atlas at 10, 25 and 50 µm (from [BrainGlobe](https://brainglobe.info/)).
 
 ## Quick start
 

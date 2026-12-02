@@ -35,6 +35,13 @@ This is the single most important I/O compatibility requirement.
 }
 ```
 
+`target` names the atlas: VERSO's QuickNII JSON/XML exports write the BrainGlobe
+name, VisuAlign (and DeepSlice) write a `.cutlas` identifier such as
+`ABA_Mouse_CCFv3_2017_25um.cutlas`. On import, `document_atlas` maps either form to
+a supported atlas (see [data-model.md](data-model.md#supported-atlases)); a file
+without a target is taken to use the default atlas (Allen 25 µm), and any other
+target is refused — including files made for older QuickNII atlases.
+
 ### Per-section fields
 
 ```json
@@ -189,11 +196,18 @@ The compatibility layer lives in `engine/io/quint_io.py`.
 
 | Function | Purpose |
 |---|---|
-| `load_quicknii(path, atlas_name=...)` | Load a QuickNII JSON (no markers) → `Project`. |
-| `load_visualign(path, ...)` | Load a VisuAlign JSON (with markers) → `Project`. |
-| `save_quicknii(project, path, atlas_shape=...)` | Write QuickNII JSON (no markers). |
-| `save_quicknii_xml(project, path, atlas_shape=...)` | Write the QuickNII XML variant. |
-| `save_visualign(project, path, atlas_shape=...)` | Write VisuAlign JSON (sections with control points emit a `markers` array). |
+| `load_quicknii(path)` | Load a QuickNII JSON or XML (no markers) → `Project`. |
+| `load_visualign(path)` | Load a VisuAlign JSON (with markers) → `Project`. |
+| `load_deepslice(path)` | Load DeepSlice output as editable proposals → `Project`. |
+| `document_atlas(data)` | The supported atlas a parsed file targets; raises for any other. |
+| `save_quicknii(project, path)` | Write QuickNII JSON (no markers). |
+| `save_quicknii_xml(project, path)` | Write the QuickNII XML variant. |
+| `save_visualign(project, path)` | Write VisuAlign JSON (sections with control points emit a `markers` array). |
+| `visualign_unsupported_reason(atlas_name)` | Why an atlas can't be exported for VisuAlign (no `.cutlas`), or `None`; `save_visualign` refuses then. |
+
+The writers take the atlas shape from the registry, not from the caller, so the
+BrainGlobe↔QuickNII axis conversion always applies and a script writes the same
+file as the GUI.
 
 These are exposed in the File menu (Import QuickNII, Open VisuAlign,
 Export QuickNII XML / JSON, Export VisuAlign JSON).

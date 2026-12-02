@@ -86,6 +86,10 @@ Key points:
 
 **Critical requirement.** A section is aligned only when it has a saved, `complete` alignment. Every output (quantification, image exports, `VersoRegistration`, elastix, QuickNII/VisuAlign writers) reads it through `Alignment.registered_anchoring` / `is_registered`; `current_anchoring` / `has_current_anchoring` include automatic proposals and unsaved edits and are for editing and display only. Every export picks its sections through `check_sections` in `engine/export_rules.py`, driven by `project.export_rules` — don't add per-export checkboxes or gates. See [.claude/data-model.md](.claude/data-model.md#when-is-a-section-aligned).
 
+### Supported atlases
+
+**Critical requirement.** VERSO supports only the atlases in `SUPPORTED_ATLASES` (`engine/constants.py`); creating or opening a project, importing a QuickNII/VisuAlign/DeepSlice file and MATLAB's `VersoRegistration` refuse any other. A feature that depends on a property of the atlas checks that atlas's capability in the registry, never its name, through one engine function `<feature>_unsupported_reason(...)`, whose reason the GUI also uses to disable or explain the feature. See [.claude/data-model.md](.claude/data-model.md#supported-atlases).
+
 ### MATLAB parity for `registration.py`
 
 **Critical requirement.** `engine/registration.py` (`VersoRegistration`) is VERSO's public entry point for non-GUI/scripting users, and has a MATLAB mirror in `matlab/+verso/VersoRegistration.m`. Whenever `registration.py`'s public API changes — a new public method, a signature change, a behavior change — the MATLAB class must be updated in the same change to keep numerical parity and a matching calling convention. See [.claude/matlab-port.md](.claude/matlab-port.md) for the axis-convention, atlas-cache, and Delaunay-warp parity notes the port depends on.
@@ -161,7 +165,7 @@ See [.claude/ui-design.md](.claude/ui-design.md) for detailed view specification
 Detailed specifications that are too long for this file:
 
 - [.claude/warping.md](.claude/warping.md) — Delaunay triangulation warping algorithm, reference code, performance budget
-- [.claude/data-model.md](.claude/data-model.md) — project.json schema, Section fields, coordinate conventions
+- [.claude/data-model.md](.claude/data-model.md) — project.json schema, Section fields, supported atlases and their capabilities, coordinate conventions
 - [.claude/ui-design.md](.claude/ui-design.md) — detailed view layouts, navigation flow, widget specs
 - [.claude/prep-view.md](.claude/prep-view.md) — Prep view specification
 - [.claude/quint-compat.md](.claude/quint-compat.md) — QuickNII/VisuAlign JSON format, compatibility requirements

@@ -93,7 +93,7 @@ Top level:
 |---|---|---|
 | `version` | str | Schema version the file was written under; currently `"1.0"`. Informational only — see "Schema versioning" below. **Early development: no migration / backward-compatibility support.** |
 | `name` | str | Project display name. |
-| `atlas` | `AtlasRef` | `{name, source, resolution_um, shape}`. `source` defaults to `"brainglobe"`. `resolution_um` is the isotropic atlas voxel size (microns); `shape` is the atlas voxel grid `[AP, DV, LR]` in BrainGlobe order. Both are cached so the project file is self-contained for pixel ↔ atlas voxel mapping without re-fetching the atlas; `0.0` / `[0, 0, 0]` until populated. |
+| `atlas` | `AtlasRef` | `{name, source, resolution_um, shape}`. `source` defaults to `"brainglobe"`. `resolution_um` is the isotropic atlas voxel size (microns); `shape` is the atlas voxel grid `[AP, DV, LR]` in BrainGlobe order. Both are cached so the project file is self-contained for pixel ↔ atlas voxel mapping without re-fetching the atlas; `0.0` / `[0, 0, 0]` until populated. `name` must be a supported atlas (see "Supported atlases" below). |
 | `interpolation_axis` | str | Brain axis the cutting series runs along: `"AP"` (coronal, default), `"ML"` (sagittal), or `"DV"` (horizontal). Set at project creation; drives the anchoring voxel axis used by `propagate_series_anchorings`. See "Interpolation axis" below. |
 | `channels` | `list[ChannelSpec]` | Project-wide channel display settings (shared across all sections). |
 | `cp_size` / `cp_shape` / `cp_color` | int / str / hex | Warp control-point drawing style, project-wide. |
@@ -116,6 +116,46 @@ before anything is written, from the atlas's BrainGlobe manifest (its volumes ar
 downloaded); the per-section pixel dimensions by `fill_section_dimensions`, from the image
 files. Reading the manifest needs internet the first time an atlas is used; creation then
 fails loudly, leaving no folder behind.
+
+### Supported atlases
+
+`SUPPORTED_ATLASES` in `engine/constants.py` lists every atlas VERSO supports, default
+first: today the Allen mouse CCFv3 atlas at 25, 10 and 50 µm (one annotation, template and
+terminology at three resolutions). Each entry records its BrainGlobe `name`, the picker
+`label`, the voxel `shape` (known without loading the atlas) and its capabilities:
+
+| Capability | Used by | Why |
+|---|---|---|
+| `ccf_space` | DeepSlice, elastix auto control points | DeepSlice's mouse model predicts on the CCFv3 25 µm grid, and the curated anchor lines are traced on it; both map onto the atlas by a per-axis shape ratio. |
+| `allen_terminology` | mid/coarse region grouping | Grouping walks the Allen structure hierarchy to the Allen structure sets in `resources/region_sets.json`. The finest level works on any atlas. |
+| `visualign_target` | VisuAlign export | VisuAlign names atlases by its bundled `.cutlas` files; `None` = no VisuAlign export. |
+
+Rules:
+
+- **Only supported atlases.** `atlas_ref` (project creation) refuses any other name before
+  fetching anything, and refuses a BrainGlobe shape that differs from the registry's;
+  `Project.load` refuses a project file on another atlas; the QuickNII/VisuAlign/DeepSlice
+  loaders refuse a file whose target is not supported (`document_atlas`). MATLAB's
+  `loadProjectJson` mirrors the refusal. The New Project picker lists only these atlases;
+  the Import dialog shows the file's atlas, read-only.
+- **Capabilities, not names.** Each atlas-dependent feature asks the registry through one
+  engine function, `<feature>_unsupported_reason(...) -> str | None`:
+  `auto_cp_unsupported_reason`, `deepslice_unsupported_reason`,
+  `region_grouping_unsupported_reason`, `visualign_unsupported_reason`. Entry points raise
+  with the reason (`run_deepslice_suggestions`, `save_visualign`, quantification with
+  mid/coarse grouping), and the GUI uses it to disable the feature or explain why. Auto
+  control points are checked in the GUI only: `auto_control_points` takes no atlas name.
+  Every supported atlas has every capability today; tests exercise the checks with the
+  `atlas_without_capabilities` fixture.
+- **Reading the registry.** Through `supported_atlas(name)` or `constants.SUPPORTED_ATLASES`
+  at call time, never `from ... import SUPPORTED_ATLASES`, so a test can replace it.
+- **Adding an atlas.** Check its BrainGlobe manifest (space, template, terminology, shape,
+  orientation, symmetry), set its capabilities honestly, extend the MATLAB list in
+  `supportedAtlases.m` and regenerate the parity fixture (`tParity` checks the two lists
+  match), and add tests. Features that assume Allen without a capability yet: the QuickNII
+  axis conversion (verified against the Allen atlas only; QuickNII export is not gated),
+  the elastix parameters (tuned on the Allen two-photon template), the dots output columns
+  `x_ccf`/`y_ccf`/`z_ccf`, and the L/R labels (BrainGlobe `asr`).
 
 ### `ChannelSpec`
 
@@ -378,8 +418,9 @@ the axis name). Currently read-only after creation. Defaults to
 engine math. Mappings live in `engine/model/project.py` as
 `AXIS_NAME_TO_INDEX` and `SLICING_ORIENTATION_TO_AXIS`.
 
-DeepSlice is coronal-only and is disabled in the UI when
-`interpolation_axis != "AP"`.
+DeepSlice is coronal-only and needs an atlas in CCFv3 space: both rules live in
+`deepslice_unsupported_reason`, which disables the UI action (with the reason as its
+tooltip) and makes `run_deepslice_suggestions` refuse.
 
 ## Alignment interpolation
 

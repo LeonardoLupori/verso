@@ -143,6 +143,13 @@ port:
   `Alignment.registered_anchoring` on the Python side (see
   [data-model.md](data-model.md#when-is-a-section-aligned)). The parity fixture
   case `only_complete_alignments` pins this.
+- **Supported atlases**: `loadProjectJson` refuses a project whose atlas is not in
+  `private/supportedAtlases.m`, as `Project.load` does (see
+  [data-model.md](data-model.md#supported-atlases)). The parity fixture writes
+  `SUPPORTED_ATLASES` into `parity.json` and `tParity` checks the MATLAB list
+  against it. The test project files therefore name a real atlas
+  (`allen_mouse_25um`): a test that calls `image_to_atlas` without
+  `setAtlasVolumeForTesting` would download it instead of failing fast.
 - **Voxel indexing convention** (`_sample_voxel_indices` in
   `engine/atlas.py`): given a continuous atlas coordinate `(lr, ap, dv)`,
   the sampled voxel index is `lr_idx = floor(lr)`, `ap_idx = ceil(ap)`,
@@ -200,8 +207,8 @@ The MATLAB port is kept in numerical lockstep with the Python engine by a
   on purpose. This runs in the existing GitHub Actions job.
 - `matlab/tests/tParity.m` (MATLAB) reads the *same* JSON, runs the MATLAB
   implementation over the identical inputs, and asserts equality within
-  `AbsTol = 1e-9`. It is run locally with `runtests('matlab/tests')` (MATLAB is
-  not in CI).
+  `AbsTol = 1e-9`. It runs in the `matlab` CI job, and locally with
+  `runtests('matlab/tests')`.
 
 JSON is the language-neutral boundary — MATLAB never runs Python. Transitively
 `python == fixture` and `matlab == fixture` give `python == matlab`.
