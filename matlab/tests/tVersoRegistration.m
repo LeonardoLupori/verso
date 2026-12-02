@@ -365,6 +365,13 @@ classdef tVersoRegistration < matlab.unittest.TestCase
             testCase.verifyEmpty(reg.ids());
             testCase.verifyFalse(reg.hasSection("s1"));
         end
+
+        function unsupportedAtlasIsRefused(testCase)
+            % Mirrors Project.load: a project on another atlas is refused.
+            proj = testCase.projectFile({}, "kim_mouse_25um");
+            testCase.verifyError(@() verso.VersoRegistration(proj), ...
+                "verso:loadProjectJson:unsupportedAtlas");
+        end
     end
 
     methods (Access = private)
@@ -429,12 +436,19 @@ classdef tVersoRegistration < matlab.unittest.TestCase
             s.warp = struct("control_points", {cpsOut}, "status", "in_progress");
         end
 
-        function path = projectFile(testCase, sections)
+        function path = projectFile(testCase, sections, atlasName)
+            arguments
+                testCase
+                sections
+                % Supported, so loadProjectJson accepts it; the tests inject a
+                % fake atlas volume and never load it by name.
+                atlasName (1, 1) string = "allen_mouse_25um"
+            end
             proj = struct();
             proj.version = "1.3";
             proj.name = "t";
             proj.atlas = struct( ...
-                "name", "fake", "source", "brainglobe", ...
+                "name", atlasName, "source", "brainglobe", ...
                 "resolution_um", testCase.ResolutionUm, ...
                 "shape", [testCase.AtlasAP, testCase.AtlasDV, testCase.AtlasLR]);
             proj.interpolation_axis = "AP";

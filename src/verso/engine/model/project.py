@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from verso.engine.constants import WORKING_SCALE
+from verso.engine.constants import WORKING_SCALE, supported_atlas
 from verso.engine.export_rules import ExportRules
 from verso.engine.model.alignment import Alignment, WarpState
 from verso.engine.model.elastix import ElastixParams
@@ -299,7 +299,13 @@ class Project:
 
         Returns:
             The loaded project.
+
+        Raises:
+            UnsupportedAtlasError: If the project uses an atlas VERSO does not
+                support.
         """
         path = Path(path)
         data = json.loads(path.read_text(encoding="utf-8"))
-        return cls.from_dict(data)
+        project = cls.from_dict(data)
+        supported_atlas(project.atlas.name)
+        return project

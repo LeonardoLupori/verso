@@ -22,6 +22,13 @@ function proj = loadProjectJson(jsonPath)
     raw = jsondecode(fileread(jsonPath));
 
     atlas = raw.atlas;
+    % Mirrors Project.load: a project on an atlas VERSO does not support is refused.
+    supported = supportedAtlases();
+    if ~any(string(atlas.name) == supported)
+        error("verso:loadProjectJson:unsupportedAtlas", ...
+            "Atlas '%s' is not supported. VERSO supports: %s.", ...
+            string(atlas.name), strjoin(supported, ", "));
+    end
     resolutionUm = double(atlas.resolution_um);
     atlasShape = double(atlas.shape(:)');
     if resolutionUm <= 0 || any(atlasShape <= 0)

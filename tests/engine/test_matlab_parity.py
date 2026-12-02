@@ -35,6 +35,7 @@ import numpy as np
 from fakes import fake_atlas
 from verso.engine.anchoring import anchoring_to_vectors
 from verso.engine.atlas import AtlasVolume, _sample_voxel_indices
+from verso.engine.constants import SUPPORTED_ATLASES
 from verso.engine.registration import VersoRegistration
 from verso.engine.warping import (
     warp_points_atlas_to_section,
@@ -97,7 +98,7 @@ def _project(sections: list[dict]) -> dict:
         "version": "1.3",
         "name": "parity",
         "atlas": {
-            "name": "fake",
+            "name": "allen_mouse_25um",  # supported; tests never load it by name
             "source": "brainglobe",
             "resolution_um": _RES_UM,
             "shape": [_AP, _DV, _LR],
@@ -442,6 +443,8 @@ def build_cases() -> tuple[dict, dict[str, dict]]:
         "coord_atlas_to_image": _atlas_to_image_cases(projects),
         "image_to_atlas_atlas": _image_atlas_payload(),
         "image_to_atlas": _image_cases(projects),
+        # MATLAB's loadProjectJson refuses other atlases; tParity checks its list.
+        "supported_atlases": [a.name for a in SUPPORTED_ATLASES],
     }
     return cases, projects
 
@@ -488,5 +491,7 @@ def test_parity_fixture_matches_engine():
     )
     committed = json.loads(FIXTURE.read_text())
     _assert_close(fresh, committed)
-    for rel in projects:
-        assert (FIXTURE.parent / rel).exists(), f"missing committed project file: {rel}"
+    for rel, proj in projects.items():
+        path = FIXTURE.parent / rel
+        assert path.exists(), f"missing committed project file: {rel}"
+        assert json.loads(path.read_text()) == proj, f"stale committed project file: {rel}"

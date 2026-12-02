@@ -18,3 +18,5 @@ Visualign-master*
 !matlab/**/*.m
 # MATLAB parity test fixtures — override the blanket *.json ignore.
 !matlab/tests/fixtures/**/*.json
+# QuickNII/VisuAlign writer golden files — override the blanket *.json ignore.
+!tests/engine/quint_golden/*.json

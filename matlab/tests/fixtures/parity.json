@@ -30236,5 +30236,10 @@
         ]
       ]
     }
+  ],
+  "supported_atlases": [
+    "allen_mouse_25um",
+    "allen_mouse_10um",
+    "allen_mouse_50um"
   ]
 }

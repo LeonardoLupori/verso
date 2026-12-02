@@ -298,6 +298,8 @@ def create_project(
     Raises:
         ValueError: If ``images`` is empty.
         ProjectFolderNotEmptyError: If the project folder exists and is not empty.
+        UnsupportedAtlasError: If VERSO does not support the atlas. Nothing has
+            been written then.
         AtlasUnavailableError: If the atlas metadata cannot be obtained. Nothing
             has been written then.
     """
@@ -369,6 +371,8 @@ def create_project_from_quint(
     Raises:
         ProjectFolderNotEmptyError: If the project folder exists and is not empty.
         ValueError: If a section has no resolved image.
+        UnsupportedAtlasError: If VERSO does not support the atlas. Nothing has
+            been written then.
         AtlasUnavailableError: If the atlas metadata cannot be obtained. Nothing
             has been written then.
     """

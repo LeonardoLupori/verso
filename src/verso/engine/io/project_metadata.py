@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from verso.engine.constants import UnsupportedAtlasError, supported_atlas
 from verso.engine.model.project import AtlasRef, Project
 
 if TYPE_CHECKING:
@@ -47,17 +48,28 @@ def atlas_ref(atlas_name: str) -> AtlasRef:
         atlas_name: BrainGlobe atlas name, e.g. ``"allen_mouse_25um"``.
 
     Raises:
+        UnsupportedAtlasError: If VERSO does not support the atlas (checked
+            before anything is fetched), or if BrainGlobe reports a shape other
+            than the one VERSO's atlas registry records for it.
         AtlasUnavailableError: If the metadata cannot be obtained (e.g. the atlas
             is not cached locally and cannot be downloaded).
     """
     from verso.engine.atlas import atlas_metadata
 
+    expected_shape = supported_atlas(atlas_name).shape
     try:
         resolution_um, shape = atlas_metadata(atlas_name)
     except Exception as exc:
         raise AtlasUnavailableError(
             f"Cannot read the metadata of atlas {atlas_name!r}: {exc}"
         ) from exc
+    if shape != expected_shape:
+        # The registry shape drives the QuickNII axis conversion and the
+        # DeepSlice rescale; a mismatch would make both silently wrong.
+        raise UnsupportedAtlasError(
+            f"BrainGlobe reports shape {shape} for atlas {atlas_name!r}, "
+            f"but VERSO expects {expected_shape}."
+        )
     return AtlasRef(name=atlas_name, resolution_um=resolution_um, shape=shape)
 
 

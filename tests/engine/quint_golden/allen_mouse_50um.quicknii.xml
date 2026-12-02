@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<series name='golden' target='allen_mouse_50um' target-resolution='264 160 228'>
+    <slice filename='thumbnails/brain_03-thumb.png' nr='3' width='400' height='300' anchoring='ox=0.0&amp;oy=157.4&amp;oz=-1.0&amp;ux=228.0&amp;uy=-0.0&amp;uz=-0.0&amp;vx=0.0&amp;vy=-0.0&amp;vz=160.0'/>
+    <slice filename='thumbnails/brain_04-thumb.png' nr='4' width='400' height='300'/>
+</series>
