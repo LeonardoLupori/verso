@@ -49,7 +49,7 @@ class JobController:
         self._auto_cp_batch = False
         # Last "sections ordered anterior -> posterior" checkbox value from the
         # DeepSlice dialog, remembered only to pre-fill the dialog and to
-        # reorient that same run's results (see apply_deepslice_suggestions_with_atlas).
+        # reorient that same run's results (see apply_deepslice_suggestions).
         self._deepslice_reverse_axis = False
         # Persistent warm child process for elastix registrations (see ElastixWorker).
         self._elastix_worker = ElastixWorker()
@@ -213,25 +213,20 @@ class JobController:
         import copy
 
         project = self._state.project
-        atlas = self._state.atlas
         if project is None:
             return
         if not warn_if_missing_dimensions(self._window, project.sections):
             return
-        from verso.engine.deepslice import apply_deepslice_suggestions_with_atlas
+        from verso.engine.deepslice import apply_deepslice_suggestions
 
         # Snapshot last-saved alignments before applying so dirtied sections can
         # revert to their genuine baseline via "Clear edits".
         baselines = {s.id: copy.deepcopy(s.alignment) for s in project.sections}
 
-        touched = apply_deepslice_suggestions_with_atlas(
-            project,
-            result,
-            atlas.shape if atlas is not None else None,
-            reverse_axis=self._deepslice_reverse_axis,
+        touched = apply_deepslice_suggestions(
+            project, result, reverse_axis=self._deepslice_reverse_axis
         )
-        if atlas is not None:
-            self._project.sync_position_mm(project.sections)
+        self._project.sync_position_mm(project.sections)
 
         # DeepSlice proposals are unsaved edits: flag the sections it touched as
         # dirty so the Overview table and filmstrip show them yellow until the

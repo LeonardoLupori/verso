@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from verso.engine.anchoring import (
@@ -13,13 +14,15 @@ from verso.engine.anchoring import (
     unpack_series_anchoring,
 )
 from verso.engine.deepslice import (
+    DeepSliceError,
     DeepSliceOptions,
     DeepSliceRunResult,
     DeepSliceSectionSuggestion,
     apply_deepslice_suggestions,
-    apply_deepslice_suggestions_with_atlas,
+    deepslice_unsupported_reason,
     run_deepslice_suggestions,
 )
+from verso.engine.io.quint_io import _to_quicknii_convention
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import AtlasRef, ChannelSpec, Preprocessing, Project, Section
 
@@ -42,6 +45,35 @@ def _make_project(tmp_path: Path) -> Project:
             Section("s002", 2, str(img2), str(img2), resolution_thumbnail_wh=(100, 80)),
         ],
     )
+
+
+def test_deepslice_runs_on_coronal_ccf_projects(tmp_path: Path):
+    assert deepslice_unsupported_reason(_make_project(tmp_path)) is None
+
+
+def test_deepslice_refuses_non_coronal_projects(tmp_path: Path):
+    project = _make_project(tmp_path)
+    project.interpolation_axis = "ML"
+    assert deepslice_unsupported_reason(project) == "DeepSlice supports coronal projects only."
+
+
+def test_deepslice_refuses_atlases_outside_ccf_space(tmp_path: Path, atlas_without_capabilities):
+    project = _make_project(tmp_path)
+    project.atlas = AtlasRef(name=atlas_without_capabilities.name)
+    reason = deepslice_unsupported_reason(project)
+    assert reason is not None and "CCFv3" in reason
+
+
+def test_run_deepslice_refuses_before_starting(tmp_path: Path, monkeypatch):
+    project = _make_project(tmp_path)
+    project.interpolation_axis = "DV"
+    monkeypatch.setattr(
+        "verso.engine.deepslice._copy_registration_images",
+        lambda *a, **k: pytest.fail("staged images"),
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("started DeepSlice"))
+    with pytest.raises(DeepSliceError, match="coronal"):
+        run_deepslice_suggestions(project)
 
 
 def test_run_deepslice_suggestions_reads_generated_json(tmp_path: Path, monkeypatch):
@@ -166,11 +198,7 @@ def test_apply_deepslice_suggestions_converts_quicknii_convention(tmp_path: Path
         ],
     )
 
-    apply_deepslice_suggestions_with_atlas(
-        project,
-        result,
-        atlas_shape=(528, 320, 456),
-    )
+    apply_deepslice_suggestions(project, result)
 
     assert project.sections[0].alignment.current_anchoring == [
         10.0,
@@ -195,6 +223,7 @@ def test_apply_deepslice_suggestions_rescales_for_non_25um_atlas(tmp_path: Path)
     section hundreds of voxels away from where it belongs.
     """
     project = _make_project(tmp_path)
+    # 10 µm atlas shape (AP, DV, LR) — exactly 2.5× the 25 µm reference.
     project.atlas = AtlasRef(name="allen_mouse_10um")
     # Raw DeepSlice (25 µm QuickNII) anchoring.
     raw = [10.0, 400.0, 100.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0]
@@ -209,12 +238,7 @@ def test_apply_deepslice_suggestions_rescales_for_non_25um_atlas(tmp_path: Path)
         ],
     )
 
-    # 10 µm atlas shape (AP, DV, LR) — exactly 2.5× the 25 µm reference.
-    apply_deepslice_suggestions_with_atlas(
-        project,
-        result,
-        atlas_shape=(1320, 800, 1140),
-    )
+    apply_deepslice_suggestions(project, result)
 
     # rescale ×2.5 → [25, 1000, 250, 50, -7.5, -10, 12.5, -15, -17.5], then flip
     # AP/DV about N-1: oy = 1319 - 1000 = 319, oz = 799 - 250 = 549.
@@ -252,11 +276,7 @@ def test_apply_deepslice_suggestions_does_not_mirror_for_reversed_section_order(
         ],
     )
 
-    apply_deepslice_suggestions_with_atlas(
-        project,
-        result,
-        atlas_shape=(528, 320, 456),
-    )
+    apply_deepslice_suggestions(project, result)
 
     assert project.sections[0].alignment.current_anchoring == [
         10.0,
@@ -414,11 +434,7 @@ def test_apply_deepslice_discards_bad_predictions_and_interpolates(tmp_path: Pat
         bad_section_ids=["s002"],
     )
 
-    touched = apply_deepslice_suggestions_with_atlas(
-        project,
-        result,
-        atlas_shape=(528, 320, 456),
-    )
+    touched = apply_deepslice_suggestions(project, result)
     assert len(touched) == 3  # 2 from DeepSlice, 1 interpolated.
 
     s2 = project.sections[1]
@@ -471,16 +487,10 @@ def test_apply_deepslice_orients_series_to_verso_convention(tmp_path: Path):
         )
         for i in range(3)
     ]
-    atlas_shape = (528, 320, 456)
-
     forward = _build()
-    apply_deepslice_suggestions_with_atlas(
-        forward, DeepSliceRunResult("r", suggestions), atlas_shape, reverse_axis=False
-    )
+    apply_deepslice_suggestions(forward, DeepSliceRunResult("r", suggestions), reverse_axis=False)
     reversed_ = _build()
-    apply_deepslice_suggestions_with_atlas(
-        reversed_, DeepSliceRunResult("r", suggestions), atlas_shape, reverse_axis=True
-    )
+    apply_deepslice_suggestions(reversed_, DeepSliceRunResult("r", suggestions), reverse_axis=True)
 
     fwd_ap = [anchoring_center(s.alignment.current_anchoring)[1] for s in forward.sections]
     rev_ap = [anchoring_center(s.alignment.current_anchoring)[1] for s in reversed_.sections]
@@ -538,8 +548,8 @@ def test_run_deepslice_uses_user_serial_as_filename_prefix(tmp_path: Path, monke
     touched = apply_deepslice_suggestions(project, result)
     assert len(touched) == 3
     # Each section keeps its own anchoring — matched via the serial prefix.
-    assert project.sections[0].alignment.current_anchoring == _plane(1.0)  # serial 10
-    assert project.sections[2].alignment.current_anchoring == _plane(3.0)  # serial 50
+    expected = [_to_quicknii_convention(_plane(k), (528, 320, 456)) for k in (1.0, 2.0, 3.0)]
+    assert [s.alignment.current_anchoring for s in project.sections] == expected
 
 
 def test_run_deepslice_reverse_visible_in_filenames_for_non_contiguous_serials(

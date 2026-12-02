@@ -49,7 +49,6 @@ class DeepSliceWorker(QObject):
             result = run_deepslice_suggestions(
                 self._project,
                 DeepSliceOptions(
-                    species="mouse",
                     reverse_section_order=self._reverse_section_order,
                     bad_section_ids=self._bad_section_ids,
                 ),
