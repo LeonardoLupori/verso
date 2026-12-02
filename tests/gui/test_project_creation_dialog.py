@@ -1,4 +1,4 @@
-"""Project creation runs off the UI thread and the dialog guards itself meanwhile (#66)."""
+"""New Project: the atlas picker, and creation off the UI thread with the dialog guarded (#66)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import numpy as np
 import tifffile
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
+from verso.engine.constants import SUPPORTED_ATLASES
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import AtlasRef, Project
 from verso.gui.dialogs import new_project
@@ -31,6 +32,26 @@ def _signals(dlg: NewProjectDialog) -> list[str]:
     dlg.accepted.connect(lambda: seen.append("accepted"))
     dlg.rejected.connect(lambda: seen.append("rejected"))
     return seen
+
+
+def test_atlas_picker_offers_only_supported_atlases(qtbot, tmp_path, monkeypatch):
+    received: list[str] = []
+
+    def create_project(name, location, images, **kwargs):
+        received.append(kwargs["atlas_name"])
+        return Project(name="p", atlas=AtlasRef(name=kwargs["atlas_name"])), tmp_path / "p.json"
+
+    monkeypatch.setattr(new_project, "create_project", create_project)
+    dlg = _dialog(tmp_path)
+    combo = dlg._atlas_combo
+    assert not combo.isEditable()
+    items = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
+    assert items == [(a.label, a.name) for a in SUPPORTED_ATLASES]
+
+    combo.setCurrentIndex(combo.findData("allen_mouse_10um"))
+    dlg._on_accept()
+    qtbot.waitUntil(lambda: dlg._job is None)
+    assert received == ["allen_mouse_10um"]  # the BrainGlobe name, not the label
 
 
 def test_new_project_is_created_off_the_ui_thread(qtbot, tmp_path, monkeypatch):

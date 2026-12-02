@@ -42,7 +42,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from verso.engine.constants import KNOWN_ATLASES
+from verso.engine import constants
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, enumerate_scenes
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project, Section
@@ -320,9 +320,10 @@ class NewProjectDialog(ProjectCreationDialog):
         self._name_edit.textChanged.connect(self._update_path_preview)
         self._location_edit.textChanged.connect(self._update_path_preview)
 
+        # Only supported atlases can be picked; the default comes first.
         self._atlas_combo = QComboBox()
-        self._atlas_combo.addItems(KNOWN_ATLASES)
-        self._atlas_combo.setEditable(True)
+        for atlas in constants.SUPPORTED_ATLASES:
+            self._atlas_combo.addItem(atlas.label, atlas.name)
         form.addRow("Atlas:", self._atlas_combo)
 
         # Slicing orientation determines which atlas axis the series runs
@@ -532,7 +533,7 @@ class NewProjectDialog(ProjectCreationDialog):
     def _on_accept(self) -> None:
         name = self._name_edit.text().strip()
         location = self._location_edit.text().strip()
-        atlas = self._atlas_combo.currentText().strip()
+        atlas = self._atlas_combo.currentData()
         orientation = self._orientation_combo.currentData() or "coronal"
         interpolation_axis = SLICING_ORIENTATION_TO_AXIS[orientation]
 
