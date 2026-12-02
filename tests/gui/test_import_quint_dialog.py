@@ -56,14 +56,12 @@ def _ok_enabled(dlg: ImportQuintDialog) -> bool:
     return btn is not None and btn.isEnabled()
 
 
-def test_load_json_populates_table_and_fixes_known_atlas(tmp_path: Path):
+def test_load_json_populates_table_and_shows_the_atlas(tmp_path: Path):
     dlg = ImportQuintDialog()
-    dlg._load_json(_write_json(tmp_path))
+    dlg._load_json(_write_json(tmp_path, target="ABA_Mouse_CCFv3_2017_10um.cutlas"))
 
     assert dlg._table.rowCount() == 2
-    assert dlg._atlas_combo.currentText() == "allen_mouse_25um"
-    assert not dlg._atlas_combo.isEnabled()  # known target fixes the atlas
-    assert not dlg._atlas_warning.isVisibleTo(dlg)
+    assert dlg._atlas_label.text() == "Allen mouse CCFv3 · 10 µm"
     assert not _ok_enabled(dlg)  # images not matched yet
 
 
@@ -218,12 +216,18 @@ def test_load_json_presets_slicing_orientation(tmp_path: Path):
     assert dlg._orientation_combo.currentData() == "sagittal"
 
 
-def test_unknown_target_enables_atlas_picker_and_warns(tmp_path: Path):
+def test_unsupported_target_is_refused(tmp_path: Path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        "verso.gui.dialogs.import_quint.QMessageBox.warning",
+        lambda parent, title, text: warnings.append(text),
+    )
     dlg = ImportQuintDialog()
-    dlg._load_json(_write_json(tmp_path, target="ABA_Custom.cutlas"))
+    dlg._load_json(_write_json(tmp_path, target="WHS_Rat_v4_39um.cutlas"))
 
-    assert dlg._atlas_combo.isEnabled()
-    assert dlg._atlas_warning.isVisibleTo(dlg)
+    assert len(warnings) == 1 and "WHS_Rat_v4_39um.cutlas" in warnings[0]
+    assert dlg._json_path is None  # nothing half-loaded
+    assert dlg._table.rowCount() == 0
 
 
 def test_ok_enables_once_all_matched(tmp_path: Path, monkeypatch):

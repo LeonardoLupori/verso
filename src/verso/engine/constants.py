@@ -1,12 +1,13 @@
 """Constants shared across the engine and the GUI.
 
 One home for values that used to be copied between modules: the project folder
-layout and the table of atlases VERSO knows by name. Pure Python, no imports
-from the rest of VERSO, so any module can use it.
+layout and the registry of supported atlases. Pure Python, no imports from the
+rest of VERSO, so any module can use it.
 
-Prefer the shape a project stores (``project.atlas.shape``) or a loaded
-``AtlasVolume.shape`` over :data:`KNOWN_ATLAS_SHAPES`; the table is for the few
-places that have only an atlas name (reading a QuickNII file, the atlas picker).
+The registry (:data:`SUPPORTED_ATLASES`) lists every atlas VERSO supports, with
+its shape and the atlas-dependent features it can use. Other modules read it
+through :func:`supported_atlas` or as ``constants.SUPPORTED_ATLASES`` at call
+time, never with ``from ... import SUPPORTED_ATLASES``, so tests can replace it.
 """
 
 from __future__ import annotations
@@ -127,14 +128,6 @@ def supported_atlas(atlas_name: str) -> SupportedAtlas:
     raise UnsupportedAtlasError(f"Atlas {atlas_name!r} is not supported. VERSO supports: {names}.")
 
 
-#: BrainGlobe annotation-volume shape ``(AP, DV, LR)`` for the atlases whose
-#: QuickNII/VisuAlign axis convention VERSO can convert without loading them.
-KNOWN_ATLAS_SHAPES: dict[str, tuple[int, int, int]] = {
-    "allen_mouse_25um": ALLEN_MOUSE_25UM_SHAPE,
-    "allen_mouse_10um": (1320, 800, 1140),
-    "allen_mouse_50um": (264, 160, 228),
-}
-
 #: BrainGlobe atlases offered in the atlas pickers, default first. Every name
 #: must exist in BrainGlobe (``brainglobe_atlasapi.list_atlases``).
 KNOWN_ATLASES: tuple[str, ...] = (
@@ -143,18 +136,6 @@ KNOWN_ATLASES: tuple[str, ...] = (
     "allen_mouse_50um",
     "kim_mouse_25um",
 )
-
-
-def known_atlas_shape(atlas_name: str) -> tuple[int, int, int] | None:
-    """Return the ``(AP, DV, LR)`` shape of a known atlas, or None.
-
-    Args:
-        atlas_name: BrainGlobe atlas name, e.g. ``"allen_mouse_25um"``.
-
-    Returns:
-        The shape from :data:`KNOWN_ATLAS_SHAPES`, or None for any other atlas.
-    """
-    return KNOWN_ATLAS_SHAPES.get(atlas_name)
 
 
 def is_allen_mouse(atlas_name: str) -> bool:

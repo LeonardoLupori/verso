@@ -343,7 +343,6 @@ def create_project_from_quint(
     *,
     registration_paths: dict[int, Path],
     original_paths: dict[int, Path] | None = None,
-    atlas_name: str | None = None,
     interpolation_axis: str | None = None,
     on_progress: ProgressCallback | None = None,
 ) -> tuple[Project, Path]:
@@ -361,7 +360,6 @@ def create_project_from_quint(
             :func:`~verso.engine.io.quint_import.match_registration_images`).
         original_paths: Optional 0-based slice index -> full-resolution original;
             missing entries reuse the registration image.
-        atlas_name: BrainGlobe atlas to force; ``None`` keeps the JSON's target.
         interpolation_axis: Slicing axis to force; ``None`` keeps the inferred one.
         on_progress: As in :func:`create_project`.
 
@@ -382,7 +380,6 @@ def create_project_from_quint(
         folder,
         registration_paths=registration_paths,
         original_paths=original_paths,
-        atlas_name=atlas_name,
         interpolation_axis=interpolation_axis,
     )
     project.name = name

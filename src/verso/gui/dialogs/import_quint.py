@@ -39,14 +39,14 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.anchoring import infer_interpolation_axis
-from verso.engine.constants import KNOWN_ATLASES, known_atlas_shape
+from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, image_dimensions
 from verso.engine.io.quint_import import (
     filenames_are_thumbnails,
     match_originals_by_similarity,
     match_registration_images,
 )
-from verso.engine.io.quint_io import _resolve_atlas_name, read_quint_document
+from verso.engine.io.quint_io import document_atlas, read_quint_document
 from verso.engine.model.project import (
     AXIS_INDEX_TO_NAME,
     AXIS_TO_SLICING_ORIENTATION,
@@ -99,7 +99,6 @@ class ImportQuintDialog(ProjectCreationDialog):
         self._orig: dict[int, Path] = {}
         self._orig_files: list[Path] = []
         self._orig_manual: set[int] = set()
-        self._atlas_known = False
 
         self._build_ui()
 
@@ -139,11 +138,9 @@ class ImportQuintDialog(ProjectCreationDialog):
         self._path_preview.setStyleSheet("color: #888; font-size: 11px;")
         form.addRow(self._path_preview)
 
-        self._atlas_combo = QComboBox()
-        self._atlas_combo.addItems(KNOWN_ATLASES)
-        self._atlas_combo.setEditable(True)
-        self._atlas_combo.setEnabled(False)
-        form.addRow("Atlas:", self._atlas_combo)
+        # The atlas is the one the alignment file targets; not editable.
+        self._atlas_label = QLabel()
+        form.addRow("Atlas:", self._atlas_label)
 
         # Slicing orientation is inferred from the alignment's anchoring geometry
         # on load (QuickNII/VisuAlign do not store it), but stays editable so the
@@ -173,11 +170,6 @@ class ImportQuintDialog(ProjectCreationDialog):
         jh.addWidget(self._json_edit)
         jh.addWidget(json_btn)
         jv.addWidget(json_row)
-        self._atlas_warning = QLabel()
-        self._atlas_warning.setWordWrap(True)
-        self._atlas_warning.setStyleSheet("color: #d9a441; font-size: 11px;")
-        self._atlas_warning.setVisible(False)
-        jv.addWidget(self._atlas_warning)
         layout.addWidget(json_box)
 
         # ── Section images ────────────────────────────────────────────
@@ -304,8 +296,14 @@ class ImportQuintDialog(ProjectCreationDialog):
                 self, "No sections", "This file contains no slices/sections to import."
             )
             return
+        try:
+            atlas = document_atlas(data)
+        except UnsupportedAtlasError as exc:
+            QMessageBox.warning(self, "Unsupported atlas", str(exc))
+            return
 
         self._json_path = path
+        self._atlas_label.setText(atlas.label)
         self._json_edit.setText(str(path))
         self._filenames = [str(s.get("filename", "")) for s in raw_sections]
         self._nrs = [int(s.get("nr", i + 1)) for i, s in enumerate(raw_sections)]
@@ -342,23 +340,6 @@ class ImportQuintDialog(ProjectCreationDialog):
         combo_index = self._orientation_combo.findData(orientation)
         if combo_index >= 0:
             self._orientation_combo.setCurrentIndex(combo_index)
-
-        raw_target = str(data.get("target", ""))
-        resolved = _resolve_atlas_name(raw_target) if raw_target else ""
-        self._atlas_known = known_atlas_shape(resolved) is not None
-        if resolved:
-            self._atlas_combo.setCurrentText(resolved)
-        # A known target fixes the atlas (the anchoring was authored against it);
-        # an unknown one is user-selectable, with a convention warning.
-        self._atlas_combo.setEnabled(not self._atlas_known)
-        if raw_target and not self._atlas_known:
-            self._atlas_warning.setText(
-                f"Atlas “{raw_target}” has no known QuickNII convention mapping. "
-                "Pick the matching atlas below; anchoring may be offset if it is wrong."
-            )
-            self._atlas_warning.setVisible(True)
-        else:
-            self._atlas_warning.setVisible(False)
 
         self._rebuild_table()
         self._update_ok_enabled()
@@ -603,7 +584,6 @@ class ImportQuintDialog(ProjectCreationDialog):
         # Read every widget here: the creation runs on a worker thread.
         json_path = self._json_path
         registration_paths = dict(self._reg)
-        atlas_name = self._atlas_combo.currentText().strip() or None
         orientation = self._orientation_combo.currentData() or "coronal"
         interpolation_axis = SLICING_ORIENTATION_TO_AXIS.get(orientation)
         self._create(
@@ -613,7 +593,6 @@ class ImportQuintDialog(ProjectCreationDialog):
                 location,
                 registration_paths=registration_paths,
                 original_paths=original_paths,
-                atlas_name=atlas_name,
                 interpolation_axis=interpolation_axis,
                 on_progress=on_progress,
             ),
