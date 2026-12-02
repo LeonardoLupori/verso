@@ -126,15 +126,3 @@ def supported_atlas(atlas_name: str) -> SupportedAtlas:
             return atlas
     names = ", ".join(a.name for a in SUPPORTED_ATLASES)
     raise UnsupportedAtlasError(f"Atlas {atlas_name!r} is not supported. VERSO supports: {names}.")
-
-
-def is_allen_mouse(atlas_name: str) -> bool:
-    """Whether ``atlas_name`` is an Allen mouse CCF atlas, at any resolution.
-
-    Args:
-        atlas_name: BrainGlobe atlas name.
-
-    Returns:
-        True for ``allen_mouse_*`` atlases.
-    """
-    return atlas_name.startswith("allen_mouse")

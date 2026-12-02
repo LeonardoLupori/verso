@@ -37,6 +37,7 @@ from verso.engine.quantification.aggregate import (
     LEVELS,
     RegionAggregator,
     add_dot_aggregation_columns,
+    region_grouping_unsupported_reason,
     regroup_dots_region,
     regroup_intensity,
 )
@@ -117,8 +118,13 @@ def _prepare(
     project: str | Path | Project,
     project_dir: str | Path | None,
     atlas: AtlasVolume | None,
+    options: QuantifyOptions,
 ) -> tuple[VersoRegistration, Project, AtlasVolume, Path]:
-    """Resolve inputs to ``(reg, project, atlas, project_dir)``."""
+    """Resolve inputs to ``(reg, project, atlas, project_dir)``.
+
+    Requested region grouping is checked here, before the atlas is loaded (which
+    may download it).
+    """
     from verso.engine.atlas import AtlasVolume as _AtlasVolume
     from verso.engine.model.project import Project as _Project
     from verso.engine.registration import VersoRegistration
@@ -132,6 +138,11 @@ def _prepare(
         if project_dir is None:
             raise ValueError("project_dir is required when passing a Project object")
         pdir = Path(project_dir)
+
+    if options.aggregate:
+        reason = region_grouping_unsupported_reason(proj.atlas.name)
+        if reason is not None:
+            raise QuantificationError(reason)
 
     reg = VersoRegistration.from_project(proj)
     atl = atlas if atlas is not None else _AtlasVolume(proj.atlas.name)
@@ -285,7 +296,7 @@ def _run_pixel_analysis(
     project, project_dir, atlas, options, rules, scope_factory, file_prefix, on_progress=None
 ) -> dict:
     """Shared driver for intensity/area (``scope_factory`` builds the per-section scope)."""
-    reg, proj, atl, pdir = _prepare(project, project_dir, atlas)
+    reg, proj, atl, pdir = _prepare(project, project_dir, atlas, options)
     plan = _plan_sections(proj, pdir, rules)
     sections = plan.sections
     idxs, names = _channel_plan(proj, options.channels, _resolve_original(sections[0], pdir))
@@ -345,7 +356,9 @@ def quantify_intensity(
     Raises:
         ExportStopped: When the export rules stop the run (see
             :mod:`verso.engine.export_rules`).
-        QuantificationError: When no section is left or an image is unreachable.
+        QuantificationError: When no section is left, an image is unreachable, or
+            mid/coarse grouping is requested for an atlas without the Allen
+            structure hierarchy (see ``region_grouping_unsupported_reason``).
     """
     options = options or QuantifyOptions()
 
@@ -504,7 +517,7 @@ def quantify_dots(
         Per-slice: keyed by slugified unique image name.
     """
     options = options or QuantifyOptions()
-    reg, proj, atl, pdir = _prepare(project, project_dir, atlas)
+    reg, proj, atl, pdir = _prepare(project, project_dir, atlas, options)
     plan = _plan_sections(proj, pdir, rules)
     sections = plan.sections
 

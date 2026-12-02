@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from verso.engine.anchoring import anchoring_to_vectors, atlas_to_normalized
-from verso.engine.constants import is_allen_mouse
+from verso.engine.constants import supported_atlas
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.elastix import ElastixParams
 from verso.engine.preprocessing import morph_mask
@@ -57,13 +57,27 @@ _ANCHOR_POINTS_FILE = _RESOURCES / "anchor_points.json"
 _CORRESPONDING_POINTS_WEIGHT = "1.0"
 
 
-def is_supported_atlas(atlas_name: str) -> bool:
-    """Whether automatic control points are available for the given atlas.
+def auto_cp_unsupported_reason(atlas_name: str) -> str | None:
+    """Why automatic control points are unavailable for ``atlas_name``, or None.
 
-    The curated anchor lines were traced in Allen mouse CCF space, so only Allen
-    mouse atlases (any resolution) are supported.
+    Elastix itself only aligns the section with the template slice, but the
+    control points are placed where the curated anchor lines cross the section
+    plane. Those lines are on the Allen CCFv3 25 µm grid, so the atlas must be in
+    CCFv3 space.
+
+    Args:
+        atlas_name: BrainGlobe atlas name of the project.
+
+    Raises:
+        UnsupportedAtlasError: If VERSO does not support the atlas.
     """
-    return is_allen_mouse(atlas_name)
+    atlas = supported_atlas(atlas_name)
+    if not atlas.ccf_space:
+        return (
+            "Automatic control points need an atlas in Allen CCFv3 space, where their "
+            f"anchor lines are defined; {atlas.label} is not."
+        )
+    return None
 
 
 @lru_cache(maxsize=1)

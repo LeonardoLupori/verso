@@ -727,9 +727,9 @@ class MainWindow(QMainWindow):
         has_auto_cps = any(cp for s in sections for cp in s.warp.control_points if cp.auto)
         self._act_clear_manual_cps.setEnabled(has_manual_cps and not running)
         self._act_clear_auto_cps.setEnabled(has_auto_cps and not running)
-        # Automatic control points need the atlas loaded and an Allen mouse atlas
-        # (the curated anchor points were traced in Allen CCF space).
-        auto_cp_ok = atlas_ready and not running and self._jobs.is_auto_cp_atlas()
+        # Automatic control points need the atlas loaded, and an atlas in Allen
+        # CCFv3 space (the curated anchor lines are on the CCFv3 grid).
+        auto_cp_ok = atlas_ready and not running and self._jobs.auto_cp_unsupported_reason() is None
         auto_cp_busy = self._jobs.auto_cp_busy
         self._act_batch_auto_cp.setEnabled(auto_cp_ok and not auto_cp_busy)
         self._props.warp.cp.set_autogen_enabled(auto_cp_ok and not auto_cp_busy)
