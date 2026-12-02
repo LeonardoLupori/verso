@@ -17,26 +17,27 @@ if TYPE_CHECKING:
     from verso.engine.model.project import Project, Section
 
 
-class _AtlasLoader(QObject):
-    """Builds one :class:`AtlasVolume` off the UI thread (downloading it on first use)."""
+class _AtlasLoader(QThread):
+    """Builds one :class:`AtlasVolume` on its own thread (downloading it on first use).
 
-    done = pyqtSignal(str, object)  # (atlas name, AtlasVolume)
-    error = pyqtSignal(str, str)  # (atlas name, message)
+    The result is left in ``atlas`` (or ``error``) for whoever handles
+    ``finished``, which Qt delivers on the UI thread once ``run`` has returned.
+    """
 
-    def __init__(self, atlas_name: str) -> None:
-        super().__init__()
-        self._name = atlas_name
+    def __init__(self, atlas_name: str, parent: QObject) -> None:
+        super().__init__(parent)
+        self.atlas_name = atlas_name
+        self.atlas: AtlasVolume | None = None
+        self.error = ""
 
     def run(self) -> None:
         try:
             from verso.engine.atlas import AtlasVolume
 
-            atlas = AtlasVolume(self._name)
+            self.atlas = AtlasVolume(self.atlas_name)
         except Exception as exc:
-            _log.exception("Atlas load failed for %r", self._name)
-            self.error.emit(self._name, str(exc))
-        else:
-            self.done.emit(self._name, atlas)
+            _log.exception("Atlas load failed for %r", self.atlas_name)
+            self.error = str(exc)
 
 
 class AppState(QObject):
@@ -72,8 +73,7 @@ class AppState(QObject):
         # The atlas the open project needs, and the one load running (possibly
         # still for an earlier project); see load_atlas.
         self._wanted_atlas: str | None = None
-        self._atlas_thread: QThread | None = None
-        self._loader: _AtlasLoader | None = None
+        self._atlas_loader: _AtlasLoader | None = None
         # Persistent unsaved-edit bookkeeping (dirty flags, last-saved baselines,
         # resident prep-mask drafts) lives in one store keyed by (id, step). Its
         # dirty_changed is forwarded as this object's own signal.
@@ -225,7 +225,7 @@ class AppState(QObject):
 
     @property
     def is_loading_atlas(self) -> bool:
-        return self._atlas_thread is not None
+        return self._atlas_loader is not None
 
     def load_atlas(self, atlas_name: str) -> None:
         """Load the project's atlas in a background thread so the UI stays responsive.
@@ -238,41 +238,31 @@ class AppState(QObject):
         self._atlas = None
         self._wanted_atlas = atlas_name
         self.atlas_loading.emit(atlas_name)
-        if self._atlas_thread is None:
+        if self._atlas_loader is None:
             self._start_atlas_load(atlas_name)
 
     def _start_atlas_load(self, atlas_name: str) -> None:
-        thread = QThread(self)
-        loader = _AtlasLoader(atlas_name)
-        loader.moveToThread(thread)
+        loader = _AtlasLoader(atlas_name, self)
+        loader.finished.connect(self._on_atlas_load_finished)
+        self._atlas_loader = loader
+        loader.start()
 
-        thread.started.connect(loader.run)
-        loader.done.connect(self._on_atlas_loaded)
-        loader.error.connect(self._on_atlas_failed)
-        loader.done.connect(thread.quit)
-        loader.error.connect(thread.quit)
-        thread.finished.connect(loader.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(lambda: self._on_atlas_load_finished(atlas_name))
+    def _on_atlas_load_finished(self) -> None:
+        """Hand over the finished load if it is still wanted, else load the wanted atlas.
 
-        self._atlas_thread = thread
-        self._loader = loader  # keep reference alive
-        thread.start()
-
-    def _on_atlas_loaded(self, atlas_name: str, atlas: AtlasVolume) -> None:
-        if atlas_name == self._wanted_atlas:
-            self._atlas = atlas
-            self.atlas_changed.emit()
-
-    def _on_atlas_failed(self, atlas_name: str, message: str) -> None:
-        if atlas_name == self._wanted_atlas:
-            self.atlas_error.emit(message)
-
-    def _on_atlas_load_finished(self, atlas_name: str) -> None:
-        """The loader thread stopped: start the atlas requested meanwhile, if any."""
-        self._atlas_thread = None
-        self._loader = None
-        if self._wanted_atlas not in (None, atlas_name):
+        Deciding only here, once the thread has stopped, means a request made
+        at any moment of a load is honoured: by its result or by the next load.
+        """
+        loader = self._atlas_loader
+        self._atlas_loader = None
+        loader.deleteLater()
+        if loader.atlas_name == self._wanted_atlas:
+            if loader.atlas is not None:
+                self._atlas = loader.atlas
+                self.atlas_changed.emit()
+            else:
+                self.atlas_error.emit(loader.error)
+        elif self._wanted_atlas is not None:
             self._start_atlas_load(self._wanted_atlas)
 
     def shutdown(self) -> None:
@@ -282,7 +272,5 @@ class AppState(QObject):
         request starts after it.
         """
         self._wanted_atlas = None
-        if self._atlas_thread is not None:
-            self._atlas_thread.quit()  # takes effect once the loader's run() returns
-            self._atlas_thread.wait()
-            self._atlas_thread = None
+        if self._atlas_loader is not None:
+            self._atlas_loader.wait()

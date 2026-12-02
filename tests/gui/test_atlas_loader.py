@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 
@@ -23,6 +24,7 @@ class _Loads:
 
         class FakeAtlasVolume:
             def __init__(self, name: str) -> None:
+                assert threading.current_thread() is not threading.main_thread()
                 with loads._lock:
                     loads.started.append(name)
                     loads.running += 1
@@ -103,7 +105,36 @@ def test_shutdown_waits_for_the_running_load_and_starts_no_other(qtbot, state, l
 
     threading.Timer(0.2, loads.event("X").set).start()
     state.shutdown()  # blocks until X's load has finished
+    assert loads.running == 0
 
+    qtbot.wait(100)  # the queued finished slot runs and must not start Y
+    assert loads.started == ["X"]
     assert not state.is_loading_atlas
-    qtbot.wait(100)  # let any queued thread-finished slot run
+
+
+def test_a_failed_load_of_the_wanted_atlas_is_reported(qtbot, state, loads):
+    loads.fail.add("X")
+    loads.event("X").set()
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    assert state.seen == ["loading X", "error X: offline"]
+    assert state.atlas is None
+
+
+def test_a_request_made_while_the_finished_load_is_being_handed_over_is_kept(qtbot, state, loads):
+    # Reopening project A (atlas X) after switching to B (atlas Y), at the moment
+    # X's thread has stopped but its finished slot hasn't run yet.
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: loads.started == ["X"])
+    state.load_atlas("Y")
+    loads.event("X").set()
+    deadline = time.monotonic() + 10
+    while not state._atlas_loader.isFinished():  # no Qt events: the slot stays queued
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    state.load_atlas("X")
+
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+    assert state.seen[-1] == "ready X"
     assert loads.started == ["X"]
