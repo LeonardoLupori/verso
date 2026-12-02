@@ -27,6 +27,16 @@ from verso.engine.project_setup import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_atlas_volumes(monkeypatch):
+    """Creating a project reads atlas metadata only, never the volumes (#66)."""
+
+    def _forbidden(name):
+        raise AssertionError("project creation loaded the atlas volumes")
+
+    monkeypatch.setattr("verso.engine.atlas.AtlasVolume", _forbidden)
+
+
 @pytest.fixture
 def stub_atlas(monkeypatch):
     """Atlas metadata without a BrainGlobe download."""
@@ -191,7 +201,8 @@ def test_create_project_writes_a_complete_project(tmp_path: Path, stub_atlas):
     assert sorted(p.name for p in path.parent.iterdir()) == ["My_brain_verso.json", "thumbnails"]
 
 
-def test_create_project_refuses_a_non_empty_folder(tmp_path: Path, stub_atlas):
+def test_create_project_refuses_a_non_empty_folder(tmp_path: Path, offline_atlas):
+    """Checked before the atlas metadata, so a script isn't kept waiting for nothing."""
     (tmp_path / "p").mkdir()
     (tmp_path / "p" / "keep.txt").write_text("x")
     with pytest.raises(ProjectFolderNotEmptyError):
@@ -203,6 +214,18 @@ def test_create_project_needs_images(tmp_path: Path):
     with pytest.raises(ValueError):
         create_project("p", tmp_path, [], atlas_name="x")
     assert not (tmp_path / "p").exists()
+
+
+def test_create_project_fails_when_an_image_size_cannot_be_read(
+    tmp_path: Path, stub_atlas, monkeypatch
+):
+    """A project without image sizes can't map pixels to the atlas: fail loudly."""
+    monkeypatch.setattr(
+        "verso.engine.project_setup.fill_section_dimensions",
+        lambda sections, folder, scale: [sections[0].id],
+    )
+    with pytest.raises(FileNotFoundError, match=r"a\.tif"):
+        create_project("p", tmp_path, [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)], atlas_name="x")
 
 
 def test_create_project_writes_nothing_when_atlas_is_unavailable(tmp_path: Path, offline_atlas):

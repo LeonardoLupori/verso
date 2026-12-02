@@ -232,11 +232,11 @@ def generate_working_copies(
 # ---------------------------------------------------------------------------
 
 
-def _make_folder(location: str | Path, name: str) -> tuple[Path, Path]:
+def _free_project_paths(location: str | Path, name: str) -> tuple[Path, Path]:
+    """:func:`project_paths`, after checking that the folder can take a new project."""
     folder, project_file = project_paths(location, name)
     if not folder_is_free(folder):
         raise ProjectFolderNotEmptyError(f"A non-empty folder already exists: {folder}")
-    folder.mkdir(parents=True, exist_ok=True)
     return folder, project_file
 
 
@@ -246,10 +246,15 @@ def _finish(
     project_file: Path,
     on_progress: ProgressCallback | None,
 ) -> None:
-    """Shared tail: seed channels, save, working copies, image sizes, save again."""
+    """Shared tail: seed channels, save, working copies, image sizes, save again.
+
+    The project folder is created here, with the project file: everything
+    before this (including the atlas metadata) writes nothing.
+    """
     if not seed_channels(project):
         project.channels = default_channel_specs(["Ch 0"], "")
     project.sort_sections()
+    folder.mkdir(parents=True, exist_ok=True)
     project.save(project_file)
     generate_working_copies(project.sections, project.working_scale, on_progress=on_progress)
     # Image sizes, with the atlas resolution and shape, make the saved project
@@ -298,8 +303,8 @@ def create_project(
     """
     if not images:
         raise ValueError("A project needs at least one section image.")
-    atlas = atlas_ref(atlas_name)  # before writing anything; downloaded on first use
-    folder, project_file = _make_folder(location, name)
+    folder, project_file = _free_project_paths(location, name)
+    atlas = atlas_ref(atlas_name)  # downloaded on first use: may take a while, or fail
 
     entries = sorted(
         ((str(p), int(scene), int(idx)) for p, scene, idx in images),
@@ -367,7 +372,7 @@ def create_project_from_quint(
         AtlasUnavailableError: If the atlas metadata cannot be obtained. Nothing
             has been written then.
     """
-    folder, project_file = project_paths(location, name)
+    folder, project_file = _free_project_paths(location, name)
     project = build_quint_project(
         json_path,
         folder,
@@ -377,7 +382,6 @@ def create_project_from_quint(
         interpolation_axis=interpolation_axis,
     )
     project.name = name
-    project.atlas = atlas_ref(project.atlas.name)  # before writing anything, as in create_project
-    _make_folder(location, name)
+    project.atlas = atlas_ref(project.atlas.name)  # as in create_project
     _finish(project, folder, project_file, on_progress)
     return project, project_file
