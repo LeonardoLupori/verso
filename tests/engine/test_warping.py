@@ -200,13 +200,14 @@ def test_warp_points_atlas_to_section_no_control_points():
     np.testing.assert_array_equal(out, pts)
 
 
-def test_export_and_display_warp_agree():
-    """build_backward_remap on labels must match warp_overlay on RGBA — export ≡ display.
+def test_warp_overlay_moves_rgba_like_a_label_remap():
+    """warp_overlay on an RGBA overlay moves whole pixels, like a nearest label remap.
 
-    This encodes the key invariant broken by the original export bug: the export
-    pipeline used a *forward* Delaunay map (warp_points_atlas_to_section) while
-    the display used a *backward* remap (warp_overlay).  Both paths now use the
-    same build_backward_remap + INTER_NEAREST, so they must agree pixel-for-pixel.
+    The display warps the coloured atlas overlay, not labels: RGBA uses
+    INTER_NEAREST so region colours and alpha are never blended, and the warped
+    overlay is exactly the labels remapped through build_backward_remap. (The
+    image export no longer remaps labels; it samples the atlas through the warp
+    directly, see ``export_images._overlay_labels``.)
     """
     h, w = 100, 150
     # Four quadrant label regions.
@@ -232,9 +233,9 @@ def test_export_and_display_warp_agree():
     src = np.array([[0.25, 0.25]])
     dst = np.array([[0.40, 0.40]])
 
-    # Export path: build_backward_remap + NEAREST directly on the label array.
+    # Reference: build_backward_remap + NEAREST directly on the label array.
     map_x, map_y = build_backward_remap(h, w, src, dst, 1, 1)
-    labels_export = cv2.remap(
+    labels_remapped = cv2.remap(
         labels.astype(np.float32),
         map_x,
         map_y,
@@ -254,7 +255,7 @@ def test_export_and_display_warp_agree():
         mask = np.all(rgba_display[:, :, :3] == np.array(color[:3]), axis=2)
         labels_display[mask] = lbl
 
-    np.testing.assert_array_equal(labels_export, labels_display)
+    np.testing.assert_array_equal(labels_remapped, labels_display)
 
 
 def test_warp_overlay_output_shape_preserved():

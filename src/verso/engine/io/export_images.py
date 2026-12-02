@@ -22,6 +22,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from verso.engine.anchoring import anchoring_to_vectors, make_atlas_sample_grid
 from verso.engine.atlas import AtlasVolume
 from verso.engine.export_rules import (
     ExportRules,
@@ -39,7 +40,7 @@ from verso.engine.io.image_io import (
 )
 from verso.engine.model.project import Project, Section
 from verso.engine.preprocessing import apply_flip, composite_channels
-from verso.engine.warping import build_backward_remap
+from verso.engine.warping import warp_points_section_to_atlas
 
 _log = logging.getLogger(__name__)
 
@@ -204,6 +205,50 @@ def _boundary_mask(compact: np.ndarray, brain: np.ndarray) -> np.ndarray:
     return edges
 
 
+def _overlay_labels(
+    section: Section, atlas: AtlasVolume, anchoring: list[float], w: int, h: int
+) -> np.ndarray:
+    """Atlas region IDs on a ``(h, w)`` grid over the section, warp included.
+
+    Each grid pixel is mapped section → atlas the way quantification maps a
+    pixel (``VersoRegistration.image_to_atlas``): ``i / N`` plane coordinates,
+    the control-point warp, then the anchoring; the atlas is sampled there. So
+    the labels are the atlas's own region IDs and the voxel choice is
+    quantification's. Warping an already-sampled label map instead resamples
+    it: that rounds to a neighbouring voxel, and ``cv2.remap`` (no ``uint32``)
+    needed a float cast that corrupted IDs above 2**24 (#72).
+
+    Raises:
+        ValueError: If the section has control points but no working-resolution
+            size (``resolution_thumbnail_wh``) to place them with.
+    """
+    cps = section.warp.control_points
+    if not cps:
+        grid = make_atlas_sample_grid(anchoring, w, h)
+    else:
+        # Control points are in working-resolution pixels, so they are normalised
+        # by the working size, as in the Warp view and VersoRegistration. The
+        # grid only sets how finely the warp is sampled (#71).
+        work_w, work_h = section.resolution_thumbnail_wh
+        if min(work_w, work_h) <= 0:
+            raise ValueError(
+                f"Section {section.id!r} has no working-resolution size, "
+                "so its control points cannot be placed."
+            )
+        src = np.array([[cp.src_x, cp.src_y] for cp in cps], dtype=np.float64)
+        dst = np.array([[cp.dst_x, cp.dst_y] for cp in cps], dtype=np.float64)
+        cols, rows = np.meshgrid(np.arange(w) / w, np.arange(h) / h)
+        st = np.column_stack([cols.ravel(), rows.ravel()])
+        uv = warp_points_section_to_atlas(st, src, dst, work_w, work_h)
+        o, u, v = anchoring_to_vectors(anchoring)
+        grid = (o + uv[:, :1] * u + uv[:, 1:] * v).reshape(h, w, 3)
+    # sample_labels_at clamps out-of-volume pixels to the nearest edge voxel.
+    # That is background (0) wherever the volume's faces are unlabelled, as in
+    # Allen; image_to_atlas and the GUI zero them explicitly instead.
+    labels, _ = atlas.sample_labels_at(grid)
+    return labels
+
+
 def render_overlay_rgba(
     section: Section,
     atlas: AtlasVolume,
@@ -219,9 +264,10 @@ def render_overlay_rgba(
 ) -> np.ndarray:
     """Render the atlas overlay as a transparent RGBA image at the export size.
 
-    Pipeline: sample atlas labels at base (atlas-voxel) resolution → backward-warp
-    the label map through the Delaunay map → SDF-smooth + upscale to the output
-    size → render region outlines (anti-aliased) or filled Allen-coloured regions.
+    Pipeline: sample atlas labels at base (atlas-voxel) resolution through the
+    anchoring and the control-point warp (:func:`_overlay_labels`) → SDF-smooth +
+    upscale to the output size → render region outlines (anti-aliased) or filled
+    Allen-coloured regions.
 
     The overlay is *not* flipped here. Like the GUI (which flips only the section
     background, never the atlas overlay), the atlas orientation is fully encoded
@@ -253,37 +299,7 @@ def render_overlay_rgba(
 
     base_w = max(1, round(out_w / scale))
     base_h = max(1, round(out_h / scale))
-
-    # Out-of-volume voxels are clipped to label 0 (background); the brain mask
-    # (label > 0) is what excludes them downstream, so in_bounds is not needed.
-    labels, _ = atlas.sample_labels(anchoring, base_w, base_h)
-
-    # Apply the warp using the same backward remap as the display pipeline so the
-    # exported overlay matches what the user sees in the Warp view. Nearest-
-    # neighbour keeps the integer labels exact; the SDF step smooths the resulting
-    # staircase together with the atlas voxel staircase.
-    cps = section.warp.control_points
-    if cps:
-        # Control points are in working-resolution pixels, so they are normalised
-        # by the working size, as in the Warp view and VersoRegistration. The
-        # base grid only sets how finely the warp is sampled (#71).
-        work_w, work_h = section.resolution_thumbnail_wh
-        if min(work_w, work_h) <= 0:
-            raise ValueError(
-                f"Section {section.id!r} has no working-resolution size, "
-                "so its control points cannot be placed."
-            )
-        src = np.array([[cp.src_x, cp.src_y] for cp in cps], dtype=np.float64)
-        dst = np.array([[cp.dst_x, cp.dst_y] for cp in cps], dtype=np.float64)
-        map_x, map_y = build_backward_remap(base_h, base_w, src, dst, work_w, work_h)
-        labels = cv2.remap(
-            labels.astype(np.float32),
-            map_x,
-            map_y,
-            cv2.INTER_NEAREST,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=0,
-        ).astype(np.int32)
+    labels = _overlay_labels(section, atlas, anchoring, base_w, base_h)
 
     sigma = max(0.0, min(smoothing, 100.0)) / 100.0 * _MAX_SMOOTHING_SIGMA
     smooth_ids, _ = _smooth_label_map(labels, out_w, out_h, sigma)

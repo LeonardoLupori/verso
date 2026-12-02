@@ -50,7 +50,7 @@ The warp uses a **backward remap** (needed by `cv2.remap`):
 > barycentric pass builds — those dominated the cost during live drags.
 > It lives in `warping._piecewise_affine`, the single warp evaluator: the
 > point warps (`warp_points_section_to_atlas` / `_atlas_to_section`, used by
-> `VersoRegistration`, quantification and the aligned-stack export) call it
+> `VersoRegistration`, quantification and both image exports) call it
 > too, so the overlay and every point mapping agree at every pixel. Results
 > are not clipped to `[0, 1]`; near the frame edge the warp extrapolates (#88).
 
@@ -102,11 +102,10 @@ exactly inside the frame.
 in**, never the size of the grid being warped: they both normalise the control
 points and set the aspect. The Warp view passes `panel.raw_image`'s shape;
 `VersoRegistration` and the overlay export pass `section.resolution_thumbnail_wh`;
-the aligned-stack export passes the working copy's shape. The output grid
-(`h`, `w` of `build_backward_remap`) can be any size — the display overlay, the
-export's atlas-voxel base grid — and only sets how finely the warp is sampled.
-Passing the output size instead put the exported overlay's warp in the wrong
-place (#71).
+the aligned-stack export passes the working copy's shape. The grid being
+mapped — the display overlay, the export's atlas-voxel base grid — can be any
+size and only sets how finely the warp is sampled. Passing that grid's size
+instead put the exported overlay's warp in the wrong place (#71).
 
 ### Public functions
 
@@ -114,11 +113,11 @@ place (#71).
 |---|---|
 | `warp_overlay(overlay, src_px, dst_px, work_w, work_h)` | Compute the backward remap and apply `cv2.remap`; returns the warped overlay (same shape/dtype). Do **not** pass corner anchors — they are added internally. |
 | `find_atlas_position(s, t, src_px, dst_px, work_w, work_h)` | Given a section-space cursor `(s, t) ∈ [0, 1]`, return the matching atlas-space `(u, v)`. Used by the Warp view to display atlas region labels under the cursor. |
-| `warp_points_section_to_atlas` / `warp_points_atlas_to_section(points_norm, src_px, dst_px, work_w, work_h)` | Batch point mapping in either direction; used by `VersoRegistration`, quantification and the aligned-stack export. |
+| `warp_points_section_to_atlas` / `warp_points_atlas_to_section(points_norm, src_px, dst_px, work_w, work_h)` | Batch point mapping in either direction; used by `VersoRegistration`, quantification and both image exports. |
 
 `build_backward_remap(h, w, src_px, dst_px, work_w, work_h)` produces the
-`(map_x, map_y)` arrays consumed by `warp_overlay` and the overlay export. All
-of these take the working size the same way (see [Triangulation space](#triangulation-space--aspect-ratio-visualign-parity)).
+`(map_x, map_y)` arrays consumed by `warp_overlay`. All of these take the
+working size the same way (see [Triangulation space](#triangulation-space--aspect-ratio-visualign-parity)).
 
 ### Performance budget
 
@@ -160,12 +159,17 @@ Two things keep a CP drag responsive on top of this:
 
 ### Full-resolution export
 
-For exporting the warped overlay at full resolution (non-interactive,
-`engine/io/export_images.py`):
-
-- Sample the atlas at a capped working size (~1000 px on the long side)
-  via `_ATLAS_SAMPLING_LONG_SIDE`, then upscale.
-- `cv2.remap` on a full ~1000 × 1000 image: ~ 10 ms.
+The images-with-overlay export (`engine/io/export_images.py`) does **not**
+remap a sampled overlay. `_overlay_labels` maps every pixel of an atlas-voxel
+base grid (`round(out / scale)`) section → atlas the way quantification does
+(`warp_points_section_to_atlas`, then the anchoring) and samples the atlas
+there with `sample_labels_at`; SDF smoothing then upscales the labels to the
+export size. So the region IDs are the atlas's own and the voxel choice is
+exactly quantification's. Remapping an already-sampled label map instead
+rounds to a neighbouring voxel (about 8% of brain pixels on a real Allen
+slice), and `cv2.remap`, which has no `uint32`, needed a float cast that
+corrupted Allen IDs above 2²⁴ (#72). Sampling and warping the base grid take
+~60 ms for a 456 × 320 grid with 25 control points.
 
 ### GUI integration
 

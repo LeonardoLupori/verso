@@ -7,40 +7,41 @@ import numpy as np
 import pytest
 from scipy import ndimage
 
-from fakes import CORONAL_25UM, make_section
+from fakes import fake_atlas, make_section
+from verso.engine.atlas import AtlasVolume
 from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io import export_images
 from verso.engine.io.export_images import (
     ExportOptions,
+    _overlay_labels,
     _smooth_label_map,
     export_images_with_overlay,
     render_overlay_rgba,
 )
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import Section
+from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.registration import VersoRegistration
+
+# Coronal plane of the fake atlases: (DV, LR) voxels, spanned exactly by _PLANE,
+# so section (s, t) samples voxel (LR, DV) = (s * _LR, t * _DV).
+_DV, _LR = 30, 40
+_PLANE = [0.0, 1.0, 0.0, float(_LR), 0.0, 0.0, 0.0, 0.0, float(_DV)]
+_PALETTE = {0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0), 3: (0, 0, 255)}
 
 
-class _StubAtlas:
-    """Minimal atlas stand-in exposing ``sample_labels`` + ``colorize_labels``.
+def _atlas(plane_labels: np.ndarray, colors: dict = _PALETTE) -> AtlasVolume:
+    """Fake atlas whose coronal planes all carry ``plane_labels`` ``(DV, LR)``."""
+    annotation = np.broadcast_to(plane_labels, (2, *plane_labels.shape)).copy()
+    return fake_atlas(annotation, color_dict=colors)
 
-    Returns a deterministic, asymmetric label map at the requested resolution
-    (ignoring the anchoring) so that any spurious horizontal/vertical mirror in
-    the overlay pipeline would change the rendered output.
-    """
 
-    def sample_labels(self, anchoring, out_w, out_h):
-        labels = np.zeros((out_h, out_w), dtype=np.int32)
-        labels[: out_h // 2, : out_w // 3] = 1  # tall block, left
-        labels[: out_h // 4, out_w // 2 :] = 2  # short block, top-right
-        labels[out_h // 2 :, : out_w // 4] = 3  # block, bottom-left
-        in_bounds = np.ones((out_h, out_w), dtype=bool)
-        return labels, in_bounds
-
-    def colorize_labels(self, labels):
-        palette = {0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0), 3: (0, 0, 255)}
-        unique, inverse = np.unique(labels, return_inverse=True)
-        colors = np.array([palette.get(int(u), (128, 128, 128)) for u in unique], dtype=np.uint8)
-        return colors[inverse].reshape(*labels.shape, 3)
+def _blocks_atlas() -> AtlasVolume:
+    """Asymmetric regions, so a spurious mirror in the pipeline changes the output."""
+    labels = np.zeros((_DV, _LR), dtype=np.uint32)
+    labels[: _DV // 2, : _LR // 3] = 1  # tall block, left
+    labels[: _DV // 4, _LR // 2 :] = 2  # short block, top-right
+    labels[_DV // 2 :, : _LR // 4] = 3  # block, bottom-left
+    return _atlas(labels)
 
 
 def _make_section(*, flip_h: bool = False, flip_v: bool = False) -> Section:
@@ -50,14 +51,14 @@ def _make_section(*, flip_h: bool = False, flip_v: bool = False) -> Section:
         thumbnail_path="thumb.png",
         flip_h=flip_h,
         flip_v=flip_v,
-        plane=CORONAL_25UM,
+        plane=_PLANE,
         cps=[ControlPoint(60.0, 45.0, 110.0, 67.5)],
         work=(200, 150),
     )
 
 
 def _render(section: Section, **kw) -> np.ndarray:
-    return render_overlay_rgba(section, _StubAtlas(), out_w=200, out_h=150, thickness=1, **kw)
+    return render_overlay_rgba(section, _blocks_atlas(), out_w=200, out_h=150, thickness=1, **kw)
 
 
 # --- Flip invariance ---------------------------------------------------------
@@ -95,13 +96,11 @@ def test_overlay_export_invariant_to_both_flips():
 # --- Warp placement ----------------------------------------------------------
 
 
-class _SplitAtlas(_StubAtlas):
+def _split_atlas() -> AtlasVolume:
     """Label 1 on the left half of the atlas plane, label 2 on the right half."""
-
-    def sample_labels(self, anchoring, out_w, out_h):
-        labels = np.full((out_h, out_w), 2, dtype=np.int32)
-        labels[:, : out_w // 2] = 1
-        return labels, np.ones((out_h, out_w), dtype=bool)
+    labels = np.full((_DV, _LR), 2, dtype=np.uint32)
+    labels[:, : _LR // 2] = 1
+    return _atlas(labels)
 
 
 @pytest.mark.parametrize("out_size", [(200, 150), (800, 600)])
@@ -115,11 +114,9 @@ def test_overlay_export_places_warp_by_working_size(out_size):
     (#71) moves the control point to a different spot for every size.
     """
     out_w, out_h = out_size
-    section = make_section(
-        plane=CORONAL_25UM, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)], work=(100, 75)
-    )
+    section = make_section(plane=_PLANE, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)], work=(100, 75))
     rgba = render_overlay_rgba(
-        section, _SplitAtlas(), out_w, out_h, scale=4.0, smoothing=0.0, overlay_style="filled"
+        section, _split_atlas(), out_w, out_h, scale=4.0, smoothing=0.0, overlay_style="filled"
     )
     middle_row = rgba[out_h // 2, :, :3]
     boundary = int(np.argmax((middle_row == (0, 255, 0)).all(axis=1)))  # first label-2 pixel
@@ -128,9 +125,68 @@ def test_overlay_export_places_warp_by_working_size(out_size):
 
 def test_overlay_export_rejects_control_points_without_working_size():
     """Without a working size the control points cannot be placed: fail, don't guess."""
-    section = make_section(plane=CORONAL_25UM, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)])
+    section = make_section(plane=_PLANE, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)])
     with pytest.raises(ValueError, match="working-resolution size"):
-        render_overlay_rgba(section, _SplitAtlas(), 200, 150)
+        render_overlay_rgba(section, _split_atlas(), 200, 150)
+
+
+# --- Region IDs --------------------------------------------------------------
+
+
+def test_overlay_export_keeps_large_region_ids():
+    """Warped sections keep Allen region IDs above 2**24 exact (#72).
+
+    VISa, VISa1 and VISrl4 are real Allen IDs. A float32 cast rounds them to
+    multiples of 32: VISa and VISa1 merge into one non-existent ID and VISrl4
+    becomes VISrl6b, so the filled overlay turned grey (and outlines lost the
+    VISa|VISa1 boundary) as soon as a section had a control point.
+    """
+    visa, visa1, visrl4 = 312782546, 312782550, 312782612
+    labels = np.zeros((_DV, _LR), dtype=np.uint32)  # BrainGlobe's annotation dtype
+    labels[5:25, 5:15] = visa
+    labels[5:25, 15:25] = visa1
+    labels[5:25, 25:35] = visrl4
+    colors = {0: (0, 0, 0), visa: (255, 0, 0), visa1: (0, 255, 0), visrl4: (0, 0, 255)}
+    section = make_section(plane=_PLANE, cps=[ControlPoint(50.0, 37.5, 56.0, 40.0)], work=(100, 75))
+    rgba = render_overlay_rgba(
+        section, _atlas(labels, colors), 200, 150, smoothing=0.0, overlay_style="filled"
+    )
+    painted = {tuple(int(c) for c in px) for px in rgba[rgba[..., 3] > 0][:, :3]}
+    assert painted == {(255, 0, 0), (0, 255, 0), (0, 0, 255)}
+
+
+def test_overlay_labels_match_quantification():
+    """The overlay's warped label map is the one quantification computes.
+
+    With the working size equal to the sampling grid, ``image_to_atlas`` at
+    working resolution maps exactly the overlay's pixels. Every voxel has its
+    own label, so picking a neighbouring voxel anywhere (as resampling an
+    already-sampled label map with ``cv2.remap`` did) fails the test. The plane
+    sits inside the volume so no pixel maps outside it.
+    """
+    dv, lr = 50, 60
+    annotation = np.broadcast_to(
+        1 + np.arange(dv * lr, dtype=np.uint32).reshape(dv, lr), (2, dv, lr)
+    ).copy()
+    atlas = fake_atlas(annotation)
+    plane = [10.0, 1.0, 10.0, 40.0, 0.0, 3.0, 0.0, 0.0, 30.0]  # oblique, inside the volume
+    w, h = 80, 60
+    cps = [
+        ControlPoint(40.0, 30.0, 44.0, 27.0),
+        ControlPoint(20.0, 45.0, 17.0, 47.0),
+        ControlPoint(60.0, 15.0, 62.0, 18.0),
+    ]
+    section = make_section(plane=plane, cps=cps, work=(w, h), full=(10 * w, 10 * h))
+    project = Project(
+        name="p",
+        atlas=AtlasRef(name="fake", resolution_um=25.0, shape=annotation.shape),
+        sections=[section],
+    )
+    reg = VersoRegistration.from_project(project)
+    reg._atlas_volume = atlas
+
+    expected = reg.image_to_atlas(section.id, kind="annotation", space="working")
+    np.testing.assert_array_equal(_overlay_labels(section, atlas, plane, w, h), expected)
 
 
 # --- Filled-regions mode -----------------------------------------------------
@@ -252,7 +308,7 @@ def test_overlay_export_follows_rules_and_collects_errors(monkeypatch, tmp_path)
     project = SimpleNamespace(export_rules=ExportRules(no_alignment="skip"))
 
     run = export_images_with_overlay(
-        _driver_sections(), project, _StubAtlas(), ExportOptions(), tmp_path
+        _driver_sections(), project, _blocks_atlas(), ExportOptions(), tmp_path
     )
 
     assert [p.name for p in run.written] == ["s1.png"]
@@ -266,6 +322,6 @@ def test_overlay_export_stops_before_writing_anything(tmp_path):
     project = SimpleNamespace(export_rules=ExportRules())
     with pytest.raises(ExportStopped, match=r"no saved alignment:\n  guess\.tif"):
         export_images_with_overlay(
-            _driver_sections(), project, _StubAtlas(), ExportOptions(), tmp_path
+            _driver_sections(), project, _blocks_atlas(), ExportOptions(), tmp_path
         )
     assert list(tmp_path.iterdir()) == []
