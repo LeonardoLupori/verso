@@ -103,6 +103,8 @@ def build_menus(window: MainWindow) -> None:
     preprocess_menu.addAction(window._act_clear_all_slice_masks)
 
     align_menu = require(batch_menu.addMenu("&Align"))
+    # Show why a greyed-out action is unavailable (QMenu hides tooltips by default).
+    align_menu.setToolTipsVisible(True)
     window._act_deepslice = QAction("Run &DeepSlice", window)
     window._act_deepslice.setEnabled(False)
     window._act_deepslice.triggered.connect(window._jobs.run_deepslice)

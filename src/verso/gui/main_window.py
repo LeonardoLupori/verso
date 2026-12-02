@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.atlas import orientation_labels
+from verso.engine.deepslice import deepslice_unsupported_reason
 from verso.engine.model.alignment import AlignmentStatus
 from verso.gui import menus, window_builder
 from verso.gui.controllers.annotation_controller import AnnotationController
@@ -708,13 +709,10 @@ class MainWindow(QMainWindow):
         project = self._state.project
         has_sections = project is not None and bool(project.sections)
         atlas_ready = has_sections and self._state.atlas is not None
-        # DeepSlice is trained on coronal sections only.
-        is_coronal = project is not None and project.interpolation_axis == "AP"
-        self._act_deepslice.setEnabled(atlas_ready and is_coronal and not running)
-        if project is not None and not is_coronal:
-            self._act_deepslice.setToolTip("DeepSlice supports coronal projects only.")
-        else:
-            self._act_deepslice.setToolTip("")
+        # Coronal projects on a CCFv3 atlas only; the engine says why not.
+        reason = deepslice_unsupported_reason(project) if project is not None else None
+        self._act_deepslice.setEnabled(atlas_ready and reason is None and not running)
+        self._act_deepslice.setToolTip(reason or "")
         self._act_deepslice.setText("DeepSlice running…" if running else "Run &DeepSlice")
         self._act_default_proposal.setEnabled(atlas_ready and not running)
         self._act_clear_all_alignments.setEnabled(atlas_ready and not running)

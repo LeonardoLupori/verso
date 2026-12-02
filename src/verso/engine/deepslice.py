@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from verso.engine.anchoring import is_valid_plane
-from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE
+from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE, supported_atlas
 from verso.engine.frames import flip_array
 from verso.engine.model.project import Project, Section
 
@@ -38,13 +38,14 @@ _log = logging.getLogger(__name__)
 # a no-op.
 _DEEPSLICE_INPUT_SIDE = 299
 
-# DeepSlice's mouse model always predicts in the Allen CCFv3 25 µm voxel grid,
-# regardless of which atlas the VERSO project targets.  This is the reference
-# volume shape (AP, DV, LR) those anchoring coordinates live in; on apply they
-# are rescaled from it into the project atlas's own grid (see
-# :func:`_rescale_anchoring_between_atlases`).  Skipping that rescale placed a
-# 25 µm plane straight into e.g. a 10 µm project, landing it at the wrong depth
-# and 2.5× too small.
+# The DeepSlice model VERSO runs, and the voxel grid ``(AP, DV, LR)`` its
+# anchorings live in: the mouse model always predicts on the Allen CCFv3 25 µm
+# grid. On apply they are rescaled from it into the project atlas's own grid
+# (see :func:`_rescale_anchoring_between_atlases`), which is valid for any atlas
+# in CCFv3 space (``ccf_space`` in the atlas registry), at any resolution.
+# Skipping that rescale placed a 25 µm plane straight into e.g. a 10 µm project,
+# landing it at the wrong depth and 2.5× too small.
+_DEEPSLICE_MODEL = "mouse"
 _DEEPSLICE_REFERENCE_SHAPE: tuple[int, int, int] = ALLEN_MOUSE_25UM_SHAPE
 
 
@@ -52,7 +53,6 @@ _DEEPSLICE_REFERENCE_SHAPE: tuple[int, int, int] = ALLEN_MOUSE_25UM_SHAPE
 class DeepSliceOptions:
     """Options passed to the DeepSlice runner."""
 
-    species: str = "mouse"
     ensemble: bool = True
     section_numbers: bool = True
     propagate_angles: bool = True
@@ -98,6 +98,27 @@ class DeepSliceError(RuntimeError):
     """Raised when the optional DeepSlice runner cannot produce suggestions."""
 
 
+def deepslice_unsupported_reason(project: Project) -> str | None:
+    """Why DeepSlice cannot run on ``project``, or None if it can.
+
+    DeepSlice is trained on coronal sections, and its mouse model predicts in
+    Allen CCFv3 space, so the project must be coronal and its atlas in CCFv3
+    space.
+
+    Args:
+        project: The project DeepSlice would run on.
+
+    Raises:
+        UnsupportedAtlasError: If VERSO does not support the project's atlas.
+    """
+    if project.interpolation_axis != "AP":
+        return "DeepSlice supports coronal projects only."
+    atlas = supported_atlas(project.atlas.name)
+    if not atlas.ccf_space:
+        return f"DeepSlice predicts in Allen mouse CCFv3 space; {atlas.label} is not."
+    return None
+
+
 def run_deepslice_suggestions(
     project: Project,
     options: DeepSliceOptions | None = None,
@@ -110,14 +131,21 @@ def run_deepslice_suggestions(
 
     The input project is not modified.  Call
     :func:`apply_deepslice_suggestions` only after this function succeeds.
+
+    Raises:
+        DeepSliceError: If DeepSlice cannot run on the project (see
+            :func:`deepslice_unsupported_reason`) or the run fails.
     """
+    reason = deepslice_unsupported_reason(project)
+    if reason is not None:
+        raise DeepSliceError(reason)
     opts = options or DeepSliceOptions()
     run_id = uuid.uuid4().hex
     executable = sys.executable
     _log.info(
-        "Running DeepSlice on %d section(s) (species=%s, reverse=%s)",
+        "Running DeepSlice on %d section(s) (model=%s, reverse=%s)",
         len(project.sections),
-        opts.species,
+        _DEEPSLICE_MODEL,
         opts.reverse_section_order,
     )
 
@@ -145,7 +173,7 @@ def run_deepslice_suggestions(
         payload = {
             "folder": str(input_dir),
             "output_base": str(output_base),
-            "species": opts.species,
+            "species": _DEEPSLICE_MODEL,
             "ensemble": opts.ensemble,
             "section_numbers": opts.section_numbers,
             "propagate_angles": opts.propagate_angles,
@@ -185,20 +213,9 @@ def run_deepslice_suggestions(
         )
 
 
-def apply_deepslice_suggestions(project: Project, result: DeepSliceRunResult) -> set[str]:
-    """Apply DeepSlice suggestions to matching project sections.
-
-    Matching prefers copied filename stem, then serial number.  Matching
-    sections become editable ``IN_PROGRESS`` alignments. Returns the ids of the
-    sections whose alignment was set.
-    """
-    return apply_deepslice_suggestions_with_atlas(project, result, atlas_shape=None)
-
-
-def apply_deepslice_suggestions_with_atlas(
+def apply_deepslice_suggestions(
     project: Project,
     result: DeepSliceRunResult,
-    atlas_shape: tuple[int, int, int] | None,
     reverse_axis: bool = False,
 ) -> set[str]:
     """Apply DeepSlice suggestions to project sections.
@@ -208,10 +225,9 @@ def apply_deepslice_suggestions_with_atlas(
     (:data:`_DEEPSLICE_REFERENCE_SHAPE`).  Two steps convert each to the
     BrainGlobe convention VERSO uses internally at the project atlas's own
     resolution: first :func:`_rescale_anchoring_between_atlases` scales the
-    voxel coordinates from the 25 µm grid into *atlas_shape*, then
-    ``_to_quicknii_convention`` (self-inverse) mirrors the AP/DV axes.  Pass
-    *atlas_shape* as ``(AP, DV, LR)`` voxel dimensions; if ``None`` neither step
-    is applied.
+    voxel coordinates from the 25 µm grid into the project atlas's shape (from
+    the atlas registry), then ``_to_quicknii_convention`` (self-inverse)
+    mirrors the AP/DV axes.
 
     DeepSlice ≥1.2.7 auto-detects the indexing direction from image content
     (``enforce_section_ordering``), so the staged-filename ``_s{nr}`` reflection
@@ -227,11 +243,22 @@ def apply_deepslice_suggestions_with_atlas(
     standard series-interpolation fills the bad sections from their
     neighbours — far more reliable than trusting a network output the user
     already marked as untrustworthy.
+
+    Args:
+        project: The project whose sections receive the proposals, in place.
+        result: The output of :func:`run_deepslice_suggestions`.
+        reverse_axis: The section-order choice of the run, which sets the AP
+            direction the series is oriented to.
+
+    Returns:
+        The ids of the sections given a proposal: matched suggestions and
+        interpolated bad sections.
     """
     import re
 
     from verso.engine.io.quint_io import _to_quicknii_convention
 
+    atlas_shape = supported_atlas(project.atlas.name).shape
     by_stem = {Path(s.thumbnail_path or s.original_path).stem: s for s in project.sections}
     by_original_stem = {Path(s.original_path).stem: s for s in project.sections}
     by_slice_index = {s.slice_index: s for s in project.sections}
@@ -261,25 +288,21 @@ def apply_deepslice_suggestions_with_atlas(
             # User flagged this section as bad — drop DeepSlice's prediction
             # and let the interpolation pass below fill it in.
             continue
-        raw = list(suggestion.anchoring)
-        if atlas_shape is not None:
-            scaled = _rescale_anchoring_between_atlases(
-                raw, _DEEPSLICE_REFERENCE_SHAPE, atlas_shape
-            )
-            anchoring = _to_quicknii_convention(scaled, atlas_shape)
-        else:
-            anchoring = raw
+        scaled = _rescale_anchoring_between_atlases(
+            list(suggestion.anchoring), _DEEPSLICE_REFERENCE_SHAPE, atlas_shape
+        )
+        anchoring = _to_quicknii_convention(scaled, atlas_shape)
         section.alignment.set_auto_proposal(anchoring, source="deepslice")
         section.warp.reset()
         applied_section_ids.add(section.id)
 
-    if atlas_shape is not None and applied_section_ids:
+    if applied_section_ids:
         # Re-orient the series to VERSO's convention *before* the bad sections
         # are interpolated, so they fill from correctly-oriented neighbours.
         _orient_series_to_convention(project, applied_section_ids, reverse_axis)
 
     filled_ids: set[str] = set()
-    if atlas_shape is not None and bad_ids and applied_section_ids:
+    if bad_ids and applied_section_ids:
         filled_ids = _interpolate_bad_sections(project, atlas_shape, applied_section_ids, bad_ids)
 
     return applied_section_ids | filled_ids
@@ -640,12 +663,9 @@ def _find_deepslice_json(tmp_dir: Path, output_base: Path) -> Path:
 def _load_suggestions(path: Path) -> list[DeepSliceSectionSuggestion]:
     """Read raw QuickNII-convention anchorings from the DeepSlice output JSON.
 
-    Values are returned as-is (QuickNII convention).  Conversion to the
-    BrainGlobe convention used by VERSO happens in
-    :func:`apply_deepslice_suggestions_with_atlas` once the atlas shape is
-    known.  Reading directly from the JSON avoids the ``load_quicknii`` atlas-
-    name lookup which silently skips conversion for DeepSlice target strings
-    like ``"ABA_Mouse_CCFv3_2017_25um.cutlas"``.
+    Values are returned as-is (QuickNII convention, on DeepSlice's 25 µm grid).
+    :func:`apply_deepslice_suggestions` rescales them into the project atlas and
+    converts them to the BrainGlobe convention used by VERSO.
     """
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw_sections = raw.get("slices") or raw.get("sections", [])
