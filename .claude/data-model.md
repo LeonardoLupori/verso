@@ -43,9 +43,9 @@ In practice `thumbnails/` always exists once a project is successfully created:
 both the New Project and Import QUINT dialogs call `engine/project_setup.py`
 (`create_project` / `create_project_from_quint`), which runs
 `generate_working_copies`, and the
-`populate_metadata` pass that follows regenerates any thumbnail still missing
-(including when the user hit Skip) because it needs `resolution_thumbnail_wh`.
-Skip therefore only forgoes the progress dialog, not the work. Missing thumbnails
+`fill_section_dimensions` pass that follows regenerates any thumbnail still
+missing because it needs `resolution_thumbnail_wh` (so Add images' Skip only
+forgoes the progress dialog, not the work). Missing thumbnails
 are never fatal regardless — every consumer goes through `ensure_working_copy`,
 which regenerates from the original on demand.
 
@@ -110,10 +110,12 @@ older or foreign project files are not guaranteed to load. When the schema chang
 to recreate projects rather than migrate them. The field is kept so that, once versioning
 does matter, a missing `version` unambiguously means "pre-1.0".
 
-Derived metadata (per-section pixel dimensions, atlas `resolution_um`/`shape`) is populated
-once at project creation by `populate_metadata` (`engine/io/project_metadata.py`), which
-reads the image files and the `AtlasVolume`, so the saved file is self-contained. Atlas
-download requires internet the first time an atlas is used; creation fails loudly otherwise.
+Derived metadata is filled at project creation (`engine/io/project_metadata.py`), so
+the saved file is self-contained: the atlas `resolution_um`/`shape` by `atlas_ref`,
+before anything is written, from the atlas's BrainGlobe manifest (its volumes are not
+downloaded); the per-section pixel dimensions by `fill_section_dimensions`, from the image
+files. Reading the manifest needs internet the first time an atlas is used; creation then
+fails loudly, leaving no folder behind.
 
 ### `ChannelSpec`
 

@@ -370,7 +370,7 @@ Each opens a modal dialog (`gui/dialogs/quantify_dialog.py`):
 On **Run**: the export rules are checked first (`check_sections`); if they stop
 the run, a prompt gives the counts per reason and offers **Change rules…** (then
 re-checks) or **Show sections** (selects them in the Overview). Otherwise the run
-goes to a background `QuantifyWorker`; unreachable originals abort with a list.
+goes to a background `FunctionWorker`; unreachable originals abort with a list.
 The completion dialog links the output folder and names any fallbacks applied.
 
 ---
@@ -394,7 +394,7 @@ under `tests/engine/` (`test_region_map`, `test_intensity`, `test_area`,
 
 **Modify**: `engine/__init__.py`, `engine/io/image_io.py` (raw loader),
 `engine/atlas.py` (region metadata accessor), `gui/menus.py`,
-`gui/jobs.py` (QuantifyWorker), `gui/controllers/export_controller.py` (dialog
+`gui/jobs.py` (FunctionWorker), `gui/controllers/export_controller.py` (dialog
 wiring + worker), `.claude/data-model.md`, `CLAUDE.md`.
 
 ---
