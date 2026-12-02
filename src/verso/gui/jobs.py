@@ -356,7 +356,8 @@ class BackgroundJob[W: JobWorker]:
             dialog.setMaximum(total)
         dialog.setValue(min(done, total))
         if total == 1 and self._message:
-            # Single-section run: naming the section adds nothing over the message.
+            # Single-section run: naming the section adds nothing over the
+            # message. Without a message, the name is the whole label.
             return
         # The bar itself carries "how far along"; the label only names the
         # section currently being worked on.

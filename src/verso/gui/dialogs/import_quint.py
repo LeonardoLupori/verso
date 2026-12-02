@@ -619,7 +619,6 @@ class ImportQuintDialog(ProjectCreationDialog):
             ),
             title="Import",
             error_title="Could not import",
-            folder=folder_path,
         )
 
     def _confirm_aspect_ratios(self, original_paths: dict[int, Path] | None) -> bool:

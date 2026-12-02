@@ -143,12 +143,11 @@ class _SliceIndexDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-def show_creation_error(parent: QWidget, title: str, folder: Path, exc: Exception) -> None:
+def show_creation_error(parent: QWidget, title: str, exc: Exception) -> None:
     """Explain why :func:`create_project` (or its QuickNII variant) failed.
 
-    The worker that ran the creation has already logged the traceback.
+    The worker that ran the creation has already logged it with its traceback.
     """
-    _log.error("%s: %s (%s)", title, folder, exc)
     if isinstance(exc, AtlasUnavailableError):
         QMessageBox.critical(
             parent,
@@ -189,7 +188,6 @@ class ProjectCreationDialog(QDialog):
         *,
         title: str,
         error_title: str,
-        folder: Path,
     ) -> None:
         """Run ``create`` in a worker thread and accept the dialog once it succeeds.
 
@@ -210,7 +208,7 @@ class ProjectCreationDialog(QDialog):
         self._job.start(
             on_done=self._on_created,
             on_finished=self._on_creation_finished,
-            on_error=lambda exc: show_creation_error(self, error_title, folder, exc),
+            on_error=lambda exc: show_creation_error(self, error_title, exc),
         )
 
     def _on_created(self, result: tuple[Project, Path]) -> None:
@@ -573,5 +571,4 @@ class NewProjectDialog(ProjectCreationDialog):
             ),
             title="New Project",
             error_title="Could not create project",
-            folder=folder_path,
         )
