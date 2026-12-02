@@ -435,6 +435,7 @@ class ExportController:
     def _quantify(self, kind: str) -> None:
         from verso.engine import quantify_area, quantify_dots, quantify_intensity
         from verso.engine.quantification import QUANTIFY_USES
+        from verso.engine.quantification.aggregate import region_grouping_unsupported_reason
         from verso.gui.dialogs.quantify_dialog import QuantifyDialog
 
         preflight = self._export_preflight()
@@ -461,6 +462,7 @@ class ExportController:
             channel_names=[c.name for c in project.channels],
             annotation_titles=titles,
             rules_summary=self._rules_summary(project, QUANTIFY_USES),
+            grouping_unsupported_reason=region_grouping_unsupported_reason(project.atlas.name),
             parent=self._window,
         )
         if dlg.exec() != dlg.DialogCode.Accepted:

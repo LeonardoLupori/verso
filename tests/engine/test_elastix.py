@@ -19,7 +19,7 @@ import numpy as np
 from verso.engine import elastix
 from verso.engine.elastix import (
     anchor_source_points,
-    is_supported_atlas,
+    auto_cp_unsupported_reason,
     load_anchor_lines,
 )
 from verso.engine.model.alignment import Alignment, ControlPoint
@@ -74,11 +74,14 @@ def test_project_elastix_params_round_trip():
 # ---------------------------------------------------------------------------
 
 
-def test_is_supported_atlas():
-    assert is_supported_atlas("allen_mouse_25um")
-    assert is_supported_atlas("allen_mouse_10um")
-    assert not is_supported_atlas("kim_mouse_25um")
-    assert not is_supported_atlas("allen_human_500um")
+def test_auto_cp_available_on_ccf_atlases():
+    assert auto_cp_unsupported_reason("allen_mouse_25um") is None
+    assert auto_cp_unsupported_reason("allen_mouse_10um") is None
+
+
+def test_auto_cp_unavailable_outside_ccf_space(atlas_without_capabilities):
+    reason = auto_cp_unsupported_reason(atlas_without_capabilities.name)
+    assert reason is not None and "CCFv3" in reason
 
 
 # ---------------------------------------------------------------------------

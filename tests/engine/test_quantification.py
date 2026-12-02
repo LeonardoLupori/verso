@@ -141,7 +141,7 @@ def _make_project(
 
     project = Project(
         name="t",
-        atlas=AtlasRef(name="fake", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
+        atlas=AtlasRef(name="allen_mouse_25um", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
         sections=sections,
         channels=[ChannelSpec(name=f"C{c}") for c in range(n_channels)],
         working_scale=work_w / full_w,
@@ -435,6 +435,22 @@ def test_intensity_aggregate_levels(tmp_path):
     )
     assert "regions_mid" in res
     assert "regions_coarse" in res
+
+
+def test_grouping_refused_without_allen_terminology_before_loading_the_atlas(
+    tmp_path, monkeypatch, atlas_without_capabilities
+):
+    project, pdir, _atlas = _make_project(tmp_path)
+    project.atlas = AtlasRef(name=atlas_without_capabilities.name)
+    monkeypatch.setattr(
+        "verso.engine.atlas.AtlasVolume", lambda name: pytest.fail("loaded the atlas")
+    )
+    with pytest.raises(QuantificationError, match="Allen structure hierarchy"):
+        quantify_intensity(project, project_dir=pdir, options=QuantifyOptions(aggregate=("mid",)))
+    with pytest.raises(QuantificationError, match="Allen structure hierarchy"):
+        quantify_dots(
+            project, "pts", project_dir=pdir, options=QuantifyOptions(aggregate=("coarse",))
+        )
 
 
 def test_intensity_hemisphere_split_conserves_and_labels(tmp_path):

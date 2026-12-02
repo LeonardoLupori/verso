@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from verso.engine.constants import supported_atlas
 from verso.engine.quantification.tables import channel_column
 
 if TYPE_CHECKING:
@@ -25,6 +26,28 @@ _log = logging.getLogger(__name__)
 
 #: Aggregation level names, coarsest last.
 LEVELS = ("mid", "coarse")
+
+
+def region_grouping_unsupported_reason(atlas_name: str) -> str | None:
+    """Why regions of ``atlas_name`` can't be grouped above the finest level, or None.
+
+    The finest level reports the atlas's own region IDs and works on any atlas.
+    Every coarser level (:data:`LEVELS`) walks the Allen structure hierarchy to
+    Allen structure-set members, so it needs an atlas with Allen terminology.
+
+    Args:
+        atlas_name: BrainGlobe atlas name of the project.
+
+    Raises:
+        UnsupportedAtlasError: If VERSO does not support the atlas.
+    """
+    atlas = supported_atlas(atlas_name)
+    if not atlas.allen_terminology:
+        return (
+            "Grouping regions to the mid/coarse ontology needs an atlas with the Allen "
+            f"structure hierarchy; {atlas.label} does not have it."
+        )
+    return None
 
 
 def load_region_sets() -> dict[str, dict]:

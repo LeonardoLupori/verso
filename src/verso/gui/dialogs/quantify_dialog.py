@@ -39,6 +39,7 @@ class QuantifyDialog(QDialog):
         channel_names: list[str],
         annotation_titles: list[str] | None = None,
         rules_summary: QWidget | None = None,
+        grouping_unsupported_reason: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -84,6 +85,10 @@ class QuantifyDialog(QDialog):
         out_layout.addWidget(self._cb_hemispheres)
         out_layout.addWidget(self._cb_mid)
         out_layout.addWidget(self._cb_coarse)
+        if grouping_unsupported_reason is not None:
+            for cb in (self._cb_mid, self._cb_coarse):
+                cb.setEnabled(False)
+                cb.setToolTip(grouping_unsupported_reason)
         out_layout.addWidget(
             self._hint("CSV files are written under the project's exports/ folder.")
         )

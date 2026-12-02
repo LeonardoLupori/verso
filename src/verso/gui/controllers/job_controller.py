@@ -82,7 +82,7 @@ class JobController:
 
     def warm_elastix_if_supported(self) -> None:
         """Spawn + warm the elastix child process so the first run isn't cold."""
-        if self.is_auto_cp_atlas():
+        if self.auto_cp_unsupported_reason() is None:
             self._elastix_worker.start()
 
     def shutdown(self) -> None:
@@ -383,11 +383,14 @@ class JobController:
     # Automatic (elastix) control points
     # ------------------------------------------------------------------
 
-    def is_auto_cp_atlas(self) -> bool:
-        from verso.engine.elastix import is_supported_atlas
+    def auto_cp_unsupported_reason(self) -> str | None:
+        """Why automatic control points are unavailable now, or None if they can run."""
+        from verso.engine.elastix import auto_cp_unsupported_reason
 
         project = self._state.project
-        return project is not None and is_supported_atlas(project.atlas.name)
+        if project is None:
+            return "No project is open."
+        return auto_cp_unsupported_reason(project.atlas.name)
 
     def _resolve_elastix_params(self) -> ElastixParams:
         project = self._state.project
@@ -479,13 +482,10 @@ class JobController:
 
     def _check_auto_cp_atlas(self) -> bool:
         """Return True if the atlas supports auto control points, else explain why not."""
-        if self.is_auto_cp_atlas():
+        reason = self.auto_cp_unsupported_reason()
+        if reason is None:
             return True
-        QMessageBox.information(
-            self._window,
-            "Atlas not supported",
-            "Automatic control points are only available for Allen mouse atlases.",
-        )
+        QMessageBox.information(self._window, "Atlas not supported", reason)
         return False
 
     def _run_auto_cp(self, sections: list, message: str, on_done) -> None:
