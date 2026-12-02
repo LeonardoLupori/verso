@@ -151,7 +151,8 @@ class AtlasVolume:
     def __init__(self, atlas_name: str) -> None:
         from brainglobe_atlasapi import BrainGlobeAtlas
 
-        # First use of an atlas downloads it (hundreds of MB) — can take a while.
+        # First use of an atlas downloads it (~40 MB for allen_mouse_25um) — can
+        # take a while.
         _log.info("Loading atlas %r (downloads on first use)", atlas_name)
         self._bg = BrainGlobeAtlas(atlas_name, check_latest=False)
         self.atlas_name = atlas_name
