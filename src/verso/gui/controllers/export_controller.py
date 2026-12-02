@@ -33,7 +33,7 @@ class ExportController:
     def __init__(self, window: MainWindow) -> None:
         self._window = window
         self._state = window._state
-        self._quant_job = None  # type: ignore[var-annotated]  # BackgroundJob[QuantifyWorker]
+        self._quant_job = None  # type: ignore[var-annotated]  # BackgroundJob[FunctionWorker]
 
     # ------------------------------------------------------------------
     # QuickNII / VisuAlign
@@ -516,15 +516,15 @@ class ExportController:
         self._launch_quantify(run_fn, out_base, kind, plan.fallback_notes())
 
     def _launch_quantify(self, run_fn, out_base: Path, kind: str, notes: list[str]) -> None:
-        from verso.gui.jobs import BackgroundJob, QuantifyWorker
+        from verso.gui.jobs import BackgroundJob, FunctionWorker
 
         _log.info("Starting %s quantification → %s", kind, out_base)
         self._quant_job = BackgroundJob(
             self._window,
-            QuantifyWorker(run_fn),
+            FunctionWorker(run_fn),
             title="Quantification",
             message=f"Running {kind} quantification…",
-            # BackgroundJob wires QuantifyWorker.progress into the dialog: the bar
+            # BackgroundJob wires FunctionWorker.progress into the dialog: the bar
             # advances per section and the label names the one being quantified.
             modal=True,
             min_width=320,
@@ -543,9 +543,8 @@ class ExportController:
     def _on_quantify_finished(self) -> None:
         self._quant_job = None
 
-    def _on_quantify_error(self, message: str) -> None:
-        _log.error("Quantification could not run: %s", message)
-        QMessageBox.warning(self._window, "Quantification could not run", message)
+    def _on_quantify_error(self, exc: Exception) -> None:
+        QMessageBox.warning(self._window, "Quantification could not run", str(exc))
 
     @staticmethod
     def _annotation_titles(project_dir: Path, kind: str) -> list[str]:

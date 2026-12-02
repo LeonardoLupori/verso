@@ -191,19 +191,20 @@ class AutoCPWorker(QObject):
             self.done.emit(0, [str(exc)])
 
 
-class QuantifyWorker(QObject):
-    """Runs a quantification call off the UI thread.
+class FunctionWorker(QObject):
+    """Runs one engine call off the UI thread.
 
-    Takes a ``run_fn`` (a closure over the chosen ``quantify_*`` function and its
-    arguments) that accepts one argument: a ``(done, total, name)`` progress
-    callback to hand the engine. Emits the result on ``done`` or the error
-    message on ``error`` (precondition failures raise ``QuantificationError``,
-    whose message is user-facing).
+    Takes a ``run_fn`` (a closure over the engine function and its arguments,
+    e.g. a ``quantify_*`` call or ``create_project``) that accepts one argument:
+    a ``(done, total, name)`` progress callback to hand the engine. Emits the
+    return value on ``done``. An exception is logged here, on the worker thread
+    where its traceback is, and emitted itself on ``error`` so the receiver can
+    tell error types apart; ``str(exc)`` is the user-facing message.
     """
 
-    done = pyqtSignal(object)  # result dict
-    error = pyqtSignal(str)
-    # (sections finished, sections total, name of the section now being processed)
+    done = pyqtSignal(object)  # run_fn's return value
+    error = pyqtSignal(object)  # the exception run_fn raised
+    # (items finished, items total, name of the item now being processed)
     progress = pyqtSignal(int, int, str)
 
     def __init__(self, run_fn: Callable[[Callable[[int, int, str], None]], object]) -> None:
@@ -213,16 +214,16 @@ class QuantifyWorker(QObject):
     def run(self) -> None:
         try:
             self.done.emit(self._run_fn(self.progress.emit))
-        except Exception as exc:  # QuantificationError + any I/O failure
-            _log.exception("Quantification run failed")
-            self.error.emit(str(exc))
+        except Exception as exc:  # e.g. QuantificationError, AtlasUnavailableError, I/O
+            _log.exception("Background job failed")
+            self.error.emit(exc)
 
 
 class JobWorker(Protocol):
     """Structural type for workers driven by :class:`BackgroundJob`.
 
     Satisfied by any ``QObject`` exposing a ``done`` signal and a ``run`` slot
-    (the three workers above). Optional ``error`` and ``progress`` signals are
+    (the workers above). Optional ``error`` and ``progress`` signals are
     discovered at runtime via ``getattr``, so they are not part of the protocol.
 
     ``done`` is declared as a read-only property returning ``pyqtSignal`` —
@@ -342,12 +343,19 @@ class BackgroundJob[W: JobWorker]:
         is empty on the final tick (nothing left to name).
         """
         dialog = self._progress
-        if dialog is None or total <= 0:
+        if dialog is None:
+            return
+        if total <= 0:
+            # A step of unknown length: keep the busy bar, and let ``name`` say
+            # what the step is.
+            dialog.setMaximum(0)
+            if name:
+                dialog.setLabelText(name)
             return
         if dialog.maximum() != total:
             dialog.setMaximum(total)
         dialog.setValue(min(done, total))
-        if total == 1:
+        if total == 1 and self._message:
             # Single-section run: naming the section adds nothing over the message.
             return
         # The bar itself carries "how far along"; the label only names the

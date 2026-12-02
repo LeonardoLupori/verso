@@ -1,0 +1,100 @@
+"""Project creation runs off the UI thread and the dialog guards itself meanwhile (#66)."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import numpy as np
+import tifffile
+from PyQt6.QtWidgets import QMessageBox, QWidget
+
+from verso.engine.io.project_metadata import AtlasUnavailableError
+from verso.engine.model.project import AtlasRef, Project
+from verso.gui.dialogs import new_project
+from verso.gui.dialogs.new_project import NewProjectDialog
+from verso.gui.jobs import BackgroundJob, FunctionWorker
+
+
+def _dialog(tmp_path: Path) -> NewProjectDialog:
+    image = tmp_path / "a.tif"
+    tifffile.imwrite(image, np.zeros((8, 8), dtype=np.uint8))
+    dlg = NewProjectDialog()
+    dlg._name_edit.setText("p")
+    dlg._location_edit.setText(str(tmp_path / "projects"))
+    dlg._add_paths([str(image)])
+    return dlg
+
+
+def _signals(dlg: NewProjectDialog) -> list[str]:
+    seen: list[str] = []
+    dlg.accepted.connect(lambda: seen.append("accepted"))
+    dlg.rejected.connect(lambda: seen.append("rejected"))
+    return seen
+
+
+def test_new_project_is_created_off_the_ui_thread(qtbot, tmp_path, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    threads: list[threading.Thread] = []
+    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"))
+
+    def slow_create_project(name, location, images, **kwargs):
+        threads.append(threading.current_thread())
+        kwargs["on_progress"](0, 1, "a.tif")
+        started.set()
+        assert release.wait(10)
+        return project, tmp_path / "p.json"
+
+    monkeypatch.setattr(new_project, "create_project", slow_create_project)
+    dlg = _dialog(tmp_path)
+    seen = _signals(dlg)
+
+    dlg._on_accept()  # returns at once; the creation runs in a worker
+    qtbot.waitUntil(started.is_set)
+    assert threads[0] is not threading.main_thread()
+    assert not dlg._buttons.isEnabled()
+    dlg.reject()  # Cancel / Esc while the project is being written: ignored
+    assert seen == []
+
+    release.set()
+    qtbot.waitUntil(lambda: seen == ["accepted"])
+    assert dlg._job is None  # accepted only after the worker thread stopped
+    assert dlg.result_project() is project
+    assert dlg.result_project_path() == tmp_path / "p.json"
+
+
+def test_failed_creation_explains_and_reenables_the_dialog(qtbot, tmp_path, monkeypatch):
+    def offline(*args, **kwargs):
+        raise AtlasUnavailableError("no internet")
+
+    shown: list[str] = []
+    monkeypatch.setattr(new_project, "create_project", offline)
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: shown.append(title))
+    dlg = _dialog(tmp_path)
+    seen = _signals(dlg)
+
+    dlg._on_accept()
+    qtbot.waitUntil(lambda: dlg._job is None)
+
+    # The exception itself crossed threads, so the atlas failure is told apart.
+    assert shown == ["Atlas download failed"]
+    assert dlg._buttons.isEnabled()
+    assert seen == []
+    assert dlg.result_project() is None
+
+
+def test_progress_dialog_labels_a_step_of_unknown_length(qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    job = BackgroundJob(parent, FunctionWorker(lambda progress: None), modal=True)
+    dialog = job._progress
+    assert dialog is not None
+
+    job._on_progress(0, 0, "Reading the atlas metadata…")
+    assert dialog.maximum() == 0  # busy bar
+    assert dialog.labelText() == "Reading the atlas metadata…"
+
+    job._on_progress(0, 1, "Generating thumbnails…\na.tif")  # one item, no message
+    assert dialog.maximum() == 1
+    assert dialog.labelText() == "Generating thumbnails…\na.tif"
+    job._teardown()

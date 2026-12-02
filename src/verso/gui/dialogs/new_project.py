@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from PyQt6.QtCore import QRectF, Qt
@@ -46,6 +47,7 @@ from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, enumerate_scene
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project, Section
 from verso.engine.project_setup import (
+    ProgressCallback,
     create_project,
     folder_is_free,
     generate_working_copies,
@@ -55,6 +57,7 @@ from verso.engine.project_setup import (
 from verso.engine.sections import natural_name_key
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
+from verso.gui.jobs import BackgroundJob, FunctionWorker
 from verso.gui.utils import require
 
 _log = logging.getLogger(__name__)
@@ -141,9 +144,12 @@ class _SliceIndexDelegate(QStyledItemDelegate):
 
 
 def show_creation_error(parent: QWidget, title: str, folder: Path, exc: Exception) -> None:
-    """Explain why :func:`create_project` (or its QuickNII variant) failed."""
+    """Explain why :func:`create_project` (or its QuickNII variant) failed.
+
+    The worker that ran the creation has already logged the traceback.
+    """
+    _log.error("%s: %s (%s)", title, folder, exc)
     if isinstance(exc, AtlasUnavailableError):
-        _log.exception("Atlas unavailable while populating metadata for %s", folder)
         QMessageBox.critical(
             parent,
             "Atlas download failed",
@@ -151,8 +157,77 @@ def show_creation_error(parent: QWidget, title: str, folder: Path, exc: Exceptio
             f"required the first time an atlas is used.\n\nDetails: {exc}",
         )
         return
-    _log.exception("%s: %s", title, folder)
     QMessageBox.critical(parent, title, f"Failed to create the project.\n\nDetails: {exc}")
+
+
+class ProjectCreationDialog(QDialog):
+    """A dialog whose OK creates a project, off the UI thread.
+
+    Creating a project reads the atlas metadata (downloaded on first use) and
+    writes a working copy of every image, which can take minutes; on the UI
+    thread that froze the window (#66). Subclasses build their inputs and a
+    ``self._buttons`` box, and call :meth:`_create` from their OK handler. While
+    the creation runs, the dialog can be neither accepted nor cancelled.
+    """
+
+    def __init__(self, parent: QWidget | None) -> None:
+        super().__init__(parent)
+        self._buttons: QDialogButtonBox  # built by the subclass
+        self._project: Project | None = None
+        self._project_path: Path | None = None
+        self._job: BackgroundJob[FunctionWorker] | None = None
+
+    def result_project(self) -> Project | None:
+        return self._project
+
+    def result_project_path(self) -> Path | None:
+        return self._project_path
+
+    def _create(
+        self,
+        create: Callable[[ProgressCallback], tuple[Project, Path]],
+        *,
+        title: str,
+        error_title: str,
+        folder: Path,
+    ) -> None:
+        """Run ``create`` in a worker thread and accept the dialog once it succeeds.
+
+        ``create`` receives the progress callback to pass as ``on_progress``. It
+        runs on the worker thread, so it must use only values read from the
+        widgets beforehand, never the widgets themselves.
+        """
+
+        def run(progress: ProgressCallback) -> tuple[Project, Path]:
+            # The engine reads the atlas metadata first, then writes the working copies.
+            progress(0, 0, "Reading the atlas metadata…")
+            return create(
+                lambda done, total, name: progress(done, total, f"Generating thumbnails…\n{name}")
+            )
+
+        self._buttons.setEnabled(False)
+        self._job = BackgroundJob(self, FunctionWorker(run), title=title, modal=True, min_width=320)
+        self._job.start(
+            on_done=self._on_created,
+            on_finished=self._on_creation_finished,
+            on_error=lambda exc: show_creation_error(self, error_title, folder, exc),
+        )
+
+    def _on_created(self, result: tuple[Project, Path]) -> None:
+        self._project, self._project_path = result
+
+    def _on_creation_finished(self) -> None:
+        # Accept only once the worker thread has stopped, so it never outlives the dialog.
+        self._job = None
+        if self._project is not None:
+            self.accept()
+        else:
+            self._buttons.setEnabled(True)
+
+    def reject(self) -> None:
+        """Cancel, Esc and the close button: ignored while the project is being created."""
+        if self._job is None:
+            super().reject()
 
 
 class ThumbnailProgress:
@@ -203,15 +278,13 @@ def generate_thumbnails(
         progress.close()
 
 
-class NewProjectDialog(QDialog):
+class NewProjectDialog(ProjectCreationDialog):
     def __init__(
         self, parent: QWidget | None = None, initial_paths: list[str] | None = None
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("New Project")
         self.setMinimumWidth(560)
-        self._project: Project | None = None
-        self._project_path: Path | None = None
         self._build_ui()
         if initial_paths:
             self._add_paths(initial_paths)
@@ -316,12 +389,12 @@ class NewProjectDialog(QDialog):
         layout.addWidget(sections_box)
 
         # ── Buttons ───────────────────────────────────────────────────
-        buttons = QDialogButtonBox(
+        self._buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.accepted.connect(self._on_accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self._buttons.accepted.connect(self._on_accept)
+        self._buttons.rejected.connect(self.reject)
+        layout.addWidget(self._buttons)
 
     # ------------------------------------------------------------------
     # Slots
@@ -489,32 +562,16 @@ class NewProjectDialog(QDialog):
             return
 
         images = [(path, scene, index) for path, scene, _display, index in self._current_entries()]
-        progress = ThumbnailProgress(len(images), self, "New Project")
-        try:
-            project, project_path = create_project(
+        self._create(
+            lambda on_progress: create_project(
                 name,
                 location,
                 images,
                 atlas_name=atlas,
                 interpolation_axis=interpolation_axis,
-                on_progress=progress.tick,
-            )
-        except Exception as exc:
-            progress.close()
-            show_creation_error(self, "Could not create project", folder_path, exc)
-            return
-        progress.close()
-
-        self._project = project
-        self._project_path = project_path
-        self.accept()
-
-    # ------------------------------------------------------------------
-    # Result
-    # ------------------------------------------------------------------
-
-    def result_project(self) -> Project | None:
-        return self._project
-
-    def result_project_path(self) -> Path | None:
-        return self._project_path
+                on_progress=on_progress,
+            ),
+            title="New Project",
+            error_title="Could not create project",
+            folder=folder_path,
+        )

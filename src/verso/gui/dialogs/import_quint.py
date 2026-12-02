@@ -23,7 +23,6 @@ from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
@@ -52,16 +51,11 @@ from verso.engine.model.project import (
     AXIS_INDEX_TO_NAME,
     AXIS_TO_SLICING_ORIENTATION,
     SLICING_ORIENTATION_TO_AXIS,
-    Project,
 )
 from verso.engine.project_setup import create_project_from_quint, folder_is_free, project_paths
 from verso.engine.settings import DIR_IMAGES, DIR_IMPORT, DIR_PROJECT
 from verso.gui import file_dialogs
-from verso.gui.dialogs.new_project import (
-    _TABLE_STYLE,
-    ThumbnailProgress,
-    show_creation_error,
-)
+from verso.gui.dialogs.new_project import _TABLE_STYLE, ProjectCreationDialog
 from verso.gui.utils import require
 
 _log = logging.getLogger(__name__)
@@ -86,16 +80,13 @@ _AMBER = "#d9a441"
 _MUTED = "#888"
 
 
-class ImportQuintDialog(QDialog):
+class ImportQuintDialog(ProjectCreationDialog):
     """Collects a QuickNII/VisuAlign JSON + its images and builds a saved project."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Import QuickNII / VisuAlign project")
         self.setMinimumWidth(680)
-
-        self._project: Project | None = None
-        self._project_path: Path | None = None
 
         # Parsed JSON state (index-aligned with table rows / slices).
         self._json_path: Path | None = None
@@ -609,28 +600,27 @@ class ImportQuintDialog(QDialog):
         if not self._confirm_aspect_ratios(original_paths):
             return
 
+        # Read every widget here: the creation runs on a worker thread.
+        json_path = self._json_path
+        registration_paths = dict(self._reg)
+        atlas_name = self._atlas_combo.currentText().strip() or None
         orientation = self._orientation_combo.currentData() or "coronal"
-        progress = ThumbnailProgress(len(self._reg), self, "Import")
-        try:
-            project, project_path = create_project_from_quint(
-                self._json_path,
+        interpolation_axis = SLICING_ORIENTATION_TO_AXIS.get(orientation)
+        self._create(
+            lambda on_progress: create_project_from_quint(
+                json_path,
                 name,
                 location,
-                registration_paths=dict(self._reg),
+                registration_paths=registration_paths,
                 original_paths=original_paths,
-                atlas_name=self._atlas_combo.currentText().strip() or None,
-                interpolation_axis=SLICING_ORIENTATION_TO_AXIS.get(orientation),
-                on_progress=progress.tick,
-            )
-        except Exception as exc:
-            progress.close()
-            show_creation_error(self, "Could not import", folder_path, exc)
-            return
-        progress.close()
-
-        self._project = project
-        self._project_path = project_path
-        self.accept()
+                atlas_name=atlas_name,
+                interpolation_axis=interpolation_axis,
+                on_progress=on_progress,
+            ),
+            title="Import",
+            error_title="Could not import",
+            folder=folder_path,
+        )
 
     def _confirm_aspect_ratios(self, original_paths: dict[int, Path] | None) -> bool:
         """Warn when separate originals differ in aspect ratio from the JSON dims.
@@ -674,13 +664,3 @@ class ImportQuintDialog(QDialog):
             QMessageBox.StandardButton.No,
         )
         return reply == QMessageBox.StandardButton.Yes
-
-    # ------------------------------------------------------------------
-    # Result
-    # ------------------------------------------------------------------
-
-    def result_project(self) -> Project | None:
-        return self._project
-
-    def result_project_path(self) -> Path | None:
-        return self._project_path
