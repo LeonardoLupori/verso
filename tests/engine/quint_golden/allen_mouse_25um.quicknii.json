@@ -1,0 +1,29 @@
+{
+  "name": "golden",
+  "target": "allen_mouse_25um",
+  "slices": [
+    {
+      "filename": "thumbnails/brain_03-thumb.png",
+      "nr": 3,
+      "width": 400,
+      "height": 300,
+      "anchoring": [
+        0.0,
+        315.8,
+        -1.0,
+        456.0,
+        -0.0,
+        -0.0,
+        0.0,
+        -0.0,
+        320.0
+      ]
+    },
+    {
+      "filename": "thumbnails/brain_04-thumb.png",
+      "nr": 4,
+      "width": 400,
+      "height": 300
+    }
+  ]
+}

@@ -32,6 +32,13 @@ classdef tParity < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function supportedAtlasesMatchPython(testCase)
+            % The MATLAB list mirrors SUPPORTED_ATLASES in engine/constants.py.
+            expected = string(testCase.Cases.supported_atlases);
+            actual = verso.VersoRegistration.supportedAtlasesForTesting();
+            testCase.verifyEqual(actual(:), expected(:));
+        end
+
         function warpSectionToAtlas(testCase)
             testCase.checkWarp(testCase.Cases.warp_section_to_atlas, ...
                 @verso.VersoRegistration.warpSectionToAtlasForTesting);

@@ -10,6 +10,7 @@ import pytest
 import tifffile
 from PIL import Image
 
+from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.io.quint_import import match_registration_images
 from verso.engine.model.project import Project
@@ -206,13 +207,18 @@ def test_create_project_refuses_a_non_empty_folder(tmp_path: Path, offline_atlas
     (tmp_path / "p").mkdir()
     (tmp_path / "p" / "keep.txt").write_text("x")
     with pytest.raises(ProjectFolderNotEmptyError):
-        create_project("p", tmp_path, [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)], atlas_name="x")
+        create_project(
+            "p",
+            tmp_path,
+            [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)],
+            atlas_name="allen_mouse_25um",
+        )
     assert (tmp_path / "p" / "keep.txt").read_text() == "x"
 
 
 def test_create_project_needs_images(tmp_path: Path):
     with pytest.raises(ValueError):
-        create_project("p", tmp_path, [], atlas_name="x")
+        create_project("p", tmp_path, [], atlas_name="allen_mouse_25um")
     assert not (tmp_path / "p").exists()
 
 
@@ -225,13 +231,32 @@ def test_create_project_fails_when_an_image_size_cannot_be_read(
         lambda sections, folder, scale: [sections[0].id],
     )
     with pytest.raises(FileNotFoundError, match=r"a\.tif"):
-        create_project("p", tmp_path, [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)], atlas_name="x")
+        create_project(
+            "p",
+            tmp_path,
+            [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)],
+            atlas_name="allen_mouse_25um",
+        )
+
+
+def test_create_project_refuses_an_unsupported_atlas(tmp_path: Path, offline_atlas):
+    """Refused before the metadata fetch (offline would raise otherwise) and before writing."""
+    with pytest.raises(UnsupportedAtlasError):
+        create_project(
+            "p", tmp_path, [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)], atlas_name="kim_mouse_25um"
+        )
+    assert not (tmp_path / "p").exists()
 
 
 def test_create_project_writes_nothing_when_atlas_is_unavailable(tmp_path: Path, offline_atlas):
     """The atlas is checked first, so retrying doesn't hit "folder already exists"."""
     with pytest.raises(AtlasUnavailableError):
-        create_project("p", tmp_path, [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)], atlas_name="x")
+        create_project(
+            "p",
+            tmp_path,
+            [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)],
+            atlas_name="allen_mouse_25um",
+        )
     assert not (tmp_path / "p").exists()
 
 

@@ -3,6 +3,9 @@
 import json
 from pathlib import Path
 
+import pytest
+
+from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import AtlasRef, ChannelSpec, Preprocessing, Project, Section
 
@@ -299,6 +302,16 @@ def test_project_save_load_roundtrip(tmp_path: Path):
 
     loaded = Project.load(json_path)
     assert loaded == p
+
+
+def test_project_load_refuses_an_unsupported_atlas(tmp_path: Path):
+    p = _make_project()
+    p.atlas = AtlasRef(name="kim_mouse_25um")
+    json_path = tmp_path / "project.json"
+    p.save(json_path)
+
+    with pytest.raises(UnsupportedAtlasError, match="kim_mouse_25um"):
+        Project.load(json_path)
 
 
 def test_project_json_is_valid(tmp_path: Path):

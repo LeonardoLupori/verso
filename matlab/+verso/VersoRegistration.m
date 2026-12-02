@@ -379,6 +379,11 @@ classdef VersoRegistration < handle
             arr = readZarrArray(arrayDir);
         end
 
+        function names = supportedAtlasesForTesting()
+            % Exposes the supported-atlas list to matlab/tests/tParity.m.
+            names = supportedAtlases();
+        end
+
         function vol = loadAtlasForTesting(atlasName, brainglobeDir)
             % Resolves (downloading if needed) and loads a BrainGlobe atlas
             % exactly as image_to_atlas does, without needing a project.

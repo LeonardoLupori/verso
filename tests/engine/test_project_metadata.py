@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.project_metadata import AtlasUnavailableError, atlas_ref
 from verso.engine.model.project import AtlasRef
 
@@ -48,6 +49,22 @@ def test_atlas_ref_raises_atlas_unavailable_when_metadata_fails(monkeypatch) -> 
 
     monkeypatch.setattr("verso.engine.atlas.atlas_metadata", _offline)
     with pytest.raises(AtlasUnavailableError, match="no internet"):
+        atlas_ref("allen_mouse_25um")
+
+
+def test_atlas_ref_refuses_an_unsupported_atlas_before_fetching(monkeypatch) -> None:
+    def _no_fetch(name: str):
+        raise AssertionError("fetched metadata for an unsupported atlas")
+
+    monkeypatch.setattr("verso.engine.atlas.atlas_metadata", _no_fetch)
+    with pytest.raises(UnsupportedAtlasError, match="allen_mouse_25um"):
+        atlas_ref("kim_mouse_25um")
+
+
+def test_atlas_ref_refuses_a_shape_other_than_the_registry(monkeypatch) -> None:
+    """The registry shape drives QuickNII conversion and the DeepSlice rescale."""
+    monkeypatch.setattr("verso.engine.atlas.atlas_metadata", lambda name: (25.0, (530, 320, 456)))
+    with pytest.raises(UnsupportedAtlasError, match="530, 320, 456"):
         atlas_ref("allen_mouse_25um")
 
 
