@@ -42,7 +42,7 @@ from verso.engine.io.image_io import (
 )
 from verso.engine.io.quint_io import load_visualign, read_quint_document
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import AXIS_NAME_TO_INDEX, AtlasRef, Project
+from verso.engine.model.project import AXIS_NAME_TO_INDEX, Project
 
 _log = logging.getLogger(__name__)
 
@@ -247,7 +247,6 @@ def build_quint_project(
     *,
     registration_paths: dict[int, Path],
     original_paths: dict[int, Path] | None = None,
-    atlas_name: str | None = None,
     interpolation_axis: str | None = None,
 ) -> Project:
     """Build a self-contained VERSO :class:`Project` from a QuickNII/VisuAlign JSON.
@@ -255,8 +254,9 @@ def build_quint_project(
     Parses the alignment via :func:`~verso.engine.io.quint_io.load_visualign`
     (which also handles marker-free QuickNII/DeepSlice files), then resolves image
     paths, caches dimensions, derives the working scale, and rescales the imported
-    control points into VERSO's working-resolution grid. Does **not** create the
-    folder or generate thumbnails — the caller owns that I/O.
+    control points into VERSO's working-resolution grid. The atlas is the one the
+    file targets (see :func:`~verso.engine.io.quint_io.document_atlas`). Does
+    **not** create the folder or generate thumbnails — the caller owns that I/O.
 
     Args:
         json_path: Path to the QuickNII/VisuAlign ``*.json`` file.
@@ -267,9 +267,6 @@ def build_quint_project(
         original_paths: Optional 0-based slice index → full-resolution original.
             When ``None`` (or missing an index), the registration image is reused
             as the original.
-        atlas_name: Optional BrainGlobe atlas name to force. When ``None`` the
-            atlas comes from the JSON ``target`` (already resolved to a BrainGlobe
-            name by ``load_visualign``).
         interpolation_axis: Optional slicing/interpolation axis name (``"AP"`` /
             ``"ML"`` / ``"DV"``) to force. When ``None`` the axis inferred from the
             anchoring geometry by ``load_visualign`` is kept. An unknown value is
@@ -282,6 +279,7 @@ def build_quint_project(
         thumbnails for.
 
     Raises:
+        UnsupportedAtlasError: If the file targets an atlas VERSO does not support.
         ValueError: If a section has no resolved image.
     """
     json_path = Path(json_path)
@@ -290,8 +288,6 @@ def build_quint_project(
     original_paths = original_paths or {}
 
     project = load_visualign(json_path)
-    if atlas_name:
-        project.atlas = AtlasRef(name=atlas_name)
     if interpolation_axis in AXIS_NAME_TO_INDEX:
         project.interpolation_axis = interpolation_axis
 

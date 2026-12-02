@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
+from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.quint_io import (
     _control_points_to_markers,
     _markers_to_control_points,
     _to_quicknii_convention,
+    document_atlas,
     load_deepslice,
     load_quicknii,
     load_visualign,
@@ -17,6 +20,7 @@ from verso.engine.io.quint_io import (
     save_quicknii,
     save_quicknii_xml,
     save_visualign,
+    visualign_unsupported_reason,
 )
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint
 from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
@@ -389,13 +393,11 @@ def test_save_quicknii_writes_relative_thumbnail_path(tmp_path: Path):
     assert data["slices"][0]["filename"] == "thumbnails/section-thumb.png"
 
 
-def test_save_quicknii_xml_infers_atlas_shape(tmp_path: Path):
-    """save_quicknii_xml must self-infer atlas_shape (like save_quicknii / save_visualign).
+def test_save_quicknii_xml_converts_with_the_registry_shape(tmp_path: Path):
+    """The XML writer takes the shape from the atlas registry, as the JSON writers do.
 
-    Without inference, the XML anchoring is left in BrainGlobe convention (AP/DV
-    not flipped) and ``target-resolution`` is omitted — inconsistent with the
-    VisuAlign JSON, which does infer. The inferred output must be byte-identical
-    to passing the atlas_shape explicitly.
+    So the anchoring is always converted to the QuickNII convention and
+    ``target-resolution`` is always written, from a script as from the GUI (#79).
     """
     project = Project(
         name="xmltest",
@@ -411,17 +413,68 @@ def test_save_quicknii_xml_infers_atlas_shape(tmp_path: Path):
         ],
     )
 
-    inferred_path = tmp_path / "inferred.xml"
-    explicit_path = tmp_path / "explicit.xml"
-    save_quicknii_xml(project, inferred_path)  # infers
-    save_quicknii_xml(project, explicit_path, atlas_shape=(528, 320, 456))  # explicit
+    path = tmp_path / "out.xml"
+    save_quicknii_xml(project, path)
 
-    inferred = inferred_path.read_text(encoding="utf-8")
-    assert inferred == explicit_path.read_text(encoding="utf-8")
-    assert "target-resolution='528 320 456'" in inferred
+    text = path.read_text(encoding="utf-8")
+    assert "target-resolution='528 320 456'" in text
     # QuickNII convention applied: AP flips (527 - 100 = 427), DV flips (319 - 40 = 279).
-    assert "oy=427" in inferred
-    assert "oz=279" in inferred
+    assert "oy=427" in text
+    assert "oz=279" in text
+
+
+# ---------------------------------------------------------------------------
+# document_atlas / VisuAlign capability
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        ({"target": "allen_mouse_10um"}, "allen_mouse_10um"),
+        ({"target": "ABA_Mouse_CCFv3_2017_50um.cutlas"}, "allen_mouse_50um"),
+        ({}, "allen_mouse_25um"),
+        ({"target": None}, "allen_mouse_25um"),
+        ({"target": ""}, "allen_mouse_25um"),
+    ],
+)
+def test_document_atlas(document, expected):
+    assert document_atlas(document).name == expected
+
+
+def test_document_atlas_refuses_other_atlases():
+    with pytest.raises(UnsupportedAtlasError, match="WHS_Rat_v4_39um"):
+        document_atlas({"target": "WHS_Rat_v4_39um.cutlas"})
+
+
+def test_load_quicknii_refuses_an_unsupported_target(tmp_path: Path):
+    p = tmp_path / "qn.json"
+    p.write_text(json.dumps({**QUICKNII_JSON, "target": "kim_mouse_25um"}))
+    with pytest.raises(UnsupportedAtlasError):
+        load_quicknii(p)
+
+
+def test_xml_without_target_loads_as_default_atlas_and_converts(tmp_path: Path):
+    p = tmp_path / "qn.xml"
+    p.write_text(QUICKNII_XML.replace(' target="ABA_Mouse_CCFv3_2017_25um.cutlas"', ""))
+
+    project = load_quicknii(p)
+
+    assert project.atlas.name == "allen_mouse_25um"
+    in_file = [0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]  # QUICKNII_XML slice 1
+    converted = _to_quicknii_convention(in_file, (528, 320, 456))
+    assert project.sections[0].alignment.current_anchoring == pytest.approx(converted)
+
+
+def test_save_visualign_refuses_an_atlas_visualign_lacks(
+    tmp_path: Path, atlas_without_capabilities
+):
+    project = Project(name="p", atlas=AtlasRef(name=atlas_without_capabilities.name))
+    path = tmp_path / "va.json"
+    assert visualign_unsupported_reason(project.atlas.name) is not None
+    with pytest.raises(ValueError, match="VisuAlign has no atlas"):
+        save_visualign(project, path)
+    assert not path.exists()
 
 
 def test_quicknii_export_convention_flips_ap_and_dv_axes():

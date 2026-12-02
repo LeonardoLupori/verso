@@ -11,11 +11,32 @@ Importing engine modules does not configure logging on its own — only
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 import pytest
 
-from verso.engine import logconf
+from verso.engine import constants, logconf
+
+
+@pytest.fixture
+def atlas_without_capabilities(monkeypatch) -> constants.SupportedAtlas:
+    """Register a supported atlas that has none of the atlas-dependent capabilities.
+
+    A copy of the default atlas under another name, with ``ccf_space``,
+    ``allen_terminology`` and ``visualign_target`` off, so each capability check
+    can be exercised although every real atlas has all of them.
+    """
+    entry = dataclasses.replace(
+        constants.SUPPORTED_ATLASES[0],
+        name="test_atlas_without_capabilities",
+        label="Test atlas without capabilities",
+        ccf_space=False,
+        allen_terminology=False,
+        visualign_target=None,
+    )
+    monkeypatch.setattr(constants, "SUPPORTED_ATLASES", (*constants.SUPPORTED_ATLASES, entry))
+    return entry
 
 
 @pytest.fixture(autouse=True)

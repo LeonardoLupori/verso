@@ -54,11 +54,17 @@ class ExportController:
         )
 
     def export_visualign(self) -> None:
-        from verso.engine.io.quint_io import save_visualign
+        from verso.engine.io.quint_io import save_visualign, visualign_unsupported_reason
 
-        self._export_quint(
-            "Export VisuAlign JSON", "visualign.json", "JSON files (*.json)", save_visualign
-        )
+        title = "Export VisuAlign JSON"
+        project = self._state.project
+        # Checked before the file dialog so no path is picked for nothing;
+        # save_visualign enforces the same rule.
+        reason = visualign_unsupported_reason(project.atlas.name) if project else None
+        if reason is not None:
+            QMessageBox.warning(self._window, title, reason)
+            return
+        self._export_quint(title, "visualign.json", "JSON files (*.json)", save_visualign)
 
     def _export_quint(
         self, title: str, default_suffix: str, file_filter: str, save_fn: Callable
@@ -66,7 +72,7 @@ class ExportController:
         """Shared QuickNII/VisuAlign exporter: confirm, pick a path, write, offer PNGs.
 
         ``save_fn`` is one of the ``quint_io`` writers; they all share the
-        ``(project, path, atlas_shape=...)`` signature.
+        ``(project, path)`` signature.
         """
         if not self._window.confirm_discard_active_draft():
             return
@@ -82,8 +88,7 @@ class ExportController:
         )
         if not path:
             return
-        atlas_shape = self._state.atlas.shape if self._state.atlas else None
-        save_fn(project, Path(path), atlas_shape=atlas_shape)
+        save_fn(project, Path(path))
         _log.info("%s: wrote %d section(s) to %s", title, len(project.sections), path)
         self._maybe_create_pngs(path)
 

@@ -31,8 +31,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from verso.engine import constants
 from verso.engine.anchoring import infer_interpolation_axis, is_valid_plane
-from verso.engine.constants import DEFAULT_ATLAS, known_atlas_shape
+from verso.engine.constants import (
+    DEFAULT_ATLAS,
+    SupportedAtlas,
+    UnsupportedAtlasError,
+    supported_atlas,
+)
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import AXIS_INDEX_TO_NAME, AtlasRef, Project, Section
 
@@ -40,50 +46,61 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 # ---------------------------------------------------------------------------
-# Atlas name mapping: brainglobe → VisuAlign target identifiers
+# Atlas of a QuickNII / VisuAlign / DeepSlice document
 # ---------------------------------------------------------------------------
 
-# VisuAlign identifies atlases by the .cutlas bundle filename shipped with it.
-# This maps BrainGlobe atlas names to those identifiers so exported JSON files
-# can be opened by VisuAlign without a "labels.txt not found" error.
-_BG_TO_VA_TARGET: dict[str, str] = {
-    "allen_mouse_25um": "ABA_Mouse_CCFv3_2017_25um.cutlas",
-    "allen_mouse_10um": "ABA_Mouse_CCFv3_2017_10um.cutlas",
-    "allen_mouse_50um": "ABA_Mouse_CCFv3_2017_50um.cutlas",
-}
 
-# Volume dimensions [LR, AP, DV] voxels for each VisuAlign atlas target —
-# written as "target-resolution" in the JSON (mirrors the working CC4B example).
-_VA_TARGET_RESOLUTION: dict[str, list[float]] = {
-    "ABA_Mouse_CCFv3_2017_25um.cutlas": [456.0, 528.0, 320.0],
-    "ABA_Mouse_CCFv3_2017_10um.cutlas": [1140.0, 1320.0, 800.0],
-    "ABA_Mouse_CCFv3_2017_50um.cutlas": [228.0, 264.0, 160.0],
-}
+def document_atlas(data: dict[str, Any]) -> SupportedAtlas:
+    """Return the supported atlas a QuickNII/VisuAlign/DeepSlice document targets.
 
+    The ``target`` is a BrainGlobe atlas name (QuickNII files written by VERSO)
+    or a VisuAlign ``.cutlas`` identifier (VisuAlign and DeepSlice files). A
+    document without a target (e.g. a QuickNII XML file with no ``target``
+    attribute) is taken to use :data:`~verso.engine.constants.DEFAULT_ATLAS`.
 
-# Inverse of _BG_TO_VA_TARGET: VisuAlign .cutlas identifier → BrainGlobe name.
-_VA_TO_BG_TARGET: dict[str, str] = {va: bg for bg, va in _BG_TO_VA_TARGET.items()}
+    Args:
+        data: Parsed document, as returned by :func:`read_quint_document`.
 
+    Returns:
+        The registry entry of the targeted atlas.
 
-def _resolve_atlas_name(target: str) -> str:
-    """Map a JSON ``target`` string to a BrainGlobe atlas name.
-
-    QuickNII/DeepSlice exports name the atlas by its BrainGlobe id directly;
-    VisuAlign exports name it by the ``.cutlas`` bundle identifier. Mapping the
-    latter back is what lets a VisuAlign file load with a usable atlas name *and*
-    have its anchoring converted from QuickNII to BrainGlobe convention (that
-    conversion is keyed on :data:`~verso.engine.constants.KNOWN_ATLAS_SHAPES`).
-    Unknown identifiers pass through unchanged so the caller can surface a
-    warning.
+    Raises:
+        UnsupportedAtlasError: If the target is not a supported atlas.
     """
-    return _VA_TO_BG_TARGET.get(target, target)
+    target = data.get("target") or DEFAULT_ATLAS
+    for atlas in constants.SUPPORTED_ATLASES:
+        if target in (atlas.name, atlas.visualign_target):
+            return atlas
+    names = ", ".join(a.name for a in constants.SUPPORTED_ATLASES)
+    raise UnsupportedAtlasError(
+        f"This file targets atlas {target!r}, which VERSO does not support "
+        f"(files made for other or older atlases cannot be imported). "
+        f"VERSO supports: {names}."
+    )
 
 
-def _visualign_target(atlas_name: str) -> tuple[str, list[float] | None]:
-    """Return (VisuAlign target string, target-resolution or None) for an atlas."""
-    va_name = _BG_TO_VA_TARGET.get(atlas_name, atlas_name)
-    resolution = _VA_TARGET_RESOLUTION.get(va_name)
-    return va_name, resolution
+def visualign_unsupported_reason(atlas_name: str) -> str | None:
+    """Why a project on ``atlas_name`` cannot be exported for VisuAlign, or None.
+
+    VisuAlign identifies atlases by its bundled ``.cutlas`` names, so only atlases
+    with a ``visualign_target`` can be exported.
+
+    Args:
+        atlas_name: BrainGlobe atlas name of the project.
+
+    Raises:
+        UnsupportedAtlasError: If VERSO does not support the atlas.
+    """
+    atlas = supported_atlas(atlas_name)
+    if atlas.visualign_target is None:
+        return f"VisuAlign has no atlas matching {atlas.label}."
+    return None
+
+
+def _target_resolution_lr_ap_dv(shape: tuple[int, int, int]) -> list[float]:
+    """The ``target-resolution`` VisuAlign expects: voxel counts as ``[LR, AP, DV]``."""
+    ap, dv, lr = shape
+    return [float(lr), float(ap), float(dv)]
 
 
 # ---------------------------------------------------------------------------
@@ -255,38 +272,39 @@ def read_quint_document(path: Path) -> dict[str, Any]:
 # coordinates.
 
 
-def load_quicknii(path: Path, atlas_name: str = DEFAULT_ATLAS) -> Project:
-    """Load a QuickNII JSON file into a VERSO :class:`Project`.
+def load_quicknii(path: Path) -> Project:
+    """Load a QuickNII JSON or XML file into a VERSO :class:`Project`.
 
     Supports both ``"slices"`` (native QuickNII) and ``"sections"`` (VERSO)
-    as the section list key.
+    as the section list key. The atlas is the one the file targets (see
+    :func:`document_atlas`).
 
     Args:
-        path: Path to the QuickNII ``*.json`` file.
-        atlas_name: Fallback atlas name if not present in the JSON.
+        path: Path to the QuickNII ``*.json`` or ``*.xml`` file.
 
     Returns:
-        A :class:`Project` with one :class:`Section` per entry in the JSON.
+        A :class:`Project` with one :class:`Section` per entry in the file.
+
+    Raises:
+        UnsupportedAtlasError: If the file targets an atlas VERSO does not support.
     """
     data = read_quint_document(Path(path))
-    atlas_name = _resolve_atlas_name(data.get("target", atlas_name))
+    atlas = document_atlas(data)
     project_name = data.get("name", Path(path).stem)
 
     # QuickNII/VisuAlign use "slices"; accept "sections" for forward compatibility
     raw_sections = data.get("slices") or data.get("sections", [])
-
-    # QuickNII files store anchoring in QuickNII convention; convert to the
-    # BrainGlobe (VERSO internal) convention so atlas slicing is correct.
-    # _to_quicknii_convention is self-inverse, so it also converts QN→BG.
-    bg_shape = known_atlas_shape(atlas_name)
 
     sections: list[Section] = []
     anchorings: list[list[float]] = []
     for i, raw in enumerate(raw_sections):
         parsed = _parse_section_quicknii(raw)
         anchoring = parsed["anchoring"]
-        if bg_shape is not None and any(anchoring):
-            anchoring = _to_quicknii_convention(anchoring, bg_shape)
+        # QuickNII files store anchoring in QuickNII convention; convert to the
+        # BrainGlobe (VERSO internal) convention so atlas slicing is correct.
+        # _to_quicknii_convention is self-inverse, so it also converts QN→BG.
+        if any(anchoring):
+            anchoring = _to_quicknii_convention(anchoring, atlas.shape)
         anchorings.append(anchoring)
         # An anchored slice is work already saved in QuickNII/VisuAlign.
         alignment = Alignment.from_plane(anchoring) if is_valid_plane(anchoring) else Alignment()
@@ -306,16 +324,13 @@ def load_quicknii(path: Path, atlas_name: str = DEFAULT_ATLAS) -> Project:
 
     return Project(
         name=project_name,
-        atlas=AtlasRef(name=atlas_name),
+        atlas=AtlasRef(name=atlas.name),
         sections=sections,
         interpolation_axis=interpolation_axis,
     )
 
 
-def load_visualign(
-    path: Path,
-    atlas_name: str = DEFAULT_ATLAS,
-) -> Project:
+def load_visualign(path: Path) -> Project:
     """Load a VisuAlign JSON file (with control points) into a VERSO :class:`Project`.
 
     Markers are 4-element ``[src_x, src_y, dst_x, dst_y]`` pixel arrays at the
@@ -325,12 +340,14 @@ def load_visualign(
 
     Args:
         path: Path to the VisuAlign ``*.json`` file.
-        atlas_name: Fallback atlas name if not present in the JSON.
 
     Returns:
         A :class:`Project` including :class:`WarpState` for each section.
+
+    Raises:
+        UnsupportedAtlasError: If the file targets an atlas VERSO does not support.
     """
-    project = load_quicknii(path, atlas_name=atlas_name)
+    project = load_quicknii(path)
 
     data = read_quint_document(Path(path))
     raw_sections = data.get("slices") or data.get("sections", [])
@@ -348,14 +365,14 @@ def load_visualign(
     return project
 
 
-def load_deepslice(path: Path, atlas_name: str = DEFAULT_ATLAS) -> Project:
+def load_deepslice(path: Path) -> Project:
     """Load DeepSlice output JSON as initial registration.
 
     DeepSlice output is QuickNII-compatible, so this is an alias for
     :func:`load_quicknii` with all alignment statuses set to ``IN_PROGRESS``
     (since DeepSlice results typically still need manual refinement).
     """
-    project = load_quicknii(path, atlas_name=atlas_name)
+    project = load_quicknii(path)
     for section in project.sections:
         if section.alignment.is_registered:
             section.alignment.set_auto_proposal(
@@ -477,33 +494,7 @@ def write_section_pngs(
 # ---------------------------------------------------------------------------
 
 
-def _export_anchoring(
-    anchoring: list[float],
-    atlas_shape: tuple[int, int, int] | None,
-) -> list[float]:
-    """Apply export-time anchoring transforms.
-
-    ``anchoring`` must already be in original image space (stored_anchoring
-    invariant). Only the atlas-axis convention conversion is applied.
-
-    Args:
-        anchoring: Anchoring in original image space (brainglobe convention).
-        atlas_shape: Atlas dimensions ``(AP, DV, LR)``. Pass ``None`` to skip
-            atlas convention conversion.
-
-    Returns:
-        Anchoring ready to write into a QuickNII/VisuAlign file.
-    """
-    if atlas_shape is not None:
-        return _to_quicknii_convention(anchoring, atlas_shape)
-    return list(anchoring)
-
-
-def save_quicknii_xml(
-    project: Project,
-    path: Path,
-    atlas_shape: tuple[int, int, int] | None = None,
-) -> None:
+def save_quicknii_xml(project: Project, path: Path) -> None:
     """Write alignment data in QuickNII native XML format.
 
     Only sections with a stored (COMPLETE) alignment receive an anchoring.
@@ -513,21 +504,17 @@ def save_quicknii_xml(
     Args:
         project: VERSO project to export.
         path: Destination ``*.xml`` path.
-        atlas_shape: ``(AP, DV, LR)`` voxel dimensions used for the
-            ``target-resolution`` attribute and the DV-convention conversion.
-            When *None*, inferred from the project atlas name using the built-in
-            lookup table (matching :func:`save_quicknii` / :func:`save_visualign`).
-            If it cannot be inferred, the axis conversion is skipped.
+
+    Raises:
+        UnsupportedAtlasError: If the project's atlas is not supported.
     """
-    if atlas_shape is None and project.atlas:
-        atlas_shape = known_atlas_shape(project.atlas.name)
+    shape = supported_atlas(project.atlas.name).shape
+    ap, dv, lr = shape
     lines: list[str] = ["<?xml version='1.0' encoding='UTF-8'?>"]
-    res_attr = ""
-    if atlas_shape is not None:
-        ap, dv, lr = atlas_shape
-        res_attr = f" target-resolution='{ap} {dv} {lr}'"
-    atlas_name = project.atlas.name if project.atlas else ""
-    lines.append(f"<series name='{project.name}' target='{atlas_name}'{res_attr}>")
+    lines.append(
+        f"<series name='{project.name}' target='{project.atlas.name}' "
+        f"target-resolution='{ap} {dv} {lr}'>"
+    )
 
     prefixes = [
         "' anchoring='ox=",
@@ -548,7 +535,7 @@ def save_quicknii_xml(
         )
         plane = section.alignment.registered_anchoring
         if plane is not None:
-            a = _export_anchoring(plane, atlas_shape)
+            a = _to_quicknii_convention(plane, shape)
             for prefix, val in zip(prefixes, [round(v, 4) for v in a], strict=False):
                 line += f"{prefix}{val}"
         line += "'/>"
@@ -558,11 +545,7 @@ def save_quicknii_xml(
     Path(path).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
 
 
-def save_quicknii(
-    project: Project,
-    path: Path,
-    atlas_shape: tuple[int, int, int] | None = None,
-) -> None:
+def save_quicknii(project: Project, path: Path) -> None:
     """Write alignment data in QuickNII-compatible JSON format.
 
     Only sections with a stored (COMPLETE) alignment receive an anchoring.
@@ -570,12 +553,11 @@ def save_quicknii(
     Args:
         project: VERSO project to export.
         path: Destination ``*.json`` path.
-        atlas_shape: ``(AP, DV, LR)`` voxel dimensions used for the BrainGlobe→
-            QuickNII axis convention conversion. When *None*, inferred from the
-            project atlas name using the built-in lookup table.
+
+    Raises:
+        UnsupportedAtlasError: If the project's atlas is not supported.
     """
-    if atlas_shape is None and project.atlas:
-        atlas_shape = known_atlas_shape(project.atlas.name)
+    shape = supported_atlas(project.atlas.name).shape
 
     slices_out: list[dict[str, Any]] = []
     for section in project.sections:
@@ -588,22 +570,18 @@ def save_quicknii(
         }
         plane = section.alignment.registered_anchoring
         if plane is not None:
-            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(plane, atlas_shape)]
+            entry["anchoring"] = [round(v, 4) for v in _to_quicknii_convention(plane, shape)]
         slices_out.append(entry)
 
     data: dict[str, Any] = {
         "name": project.name,
-        "target": project.atlas.name if project.atlas else "",
+        "target": project.atlas.name,
         "slices": slices_out,
     }
     Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def save_visualign(
-    project: Project,
-    path: Path,
-    atlas_shape: tuple[int, int, int] | None = None,
-) -> None:
+def save_visualign(project: Project, path: Path) -> None:
     """Write alignment + warp data in VisuAlign-compatible JSON format.
 
     Only sections with a stored (COMPLETE) alignment receive an anchoring.
@@ -613,12 +591,16 @@ def save_visualign(
     Args:
         project: VERSO project to export.
         path: Destination ``*.json`` path.
-        atlas_shape: ``(AP, DV, LR)`` voxel dimensions used for the BrainGlobe→
-            QuickNII axis convention conversion. When *None*, inferred from the
-            project atlas name using the built-in lookup table.
+
+    Raises:
+        UnsupportedAtlasError: If the project's atlas is not supported.
+        ValueError: If VisuAlign has no matching atlas (see
+            :func:`visualign_unsupported_reason`); nothing is written.
     """
-    if atlas_shape is None and project.atlas:
-        atlas_shape = known_atlas_shape(project.atlas.name)
+    reason = visualign_unsupported_reason(project.atlas.name)
+    if reason is not None:
+        raise ValueError(reason)
+    atlas = supported_atlas(project.atlas.name)
 
     slices_out: list[dict[str, Any]] = []
     for section in project.sections:
@@ -631,7 +613,7 @@ def save_visualign(
         }
         plane = section.alignment.registered_anchoring
         if plane is not None:
-            entry["anchoring"] = [round(v, 4) for v in _export_anchoring(plane, atlas_shape)]
+            entry["anchoring"] = [round(v, 4) for v in _to_quicknii_convention(plane, atlas.shape)]
         if section.warp.control_points:
             # Markers are written in display space — the same space VERSO stores
             # control points in — with no flip applied. Flips are represented
@@ -640,9 +622,10 @@ def save_visualign(
             entry["markers"] = _control_points_to_markers(section.warp.control_points)
         slices_out.append(entry)
 
-    va_target, va_resolution = _visualign_target(project.atlas.name if project.atlas else "")
-    data: dict[str, Any] = {"name": project.name, "target": va_target}
-    if va_resolution is not None:
-        data["target-resolution"] = va_resolution
-    data["slices"] = slices_out
+    data: dict[str, Any] = {
+        "name": project.name,
+        "target": atlas.visualign_target,
+        "target-resolution": _target_resolution_lr_ap_dv(atlas.shape),
+        "slices": slices_out,
+    }
     Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
