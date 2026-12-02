@@ -186,7 +186,36 @@ def test_overlay_labels_match_quantification():
     reg._atlas_volume = atlas
 
     expected = reg.image_to_atlas(section.id, kind="annotation", space="working")
-    np.testing.assert_array_equal(_overlay_labels(section, atlas, plane, w, h), expected)
+    labels, _ = _overlay_labels(section, atlas, plane, w, h)
+    np.testing.assert_array_equal(labels, expected)
+
+
+def test_overlay_export_leaves_out_of_volume_transparent():
+    """Nothing is drawn outside the atlas volume, and no line where it ends.
+
+    The brain reaches the volume's right face and the plane extends half a
+    volume past it. Like the GUI overlay, the export leaves those pixels
+    transparent instead of repeating the edge voxels outwards, and draws no
+    outline along the volume edge: that is where the atlas ends, not an
+    anatomical boundary (zeroing the labels outside would draw one).
+    """
+    labels = np.zeros((_DV, _LR), dtype=np.uint32)
+    labels[3:27, 8:] = 1 + np.arange(24)[:, None] // 8  # three layers reaching LR = _LR
+    plane = [0.0, 1.0, 0.0, 1.5 * _LR, 0.0, 0.0, 0.0, 0.0, float(_DV)]  # right third outside
+    w, h = 240, 120
+    edge = round(w / 1.5)  # first output column outside the volume
+    section = make_section(plane=plane, work=(w, h))
+
+    atlas = _atlas(labels)
+    filled = render_overlay_rgba(section, atlas, w, h, smoothing=0.0, overlay_style="filled")
+    outline = render_overlay_rgba(section, atlas, w, h, smoothing=0.0, thickness=1)
+
+    assert filled[:, :edge, 3].any()
+    assert not filled[:, edge:, 3].any()
+    assert not outline[:, edge:, 3].any()
+    # Just inside the edge only the four horizontal layer boundaries cross; a
+    # vertical line along the edge would light most of the brain's 96 rows.
+    assert outline[:, edge - 3 : edge, 3].any(axis=1).sum() < h // 4
 
 
 # --- Filled-regions mode -----------------------------------------------------

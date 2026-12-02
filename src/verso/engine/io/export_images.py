@@ -207,7 +207,7 @@ def _boundary_mask(compact: np.ndarray, brain: np.ndarray) -> np.ndarray:
 
 def _overlay_labels(
     section: Section, atlas: AtlasVolume, anchoring: list[float], w: int, h: int
-) -> np.ndarray:
+) -> tuple[np.ndarray, np.ndarray]:
     """Atlas region IDs on a ``(h, w)`` grid over the section, warp included.
 
     Each grid pixel is mapped section → atlas the way quantification maps a
@@ -217,6 +217,11 @@ def _overlay_labels(
     quantification's. Warping an already-sampled label map instead resamples
     it: that rounds to a neighbouring voxel, and ``cv2.remap`` (no ``uint32``)
     needed a float cast that corrupted IDs above 2**24 (#72).
+
+    Returns:
+        ``(labels, in_bounds)`` as :meth:`AtlasVolume.sample_labels_at` gives
+        them: pixels outside the atlas volume carry the nearest edge voxel's
+        label and ``in_bounds`` False.
 
     Raises:
         ValueError: If the section has control points but no working-resolution
@@ -242,11 +247,7 @@ def _overlay_labels(
         uv = warp_points_section_to_atlas(st, src, dst, work_w, work_h)
         o, u, v = anchoring_to_vectors(anchoring)
         grid = (o + uv[:, :1] * u + uv[:, 1:] * v).reshape(h, w, 3)
-    # sample_labels_at clamps out-of-volume pixels to the nearest edge voxel.
-    # That is background (0) wherever the volume's faces are unlabelled, as in
-    # Allen; image_to_atlas and the GUI zero them explicitly instead.
-    labels, _ = atlas.sample_labels_at(grid)
-    return labels
+    return atlas.sample_labels_at(grid)
 
 
 def render_overlay_rgba(
@@ -287,7 +288,8 @@ def render_overlay_rgba(
         thickness: Outline thickness in output pixels (ignored for ``"filled"``).
 
     Returns:
-        uint8 ``(out_h, out_w, 4)`` RGBA. Background pixels have alpha 0.
+        uint8 ``(out_h, out_w, 4)`` RGBA. Background pixels and pixels outside
+        the atlas volume have alpha 0.
 
     Raises:
         ValueError: If the section has control points but no working-resolution
@@ -299,7 +301,7 @@ def render_overlay_rgba(
 
     base_w = max(1, round(out_w / scale))
     base_h = max(1, round(out_h / scale))
-    labels = _overlay_labels(section, atlas, anchoring, base_w, base_h)
+    labels, in_bounds = _overlay_labels(section, atlas, anchoring, base_w, base_h)
 
     sigma = max(0.0, min(smoothing, 100.0)) / 100.0 * _MAX_SMOOTHING_SIGMA
     smooth_ids, _ = _smooth_label_map(labels, out_w, out_h, sigma)
@@ -308,30 +310,36 @@ def render_overlay_rgba(
     canvas = np.zeros((out_h, out_w, 4), dtype=np.uint8)
 
     if overlay_style == "filled":
-        rgb = atlas.colorize_labels(smooth_ids)
-        alpha = np.where(smooth_ids > 0, round(alpha_scalar * 255), 0).astype(np.uint8)
-        canvas[..., :3] = rgb
-        canvas[..., 3] = alpha
-        return canvas
+        canvas[..., :3] = atlas.colorize_labels(smooth_ids)
+        canvas[..., 3] = np.where(smooth_ids > 0, round(alpha_scalar * 255), 0).astype(np.uint8)
+    else:
+        # Outline: edge mask from the smoothed label map, dilated to the
+        # requested thickness, then lightly feathered for anti-aliasing.
+        _, compact = np.unique(smooth_ids, return_inverse=True)
+        compact = compact.reshape(smooth_ids.shape).astype(np.int32)
+        brain = smooth_ids > 0
+        edges = _boundary_mask(compact, brain)
 
-    # Outline: edge mask from the smoothed label map, dilated to the requested
-    # thickness, then lightly feathered for anti-aliasing.
-    _, compact = np.unique(smooth_ids, return_inverse=True)
-    compact = compact.reshape(smooth_ids.shape).astype(np.int32)
-    brain = smooth_ids > 0
-    edges = _boundary_mask(compact, brain)
+        line = edges.astype(np.float32)
+        if thickness > 1:
+            k = int(thickness)
+            line = cv2.dilate(line, np.ones((k, k), np.float32))
+        line = cv2.GaussianBlur(line, (0, 0), 0.8)
+        line = np.clip(line, 0.0, 1.0)
 
-    line = edges.astype(np.float32)
-    if thickness > 1:
-        k = int(thickness)
-        line = cv2.dilate(line, np.ones((k, k), np.float32))
-    line = cv2.GaussianBlur(line, (0, 0), 0.8)
-    line = np.clip(line, 0.0, 1.0)
+        canvas[..., 0] = int(color[0])
+        canvas[..., 1] = int(color[1])
+        canvas[..., 2] = int(color[2])
+        canvas[..., 3] = np.round(line * alpha_scalar * 255).astype(np.uint8)
 
-    canvas[..., 0] = int(color[0])
-    canvas[..., 1] = int(color[1])
-    canvas[..., 2] = int(color[2])
-    canvas[..., 3] = np.round(line * alpha_scalar * 255).astype(np.uint8)
+    # Pixels outside the atlas volume stay transparent, as in the GUI overlay.
+    # Their labels are kept (clamped to the edge voxel) rather than zeroed, so
+    # no outline is drawn where the volume edge cuts the brain: that edge is
+    # where the atlas ends, not an anatomical boundary.
+    outside = cv2.resize(
+        (~in_bounds).astype(np.uint8), (out_w, out_h), interpolation=cv2.INTER_NEAREST
+    )
+    canvas[outside.astype(bool), 3] = 0
     return canvas
 
 

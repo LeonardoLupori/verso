@@ -169,7 +169,10 @@ exactly quantification's. Remapping an already-sampled label map instead
 rounds to a neighbouring voxel (about 8% of brain pixels on a real Allen
 slice), and `cv2.remap`, which has no `uint32`, needed a float cast that
 corrupted Allen IDs above 2²⁴ (#72). Sampling and warping the base grid take
-~60 ms for a 456 × 320 grid with 25 control points.
+~60 ms for a 456 × 320 grid with 25 control points. Pixels outside the atlas
+volume are left transparent, as in the GUI overlay; their clamped edge labels
+are kept rather than zeroed, so no outline is drawn where the volume edge cuts
+the brain.
 
 ### GUI integration
 
