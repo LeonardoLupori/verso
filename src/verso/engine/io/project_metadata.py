@@ -1,9 +1,9 @@
 """In-place operations on a VERSO project.
 
 Serialization itself lives on the data model (``Project.save`` / ``Project.load``).
-This module holds helpers that augment a project: populating derived metadata
-(image dimensions, atlas resolution/shape) at creation time and importing styling
-(channel colors, control-point style) from another project.
+This module holds helpers that augment a project: derived metadata (image sizes,
+atlas resolution/shape) and styling (channel colors, control-point style)
+imported from another project.
 """
 
 from __future__ import annotations
@@ -13,10 +13,9 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from verso.engine.model.project import Project
+from verso.engine.model.project import AtlasRef, Project
 
 if TYPE_CHECKING:
-    from verso.engine.atlas import AtlasVolume
     from verso.engine.model.project import Section
 
 _log = logging.getLogger(__name__)
@@ -36,50 +35,30 @@ def _resolve(path: str, project_dir: Path) -> Path:
     return p if p.is_absolute() else project_dir / p
 
 
-def populate_metadata(
-    project: Project,
-    project_dir: Path,
-    *,
-    atlas: AtlasVolume | None = None,
-) -> None:
-    """Populate derived metadata (image dims + atlas resolution/shape) in place.
+def atlas_ref(atlas_name: str) -> AtlasRef:
+    """An :class:`AtlasRef` for ``atlas_name`` with its resolution and shape filled in.
 
-    Called at project creation to make the file self-contained for pixel <->
-    atlas voxel mapping. Only fields that are still unpopulated (``0`` / ``0.0``
-    / ``(0, 0, 0)``) are filled, so already-complete projects are untouched.
-    Image dimensions come from the image files via :func:`image_dimensions`;
-    atlas resolution and shape come from ``atlas`` if supplied, else from a
-    freshly constructed :class:`~verso.engine.atlas.AtlasVolume`.
+    Projects store both so the project file is self-contained for pixel <->
+    atlas voxel mapping. They come from the atlas's BrainGlobe metadata
+    (:func:`~verso.engine.atlas.atlas_metadata`), which on first use downloads
+    the atlas manifest but not its volumes.
 
     Args:
-        project: Project to update in place.
-        project_dir: Directory containing the project file, used to resolve
-            relative ``thumbnail_path`` entries.
-        atlas: Optional already-loaded atlas volume to read metadata from,
-            avoiding a re-fetch by name.
+        atlas_name: BrainGlobe atlas name, e.g. ``"allen_mouse_25um"``.
 
     Raises:
-        FileNotFoundError: If an image needed for dimensions is missing.
-        AtlasUnavailableError: If the atlas metadata cannot be obtained (e.g. the
-            atlas is not cached locally and cannot be downloaded).
+        AtlasUnavailableError: If the metadata cannot be obtained (e.g. the atlas
+            is not cached locally and cannot be downloaded).
     """
-    project_dir = Path(project_dir)
-    for section in project.sections:
-        _fill_dimensions(section, project_dir, project.working_scale)
+    from verso.engine.atlas import atlas_metadata
 
-    ref = project.atlas
-    if ref.resolution_um <= 0 or any(d <= 0 for d in ref.shape):
-        if atlas is None:
-            try:
-                from verso.engine.atlas import AtlasVolume
-
-                atlas = AtlasVolume(ref.name)
-            except Exception as exc:
-                raise AtlasUnavailableError(
-                    f"Cannot populate atlas metadata for {ref.name!r}: {exc}"
-                ) from exc
-        ref.resolution_um = float(atlas.resolution_um)
-        ref.shape = tuple(int(v) for v in atlas.shape)  # type: ignore[assignment]
+    try:
+        resolution_um, shape = atlas_metadata(atlas_name)
+    except Exception as exc:
+        raise AtlasUnavailableError(
+            f"Cannot read the metadata of atlas {atlas_name!r}: {exc}"
+        ) from exc
+    return AtlasRef(name=atlas_name, resolution_um=resolution_um, shape=shape)
 
 
 def fill_section_dimensions(
@@ -87,10 +66,9 @@ def fill_section_dimensions(
 ) -> list[str]:
     """Record the original and working image sizes of sections that lack them.
 
-    Like the dimension part of :func:`populate_metadata`, but section by
-    section: one image that can't be read doesn't stop the others. Sections
-    whose sizes are already set are left alone, so this is cheap to call on
-    every project load.
+    Section by section: one image that can't be read doesn't stop the others.
+    Sections whose sizes are already set are left alone, so this is cheap to
+    call on every project load.
 
     Args:
         sections: Sections to fill in place.

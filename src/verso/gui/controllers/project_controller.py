@@ -616,8 +616,8 @@ class ProjectController:
         project.sections.extend(new_sections)
         project.sort_sections()
         generate_thumbnails(new_sections, project.working_scale, self._window, title="Add images")
-        # Registration needs each image's size; New Project and Import record it
-        # in populate_metadata, Add images here (#75).
+        # Registration needs each image's size; project creation records it, and
+        # Add images here (#75).
         from verso.engine.io.project_metadata import fill_section_dimensions
 
         fill_section_dimensions(new_sections, project_path.parent, project.working_scale)

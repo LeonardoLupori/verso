@@ -27,21 +27,20 @@ from verso.engine.project_setup import (
 )
 
 
-class _StubAtlas:
-    """Stand-in for AtlasVolume so the tests need no atlas download."""
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.resolution_um = 25.0
-
-    @property
-    def shape(self) -> tuple[int, int, int]:
-        return (528, 320, 456)
+@pytest.fixture
+def stub_atlas(monkeypatch):
+    """Atlas metadata without a BrainGlobe download."""
+    monkeypatch.setattr("verso.engine.atlas.atlas_metadata", lambda name: (25.0, (528, 320, 456)))
 
 
 @pytest.fixture
-def stub_atlas(monkeypatch):
-    monkeypatch.setattr("verso.engine.atlas.AtlasVolume", _StubAtlas)
+def offline_atlas(monkeypatch):
+    """Atlas metadata that cannot be fetched, as offline on first use."""
+
+    def _offline(name):
+        raise OSError("offline")
+
+    monkeypatch.setattr("verso.engine.atlas.atlas_metadata", _offline)
 
 
 def _tiff(path: Path, width: int, height: int, channels: int = 3) -> Path:
@@ -206,19 +205,18 @@ def test_create_project_needs_images(tmp_path: Path):
     assert not (tmp_path / "p").exists()
 
 
-def test_create_project_raises_when_atlas_is_unavailable(tmp_path: Path, monkeypatch):
-    def _fail(name):
-        raise OSError("offline")
-
-    monkeypatch.setattr("verso.engine.atlas.AtlasVolume", _fail)
+def test_create_project_writes_nothing_when_atlas_is_unavailable(tmp_path: Path, offline_atlas):
+    """The atlas is checked first, so retrying doesn't hit "folder already exists"."""
     with pytest.raises(AtlasUnavailableError):
         create_project("p", tmp_path, [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)], atlas_name="x")
+    assert not (tmp_path / "p").exists()
 
 
 # --- create_project_from_quint ------------------------------------------------
 
 
-def test_create_project_from_quint(tmp_path: Path, stub_atlas):
+def _quint_inputs(tmp_path: Path) -> tuple[Path, dict]:
+    """A two-slice VisuAlign JSON and its matched registration images."""
     json_path = tmp_path / "va.json"
     json_path.write_text(
         json.dumps(
@@ -243,6 +241,11 @@ def test_create_project_from_quint(tmp_path: Path, stub_atlas):
     for i in (1, 2):
         Image.new("RGB", (100, 80)).save(imgs / f"IMG_000{i}.png")
     matched, _ = match_registration_images(json_path, imgs)
+    return json_path, matched
+
+
+def test_create_project_from_quint(tmp_path: Path, stub_atlas):
+    json_path, matched = _quint_inputs(tmp_path)
 
     project, path = create_project_from_quint(
         json_path, "Imported", tmp_path / "out", registration_paths=matched
@@ -258,3 +261,14 @@ def test_create_project_from_quint(tmp_path: Path, stub_atlas):
         320,
         456,
     )
+
+
+def test_create_project_from_quint_writes_nothing_when_atlas_is_unavailable(
+    tmp_path: Path, offline_atlas
+):
+    json_path, matched = _quint_inputs(tmp_path)
+    with pytest.raises(AtlasUnavailableError):
+        create_project_from_quint(
+            json_path, "Imported", tmp_path / "out", registration_paths=matched
+        )
+    assert not (tmp_path / "out").exists()

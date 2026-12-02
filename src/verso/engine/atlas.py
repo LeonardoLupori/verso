@@ -123,6 +123,28 @@ def orientation_labels(interpolation_axis: str) -> dict[str, str]:
     return dict(_ORIENTATION_LABELS[interpolation_axis])
 
 
+def atlas_metadata(atlas_name: str) -> tuple[float, tuple[int, int, int]]:
+    """Resolution and shape of a BrainGlobe atlas, without loading its volumes.
+
+    BrainGlobe reads both from the atlas manifest. On first use this downloads
+    only the manifest and metadata files (well under 1 MB); the volumes that
+    :class:`AtlasVolume` loads are left alone, so this is the cheap way to make
+    a project file self-contained.
+
+    Args:
+        atlas_name: BrainGlobe atlas name, e.g. ``"allen_mouse_25um"``.
+
+    Returns:
+        ``(resolution_um, shape)``: isotropic resolution in µm per voxel, and the
+        volume shape in BrainGlobe's ``(AP, DV, LR)`` order.
+    """
+    from brainglobe_atlasapi import BrainGlobeAtlas
+
+    atlas = BrainGlobeAtlas(atlas_name, check_latest=False)
+    ap, dv, lr = (int(v) for v in atlas.shape)
+    return float(atlas.resolution[0]), (ap, dv, lr)
+
+
 class AtlasVolume:
     """Wraps a brainglobe atlas for 2D slicing and color mapping."""
 

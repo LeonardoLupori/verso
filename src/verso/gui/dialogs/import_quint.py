@@ -621,7 +621,6 @@ class ImportQuintDialog(QDialog):
                 atlas_name=self._atlas_combo.currentText().strip() or None,
                 interpolation_axis=SLICING_ORIENTATION_TO_AXIS.get(orientation),
                 on_progress=progress.tick,
-                should_cancel=progress.skipped,
             )
         except Exception as exc:
             progress.close()

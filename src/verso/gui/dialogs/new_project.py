@@ -498,7 +498,6 @@ class NewProjectDialog(QDialog):
                 atlas_name=atlas,
                 interpolation_axis=interpolation_axis,
                 on_progress=progress.tick,
-                should_cancel=progress.skipped,
             )
         except Exception as exc:
             progress.close()

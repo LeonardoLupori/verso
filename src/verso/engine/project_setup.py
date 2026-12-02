@@ -6,11 +6,14 @@ same calls, in the same order:
 1. pick the project folder and file name (:func:`project_paths`);
 2. build the sections (:func:`create_project`: from image files;
    :func:`create_project_from_quint`: from a QuickNII/VisuAlign JSON);
-3. seed the display channels from the first image (:func:`seed_channels`);
-4. save the project, generate the working-resolution copies
-   (:func:`generate_working_copies`) and cache image and atlas metadata
-   (:func:`~verso.engine.io.project_metadata.populate_metadata`), then save
-   again.
+3. read the atlas resolution and shape
+   (:func:`~verso.engine.io.project_metadata.atlas_ref`) before anything is
+   written, so a failure (e.g. offline on first use) leaves no folder behind;
+4. seed the display channels from the first image (:func:`seed_channels`);
+5. save the project, generate the working-resolution copies
+   (:func:`generate_working_copies`) and record the image sizes
+   (:func:`~verso.engine.io.project_metadata.fill_section_dimensions`), then
+   save again.
 
 Only the project folder is created up front; ``thumbnails/`` is created by the
 first working copy written into it, and every other subfolder by whatever
@@ -35,10 +38,10 @@ from verso.engine.io.image_io import (
     probe_channels,
     thumbnail_filename,
 )
-from verso.engine.io.project_metadata import populate_metadata
+from verso.engine.io.project_metadata import atlas_ref, fill_section_dimensions
 from verso.engine.io.quint_import import build_quint_project
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
-from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
+from verso.engine.model.project import ChannelSpec, Project, Section
 from verso.engine.sections import natural_name_key
 
 _log = logging.getLogger(__name__)
@@ -242,23 +245,20 @@ def _finish(
     folder: Path,
     project_file: Path,
     on_progress: ProgressCallback | None,
-    should_cancel: CancelCallback | None,
 ) -> None:
-    """Shared tail: seed channels, save, working copies, metadata, save again."""
+    """Shared tail: seed channels, save, working copies, image sizes, save again."""
     if not seed_channels(project):
         project.channels = default_channel_specs(["Ch 0"], "")
     project.sort_sections()
     project.save(project_file)
-    generate_working_copies(
-        project.sections,
-        project.working_scale,
-        on_progress=on_progress,
-        should_cancel=should_cancel,
-    )
-    # Image dimensions and atlas resolution/shape make the saved project
-    # self-contained for pixel <-> atlas voxel mapping. This needs the atlas,
-    # downloaded on first use; fail loudly rather than write an unusable project.
-    populate_metadata(project, folder)
+    generate_working_copies(project.sections, project.working_scale, on_progress=on_progress)
+    # Image sizes, with the atlas resolution and shape, make the saved project
+    # self-contained for pixel <-> atlas voxel mapping; fail loudly rather than
+    # write an unusable project.
+    failed = set(fill_section_dimensions(project.sections, folder, project.working_scale))
+    if failed:
+        names = ", ".join(Path(s.original_path).name for s in project.sections if s.id in failed)
+        raise FileNotFoundError(f"Cannot read the image size of: {names}")
     project.save(project_file)
 
 
@@ -270,7 +270,6 @@ def create_project(
     atlas_name: str,
     interpolation_axis: str = "AP",
     on_progress: ProgressCallback | None = None,
-    should_cancel: CancelCallback | None = None,
 ) -> tuple[Project, Path]:
     """Create a project folder from section images and write its project file.
 
@@ -287,8 +286,6 @@ def create_project(
         interpolation_axis: Slicing axis: ``"AP"``, ``"ML"`` or ``"DV"``.
         on_progress: Called as ``(done, total, image_name)`` while working copies
             are generated.
-        should_cancel: Polled between working copies; returning True skips the
-            remaining ones (they are generated when first shown).
 
     Returns:
         ``(project, project_file)``.
@@ -296,11 +293,12 @@ def create_project(
     Raises:
         ValueError: If ``images`` is empty.
         ProjectFolderNotEmptyError: If the project folder exists and is not empty.
-        AtlasUnavailableError: If the atlas metadata cannot be obtained. The
-            project file has then been written without it.
+        AtlasUnavailableError: If the atlas metadata cannot be obtained. Nothing
+            has been written then.
     """
     if not images:
         raise ValueError("A project needs at least one section image.")
+    atlas = atlas_ref(atlas_name)  # before writing anything; downloaded on first use
     folder, project_file = _make_folder(location, name)
 
     entries = sorted(
@@ -322,12 +320,12 @@ def create_project(
     ]
     project = Project(
         name=name,
-        atlas=AtlasRef(name=atlas_name),
+        atlas=atlas,
         sections=sections,
         interpolation_axis=interpolation_axis,
         working_scale=compute_working_scale([(s.original_path, s.scene_index) for s in sections]),
     )
-    _finish(project, folder, project_file, on_progress, should_cancel)
+    _finish(project, folder, project_file, on_progress)
     return project, project_file
 
 
@@ -341,7 +339,6 @@ def create_project_from_quint(
     atlas_name: str | None = None,
     interpolation_axis: str | None = None,
     on_progress: ProgressCallback | None = None,
-    should_cancel: CancelCallback | None = None,
 ) -> tuple[Project, Path]:
     """Create a project folder from a QuickNII/VisuAlign JSON.
 
@@ -360,7 +357,6 @@ def create_project_from_quint(
         atlas_name: BrainGlobe atlas to force; ``None`` keeps the JSON's target.
         interpolation_axis: Slicing axis to force; ``None`` keeps the inferred one.
         on_progress: As in :func:`create_project`.
-        should_cancel: As in :func:`create_project`.
 
     Returns:
         ``(project, project_file)``.
@@ -368,9 +364,10 @@ def create_project_from_quint(
     Raises:
         ProjectFolderNotEmptyError: If the project folder exists and is not empty.
         ValueError: If a section has no resolved image.
-        AtlasUnavailableError: If the atlas metadata cannot be obtained.
+        AtlasUnavailableError: If the atlas metadata cannot be obtained. Nothing
+            has been written then.
     """
-    folder, project_file = _make_folder(location, name)
+    folder, project_file = project_paths(location, name)
     project = build_quint_project(
         json_path,
         folder,
@@ -380,5 +377,7 @@ def create_project_from_quint(
         interpolation_axis=interpolation_axis,
     )
     project.name = name
-    _finish(project, folder, project_file, on_progress, should_cancel)
+    project.atlas = atlas_ref(project.atlas.name)  # before writing anything, as in create_project
+    _make_folder(location, name)
+    _finish(project, folder, project_file, on_progress)
     return project, project_file

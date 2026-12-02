@@ -444,8 +444,8 @@ class OverviewView(QWidget):
     def _dims_text(section: Section) -> str:
         """Return "W x H" for a section's registration image.
 
-        Read from the section's cached ``resolution_thumbnail_wh`` (populated by
-        ``populate_metadata`` at import and persisted in the project file).
+        Read from the section's cached ``resolution_thumbnail_wh`` (recorded when
+        the project is created and persisted in the project file).
         """
         w, h = section.resolution_thumbnail_wh
         return f"{w} x {h}"

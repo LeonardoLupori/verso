@@ -48,8 +48,8 @@ class AtlasRef:
     ``resolution_um`` (isotropic, microns per voxel) and ``shape`` (voxel
     dimensions in BrainGlobe's ``(AP, DV, LR)`` order) are cached here so the
     project file is self-contained for coordinate work without re-fetching the
-    atlas. They are ``0.0`` / ``(0, 0, 0)`` until populated (see
-    ``populate_metadata``).
+    atlas. :func:`~verso.engine.io.project_metadata.atlas_ref` fills them when a
+    project is created.
     """
 
     name: str
