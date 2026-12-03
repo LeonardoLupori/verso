@@ -235,3 +235,5 @@ def connect_signals(window: MainWindow) -> None:
     # CP add/delete changes the warp dot even when the dirty flag is unchanged
     # (e.g. removing the last CP → gray).
     window._warp.cp_changed.connect(window._refresh_current_step_dot)
+    # ...and whether the Batch menu offers clearing manual / automatic points.
+    window._warp.cp_changed.connect(window._update_deepslice_enabled)
