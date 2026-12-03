@@ -28,9 +28,12 @@ _qt_log = logging.getLogger("verso.qt")
 def install_excepthook(log_path: Path) -> None:
     """Install a ``sys.excepthook`` that logs uncaught exceptions and alerts the user.
 
-    Logs the full traceback, then — only if a ``QApplication`` is running — shows
-    a critical dialog naming ``log_path`` so the user can find and send the log.
-    The previous hook is still called so debuggers keep working.
+    Logs the full traceback, then — only on the UI thread, with a
+    ``QApplication`` running — shows a critical dialog naming ``log_path`` so the
+    user can find and send the log. An exception on another thread (e.g. one
+    escaping a background job's ``run``) is only logged: widgets must not be
+    created off the UI thread, and doing so crashes VERSO. The previous hook is
+    still called so debuggers keep working.
 
     Args:
         log_path: The active log file, surfaced to the user in the dialog.
@@ -49,7 +52,9 @@ def install_excepthook(log_path: Path) -> None:
 
         _log.critical("Uncaught exception", exc_info=(exc_type, exc_value, exc_tb))
 
-        if QApplication.instance() is not None:
+        # VERSO creates its QApplication on Python's main thread (app.run).
+        on_ui_thread = threading.current_thread() is threading.main_thread()
+        if on_ui_thread and QApplication.instance() is not None:
             details = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
             box = QMessageBox()
             box.setIcon(QMessageBox.Icon.Critical)
