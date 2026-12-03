@@ -545,7 +545,7 @@ class AtlasVolume:
 
     def default_anchoring(
         self,
-        axis: int = 1,
+        axis: int,
         aspect_ratio: float = 1.0,
     ) -> list[float]:
         """Return a centered anchoring perpendicular to ``axis`` for this atlas.
@@ -553,6 +553,12 @@ class AtlasVolume:
         The plane is constructed in the two in-plane axes (derived from
         :func:`verso.engine.anchoring._in_plane_axes`) with ``u`` spanning
         the full in-plane width and ``v`` sized to ``aspect_ratio``.
+
+        Args:
+            axis: Anchoring voxel axis the project is sliced along (0 = ML /
+                sagittal, 1 = AP / coronal, 2 = DV / horizontal;
+                ``Project.interpolation_axis_index``).
+            aspect_ratio: Section width / height.
         """
         from verso.engine.anchoring import _in_plane_axes
 

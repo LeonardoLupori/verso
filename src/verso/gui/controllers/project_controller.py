@@ -29,7 +29,7 @@ from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.dialogs.new_project import NewProjectDialog
-from verso.gui.utils import warn_if_missing_dimensions
+from verso.gui.utils import require, warn_if_missing_dimensions
 
 _log = logging.getLogger(__name__)
 
@@ -81,9 +81,8 @@ class ProjectController:
 
     @property
     def interpolation_axis(self) -> int:
-        """The anchoring voxel axis index for the current project."""
-        project = self._state.project
-        return 1 if project is None else project.interpolation_axis_index
+        """The anchoring voxel axis index of the open project (one must be open)."""
+        return require(self._state.project).interpolation_axis_index
 
     def anchoring_position_mm(self, anchoring: list[float]) -> float:
         """Millimetre position of a plane along the interpolation axis."""

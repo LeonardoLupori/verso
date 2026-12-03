@@ -859,6 +859,7 @@ def test_reset_in_progress_to_default_proposals_clears_deepslice_metadata(tmp_pa
     changed = reset_in_progress_to_default_proposals(
         project.sections,
         atlas_shape=(528, 320, 456),
+        interpolation_axis=1,
     )
 
     assert changed == 2
@@ -939,6 +940,7 @@ def test_reset_default_proposals_interpolates_flipped_keyframe_in_display_space(
     changed = reset_in_progress_to_default_proposals(
         project.sections,
         atlas_shape=atlas_shape,
+        interpolation_axis=1,
     )
 
     assert changed == 1
@@ -958,6 +960,7 @@ def test_reset_to_default_can_clear_complete_alignments(tmp_path: Path):
     changed = reset_in_progress_to_default_proposals(
         project.sections,
         atlas_shape=(528, 320, 456),
+        interpolation_axis=1,
         include_complete=True,
     )
 

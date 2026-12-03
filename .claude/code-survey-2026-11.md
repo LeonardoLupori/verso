@@ -282,9 +282,15 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   `working_scale` default is `constants.WORKING_SCALE`. The control-point colour
   still has four GUI-side representations (`"#fff500"`, `(255,245,0)`,
   `"Yellow"`, `"Orange"`).
-- [#91](https://github.com/LeonardoLupori/verso/issues/91) · **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
+- ~~[#91](https://github.com/LeonardoLupori/verso/issues/91) · **Hidden coronal default (`axis=1`)** in five signatures. The fallback plane
   in `section_canvas_panel` therefore shows a coronal plane in sagittal
-  projects.
+  projects.~~ **Solved (branch `survey-fixes`):** the canvas panel knows the
+  project's slicing axis and has one `plane()` that it draws and Align's Save
+  stores; `AtlasVolume.default_anchoring`, `interpolate_anchorings`,
+  `initialize_default_anchorings` and `reset_in_progress_to_default_proposals`
+  take the axis without a default. `infer_interpolation_axis(default=1)` keeps
+  its default on purpose: it infers the axis from data, coronal when there is
+  none.
 - ~~**Two working↔full conversions:** a uniform `working_scale` in the GUI versus
   per-axis `work_w/full_w` in registration.~~ **Solved:** point coordinates go
   through `frames.original_to_working` / `working_to_original` (per-axis ratio)

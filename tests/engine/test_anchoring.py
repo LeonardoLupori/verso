@@ -461,7 +461,7 @@ def test_interpolate_anchorings_uses_decomposed_space(tmp_path):
         ),
     ]
 
-    interpolate_anchorings(sections, atlas_shape=(528, 320, 456))
+    interpolate_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
 
     expected = propagate_series_anchorings(
         image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
@@ -496,7 +496,7 @@ def test_interpolated_proposal_drops_a_stale_saved_plane():
     ]
     sections[1].alignment.status = AlignmentStatus.IN_PROGRESS  # saved plane, but not COMPLETE
 
-    interpolate_anchorings(sections, atlas_shape=(528, 320, 456))
+    interpolate_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
 
     middle = sections[1].alignment
     assert middle.stored_anchoring is None
@@ -531,7 +531,7 @@ def test_interpolate_anchorings_with_one_keyframe_matches_series_interpolation(t
         ),
     ]
 
-    interpolate_anchorings(sections, atlas_shape=(528, 320, 456))
+    interpolate_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
 
     expected = propagate_series_anchorings(
         image_sizes=[(1000, 800), (1000, 800)],
@@ -580,7 +580,7 @@ def test_initialize_default_anchorings_preserves_manual_edits(tmp_path):
         ),
     ]
 
-    initialize_default_anchorings(sections, atlas_shape=(528, 320, 456))
+    initialize_default_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
 
     assert sections[0].alignment.status == AlignmentStatus.IN_PROGRESS
     assert sections[0].alignment.source == "series_interpolation"
@@ -641,7 +641,7 @@ def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling(t
         _section("c", 7, 2),  # NOT_STARTED → gets a default proposal
     ]
 
-    initialize_default_anchorings(sections, atlas_shape=(528, 320, 456))
+    initialize_default_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
 
     # The saved sibling is untouched.
     assert sections[0].alignment.stored_anchoring == saved
@@ -711,7 +711,7 @@ def test_interpolate_anchorings_handles_horizontally_flipped_stored_keyframe(
         ),
     ]
 
-    interpolate_anchorings(sections, atlas_shape=atlas_shape)
+    interpolate_anchorings(sections, atlas_shape=atlas_shape, interpolation_axis=1)
 
     middle = unpack_series_anchoring(sections[1].alignment.current_anchoring, 1000, 800)
     np.testing.assert_allclose(middle[4], math.sin(angle), atol=1e-9)
@@ -769,7 +769,7 @@ def test_interpolate_anchorings_duplicate_serial_strips_inplane_rotation_keeps_t
         ),
     ]
 
-    interpolate_anchorings(sections, atlas_shape=atlas_shape)
+    interpolate_anchorings(sections, atlas_shape=atlas_shape, interpolation_axis=1)
 
     duplicate_unpacked = unpack_series_anchoring(
         sections[0].alignment.current_anchoring,

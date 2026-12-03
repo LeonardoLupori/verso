@@ -397,7 +397,7 @@ def _saved_keyframes(sections: list) -> list[list[float] | None]:
 def interpolate_anchorings(
     sections: list,
     atlas_shape: tuple[int, int, int],
-    interpolation_axis: int = 1,
+    interpolation_axis: int,
     reverse_axis: bool = False,
     center_proposals: bool = True,
 ) -> None:
@@ -405,7 +405,8 @@ def interpolate_anchorings(
 
     Handles the no-stored-anchoring and one-stored-anchoring cases, where
     endpoint controls are synthesized (from ``atlas_shape``) before linear
-    interpolation.
+    interpolation. ``interpolation_axis`` is the anchoring voxel axis the
+    series runs along (0 = ML, 1 = AP, 2 = DV; ``Project.interpolation_axis_index``).
     """
     ordered = sorted(sections, key=lambda s: s.slice_index)
     propagated_anchorings = propagate_series_anchorings(
@@ -431,7 +432,7 @@ def interpolate_anchorings(
 def initialize_default_anchorings(
     sections: list,
     atlas_shape: tuple[int, int, int],
-    interpolation_axis: int = 1,
+    interpolation_axis: int,
     reverse_axis: bool = False,
 ) -> None:
     """Seed not-yet-aligned sections with default series proposals.
@@ -446,7 +447,8 @@ def initialize_default_anchorings(
     Args:
         sections: The project's sections (in series order).
         atlas_shape: BrainGlobe annotation shape ``(AP, DV, LR)``.
-        interpolation_axis: Anchoring voxel axis the series runs along.
+        interpolation_axis: Anchoring voxel axis the series runs along (0 = ML,
+            1 = AP, 2 = DV; ``Project.interpolation_axis_index``).
         reverse_axis: Reverse the default proposal direction along that axis.
     """
     from verso.engine.model.alignment import AlignmentStatus
@@ -482,13 +484,15 @@ def initialize_default_anchorings(
 def reset_in_progress_to_default_proposals(
     sections: list[Section],
     atlas_shape: tuple[int, int, int],
-    interpolation_axis: int = 1,
+    interpolation_axis: int,
     reverse_axis: bool = False,
     include_complete: bool = False,
 ) -> int:
     """Clear editable suggestions and regenerate default series proposals.
 
     With ``include_complete`` the saved alignments are replaced too.
+    ``interpolation_axis`` is the anchoring voxel axis the series runs along
+    (0 = ML, 1 = AP, 2 = DV; ``Project.interpolation_axis_index``).
     """
     keyframes = [None] * len(sections) if include_complete else _saved_keyframes(sections)
     propagated = propagate_series_anchorings(

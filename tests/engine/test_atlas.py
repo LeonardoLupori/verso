@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from fakes import fake_atlas
 from verso.engine.atlas import _sample_voxel_indices, orientation_labels
 
 
@@ -90,3 +91,16 @@ def test_ceil_equals_floor_in_reversed_axis():
     n = 528
     for c in (0.0, 10.0, 10.3, 10.49, 10.5, 10.51, 10.7, 527.0):
         assert np.ceil(c) == (n - 1) - np.floor((n - 1) - c)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["ML", "AP", "DV"])
+def test_default_anchoring_is_a_centred_plane_across_the_slicing_axis(axis):
+    atlas = fake_atlas(shape=(40, 30, 20))  # (AP, DV, LR)
+    dims = (20, 40, 30)  # the same extents in anchoring axis order (ML, AP, DV)
+
+    anchoring = atlas.default_anchoring(axis, aspect_ratio=1.5)
+
+    origin, u, v = (np.array(anchoring[k : k + 3]) for k in (0, 3, 6))
+    normal = np.cross(u, v)
+    assert np.flatnonzero(normal).tolist() == [axis]  # perpendicular to the slicing axis
+    assert origin[axis] == dims[axis] / 2  # through the atlas centre along it
