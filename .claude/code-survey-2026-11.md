@@ -157,7 +157,14 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   **Solved (branch `atlas-registry`):** only supported atlases can be used, and
   `deepslice_unsupported_reason` refuses non-coronal projects and atlases
   without `ccf_space`.
-- [#85](https://github.com/LeonardoLupori/verso/issues/85) ✓ **Running-job results can land in another project** (DeepSlice and batch masks; modal jobs are safe) if one is opened mid-job.
+- [#85](https://github.com/LeonardoLupori/verso/issues/85) ✓ **Running-job results can land in another project** (DeepSlice and batch masks ran non-modally; Esc lifted the "modal" jobs' dialog too) if one is opened mid-job.
+  **Solved (branch `survey-fixes`):** every job runs behind a modal
+  `JobProgressDialog` that Esc and the close button can't dismiss, so nothing
+  can change the project under it; Cancel (or Esc / close) stops the job and
+  keeps nothing. The engine calls a job runs stop through `should_cancel` →
+  `Cancelled` (`engine/cancel.py`), exports included. The busy checks the
+  non-modal design needed (`warn_if_busy`, the DeepSlice "running" state) are
+  gone.
 - [#86](https://github.com/LeonardoLupori/verso/issues/86) ✓ **Python warnings never reach the log file,** because `logconf` captures them
   to a logger outside `verso`.
 
@@ -239,9 +246,10 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   (branch `engine-create-project`):** both call `engine/project_setup.py`
   (`create_project`, `create_project_from_quint`).
 - ~~Channel seeding appears three times~~ (**solved:** `project_setup.seed_channels`).
-  There are still three hand-built progress dialogs (export controller, jobs,
-  and `ThumbnailProgress`, which since #66 only Add images uses: New Project and
-  Import run in a `BackgroundJob`).
+  There are still three progress-dialog setups: `JobProgressDialog` (every
+  background job, and the QuickNII PNG copies), the export controller's
+  cancellable `_make_progress`, and `ThumbnailProgress`, which since #66 only
+  Add images uses (New Project and Import run in a `BackgroundJob`).
 
 ## 4. Hardcoded values
 

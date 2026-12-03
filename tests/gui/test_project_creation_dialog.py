@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import tifffile
-from PyQt6.QtWidgets import QMessageBox, QWidget
+from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from verso.engine.constants import SUPPORTED_ATLASES
 from verso.engine.io.project_metadata import AtlasUnavailableError
@@ -73,8 +73,8 @@ def test_new_project_is_created_off_the_ui_thread(qtbot, tmp_path, monkeypatch):
     dlg._on_accept()  # returns at once; the creation runs in a worker
     qtbot.waitUntil(started.is_set)
     assert threads[0] is not threading.main_thread()
-    assert not dlg._buttons.isEnabled()
-    dlg.reject()  # Cancel / Esc while the project is being written: ignored
+    # The job's modal dialog blocks this one (OK, Cancel, Esc) while it runs.
+    assert QApplication.activeModalWidget() is dlg._job._progress
     assert seen == []
 
     release.set()
@@ -84,7 +84,7 @@ def test_new_project_is_created_off_the_ui_thread(qtbot, tmp_path, monkeypatch):
     assert dlg.result_project_path() == tmp_path / "p.json"
 
 
-def test_failed_creation_explains_and_reenables_the_dialog(qtbot, tmp_path, monkeypatch):
+def test_failed_creation_explains_why_and_keeps_the_dialog_open(qtbot, tmp_path, monkeypatch):
     def offline(*args, **kwargs):
         raise AtlasUnavailableError("no internet")
 
@@ -99,7 +99,7 @@ def test_failed_creation_explains_and_reenables_the_dialog(qtbot, tmp_path, monk
 
     # The exception itself crossed threads, so the atlas failure is told apart.
     assert shown == ["Atlas download failed"]
-    assert dlg._buttons.isEnabled()
+    assert QApplication.activeModalWidget() is None  # the job dialog is gone
     assert seen == []
     assert dlg.result_project() is None
 

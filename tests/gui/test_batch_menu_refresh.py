@@ -48,7 +48,7 @@ def test_a_new_control_point_offers_clearing_its_kind(window, auto):
         name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section]
     )
     action = window._act_clear_auto_cps if auto else window._act_clear_manual_cps
-    window._update_deepslice_enabled()
+    window._update_batch_actions()
     assert not action.isEnabled()
 
     section.warp.control_points.append(ControlPoint(1, 2, 3, 4, auto=auto))

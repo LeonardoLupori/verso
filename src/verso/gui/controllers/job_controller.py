@@ -3,8 +3,10 @@
 The job *workers* live in :mod:`verso.gui.jobs`; this controller owns their
 orchestration — DeepSlice, batch slice-mask detection, and automatic (elastix)
 control-point generation — plus the batch clear/reverse operations and the warm
-elastix child process. It holds the job references and exposes :meth:`is_busy`
-and :meth:`shutdown` for the window's close handling.
+elastix child process. It holds the job references and exposes
+:meth:`shutdown` for the window's close handling. Every job runs behind a
+modal dialog (see :class:`~verso.gui.jobs.BackgroundJob`), so nothing else
+can run while one does.
 
 Dependent-UI refreshes are requested by emitting ``AppState.sections_changed``
 (the window's single ``sync_dependent_ui`` slot reacts); status text goes through
@@ -46,7 +48,6 @@ class JobController:
         self._deepslice_job: BackgroundJob[DeepSliceWorker] | None = None
         self._batch_mask_job: BackgroundJob[BatchMaskWorker] | None = None
         self._auto_cp_job: BackgroundJob[AutoCPWorker] | None = None
-        self._auto_cp_batch = False
         # Last "sections ordered anterior -> posterior" checkbox value from the
         # DeepSlice dialog, remembered only to pre-fill the dialog and to
         # reorient that same run's results (see apply_deepslice_suggestions).
@@ -57,10 +58,6 @@ class JobController:
     # ------------------------------------------------------------------
     # Lifecycle / close handling
     # ------------------------------------------------------------------
-
-    @property
-    def auto_cp_busy(self) -> bool:
-        return self._auto_cp_job is not None
 
     def warm_elastix_if_supported(self) -> None:
         """Spawn + warm the elastix child process so the first run isn't cold."""
@@ -76,8 +73,6 @@ class JobController:
 
     def batch_autodetect_masks(self) -> None:
         if self._state.project is None or not self._state.project.sections:
-            return
-        if self._batch_mask_job and self._batch_mask_job.is_running():
             return
 
         reply = QMessageBox.question(
@@ -153,8 +148,6 @@ class JobController:
         project = self._state.project
         if project is None:
             return
-        if self._deepslice_job and self._deepslice_job.is_running():
-            return
 
         from verso.gui.dialogs.bad_sections import BadSectionsDialog
 
@@ -169,7 +162,6 @@ class JobController:
         bad_ids = dlg.bad_section_ids()
         self._deepslice_reverse_axis = dlg.reverse_section_order()
 
-        self._state.deepslice_running_changed.emit(True)
         self._state.show_status("Running DeepSlice suggestions...")
         _log.info(
             "Starting DeepSlice on %d section(s) (reverse=%s, excluded=%d)",
@@ -234,7 +226,6 @@ class JobController:
 
     def _on_deepslice_finished(self) -> None:
         self._deepslice_job = None
-        self._state.deepslice_running_changed.emit(False)
 
     def revert_to_default_proposal(self) -> None:
         project = self._state.project
@@ -428,7 +419,6 @@ class JobController:
                 "control points are only generated on a saved alignment.",
             )
             return
-        self._auto_cp_batch = False
         self._run_auto_cp([section], "Generating control points…", self._on_single_auto_cp_done)
 
     def batch_auto_generate_warps(self) -> None:
@@ -469,7 +459,6 @@ class JobController:
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        self._auto_cp_batch = True
         self._run_auto_cp(
             registered,
             "Generating control points for all slices…",
@@ -503,9 +492,6 @@ class JobController:
             min_width=350,
             cancellable=True,
         )
-        # Recompute batch-action availability (auto_cp_busy is now True → disabled)
-        # without a full refresh; running=False since DeepSlice is not running.
-        self._state.deepslice_running_changed.emit(False)
         self._auto_cp_job.start(on_done, self._on_auto_cp_finished)
 
     def _on_single_auto_cp_done(self, completed: int, errors: list[str]) -> None:
@@ -565,5 +551,3 @@ class JobController:
 
     def _on_auto_cp_finished(self) -> None:
         self._auto_cp_job = None
-        # Recompute batch-action availability now that the job is done.
-        self._state.deepslice_running_changed.emit(False)

@@ -224,7 +224,7 @@ class MainWindow(QMainWindow):
         self._props.set_mode(self._current_mode)
         self._refresh_properties()
         self._refresh_reset_enabled()
-        self._update_deepslice_enabled()
+        self._update_batch_actions()
         self._refresh_filmstrip_dots()
         # Annotate has no per-section dots; the presenter cleared them above, so
         # overlay the selected annotation's presence squares instead.
@@ -325,7 +325,7 @@ class MainWindow(QMainWindow):
         self._refresh_filmstrip_flips()
         if self._current_mode == "annotate":
             self._annotations.refresh_filmstrip_markers()
-        self._update_deepslice_enabled()
+        self._update_batch_actions()
         if write and self._state.project is not None and self._state.project_path is not None:
             self._project.write_project(self._state.project_path)
 
@@ -479,7 +479,7 @@ class MainWindow(QMainWindow):
             self._brightness_dialog.set_channels(project.channels)
         self._props.warp.cp.apply_style(project.cp_size, project.cp_shape, project.cp_color)
         self._warp.set_cp_style(project.cp_size, project.cp_shape, project.cp_color)
-        self._update_deepslice_enabled()
+        self._update_batch_actions()
 
         if project.atlas:
             self._state.load_atlas(project.atlas.name)
@@ -502,10 +502,10 @@ class MainWindow(QMainWindow):
                 self._project.sync_position_mm(project.sections)
                 self._panel.update_overlay()
                 self._update_slicing_position()
-                self._update_deepslice_enabled()
+                self._update_batch_actions()
 
     def _on_atlas_error(self, message: str) -> None:
-        self._update_deepslice_enabled()
+        self._update_batch_actions()
         QMessageBox.warning(
             self,
             "Atlas load failed",
@@ -535,7 +535,7 @@ class MainWindow(QMainWindow):
 
         self._refresh_properties()
         self._refresh_reset_enabled()
-        self._update_deepslice_enabled()
+        self._update_batch_actions()
         # The overview table is rebuilt on entry to Overview (see _switch_view),
         # and its contents track edits/saves, not which section is current, so a
         # selection change needs no rebuild here.  The AP plot lives only in the
@@ -705,32 +705,31 @@ class MainWindow(QMainWindow):
         self._project.sync_position_mm(project.sections)
         self.sync_dependent_ui()
 
-    def _update_deepslice_enabled(self, running: bool = False) -> None:
+    def _update_batch_actions(self) -> None:
+        """Enable the Batch actions that can run now, and the Warp "generate" button."""
         project = self._state.project
         has_sections = project is not None and bool(project.sections)
         atlas_ready = has_sections and self._state.atlas is not None
         # Coronal projects on a CCFv3 atlas only; the engine says why not.
         reason = deepslice_unsupported_reason(project) if project is not None else None
-        self._act_deepslice.setEnabled(atlas_ready and reason is None and not running)
+        self._act_deepslice.setEnabled(atlas_ready and reason is None)
         self._act_deepslice.setToolTip(reason or "")
-        self._act_deepslice.setText("DeepSlice running…" if running else "Run &DeepSlice")
-        self._act_default_proposal.setEnabled(atlas_ready and not running)
-        self._act_clear_all_alignments.setEnabled(atlas_ready and not running)
+        self._act_default_proposal.setEnabled(atlas_ready)
+        self._act_clear_all_alignments.setEnabled(atlas_ready)
         # Mask + warp wipes only need a project with sections; atlas not required.
-        self._act_clear_all_slice_masks.setEnabled(has_sections and not running)
+        self._act_clear_all_slice_masks.setEnabled(has_sections)
         # Clearing manual / automatic control points is only offered when points
         # of that kind actually exist somewhere in the project.
         sections = project.sections if project is not None else []
         has_manual_cps = any(cp for s in sections for cp in s.warp.control_points if not cp.auto)
         has_auto_cps = any(cp for s in sections for cp in s.warp.control_points if cp.auto)
-        self._act_clear_manual_cps.setEnabled(has_manual_cps and not running)
-        self._act_clear_auto_cps.setEnabled(has_auto_cps and not running)
+        self._act_clear_manual_cps.setEnabled(has_manual_cps)
+        self._act_clear_auto_cps.setEnabled(has_auto_cps)
         # Automatic control points need the atlas loaded, and an atlas in Allen
         # CCFv3 space (the curated anchor lines are on the CCFv3 grid).
-        auto_cp_ok = atlas_ready and not running and self._jobs.auto_cp_unsupported_reason() is None
-        auto_cp_busy = self._jobs.auto_cp_busy
-        self._act_batch_auto_cp.setEnabled(auto_cp_ok and not auto_cp_busy)
-        self._props.warp.cp.set_autogen_enabled(auto_cp_ok and not auto_cp_busy)
+        auto_cp_ok = atlas_ready and self._jobs.auto_cp_unsupported_reason() is None
+        self._act_batch_auto_cp.setEnabled(auto_cp_ok)
+        self._props.warp.cp.set_autogen_enabled(auto_cp_ok)
 
     def _update_slicing_position(self) -> None:
         project = self._state.project

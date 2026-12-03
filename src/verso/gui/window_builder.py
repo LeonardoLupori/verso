@@ -144,9 +144,6 @@ def connect_signals(window: MainWindow) -> None:
     # Lambdas defer _statusbar lookup (built after connect_signals).
     window._state.sections_changed.connect(lambda: window.sync_dependent_ui(reload_active=True))
     window._state.status_message.connect(lambda m: window._statusbar.showMessage(m, 3000))
-    window._state.deepslice_running_changed.connect(
-        lambda running: window._update_deepslice_enabled(running=running)
-    )
     # The section list changed (add/remove/reorder) → rebuild list-dependent UI.
     window._state.structure_changed.connect(window._on_structure_changed)
 
@@ -236,4 +233,4 @@ def connect_signals(window: MainWindow) -> None:
     # (e.g. removing the last CP → gray).
     window._warp.cp_changed.connect(window._refresh_current_step_dot)
     # ...and whether the Batch menu offers clearing manual / automatic points.
-    window._warp.cp_changed.connect(window._update_deepslice_enabled)
+    window._warp.cp_changed.connect(window._update_batch_actions)

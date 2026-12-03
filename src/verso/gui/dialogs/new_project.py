@@ -167,7 +167,8 @@ class ProjectCreationDialog(QDialog):
     writes a working copy of every image, which can take minutes; on the UI
     thread that froze the window (#66). Subclasses build their inputs and a
     ``self._buttons`` box, and call :meth:`_create` from their OK handler. While
-    the creation runs, the dialog can be neither accepted nor cancelled.
+    the creation runs, its modal progress dialog blocks this one, so it can be
+    neither accepted nor cancelled.
     """
 
     def __init__(self, parent: QWidget | None) -> None:
@@ -205,7 +206,6 @@ class ProjectCreationDialog(QDialog):
                 lambda done, total, name: progress(done, total, f"Generating thumbnails…\n{name}")
             )
 
-        self._buttons.setEnabled(False)
         self._job = BackgroundJob(self, FunctionWorker(run), title=title, min_width=320)
         self._job.start(
             on_done=self._on_created,
@@ -221,13 +221,6 @@ class ProjectCreationDialog(QDialog):
         self._job = None
         if self._project is not None:
             self.accept()
-        else:
-            self._buttons.setEnabled(True)
-
-    def reject(self) -> None:
-        """Cancel, Esc and the close button: ignored while the project is being created."""
-        if self._job is None:
-            super().reject()
 
 
 class ThumbnailProgress:

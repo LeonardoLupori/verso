@@ -62,9 +62,6 @@ class AppState(QObject):
     # (filmstrip tiles, overview table) must be rebuilt — heavier than the
     # status-only sections_changed, which only recolours existing dots/rows.
     structure_changed = pyqtSignal()
-    # A DeepSlice run started (True) / ended (False) — drives the menu action's
-    # "running…" label and disabled state without a controller→window poke.
-    deepslice_running_changed = pyqtSignal(bool)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
