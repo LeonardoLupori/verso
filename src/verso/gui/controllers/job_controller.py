@@ -93,8 +93,7 @@ class JobController:
     # ------------------------------------------------------------------
 
     def batch_autodetect_masks(self) -> None:
-        project = self._state.project
-        if project is None or not project.sections:
+        if self._state.project is None or not self._state.project.sections:
             return
         if self._batch_mask_job and self._batch_mask_job.is_running():
             return
@@ -110,6 +109,10 @@ class JobController:
         if reply != QMessageBox.StandardButton.Yes:
             return
         if not self._window.confirm_discard_active_draft():
+            return
+        # Re-fetch after the confirm gate: a "Discard" reloads the project object.
+        project = self._state.project
+        if project is None:
             return
 
         _log.info("Starting batch mask autodetect on %d section(s)", len(project.sections))
@@ -272,9 +275,7 @@ class JobController:
     # ------------------------------------------------------------------
 
     def clear_all_alignments(self) -> None:
-        project = self._state.project
-        atlas = self._state.atlas
-        if project is None or atlas is None:
+        if self._state.project is None or self._state.atlas is None:
             return
 
         reply = QMessageBox.question(
@@ -288,6 +289,11 @@ class JobController:
         if reply != QMessageBox.StandardButton.Yes:
             return
         if not self._window.confirm_discard_active_draft():
+            return
+        # Re-fetch after the confirm gate: a "Discard" reloads the project object.
+        project = self._state.project
+        atlas = self._state.atlas
+        if project is None or atlas is None:
             return
         if not warn_if_missing_dimensions(self._window, project.sections):
             return
@@ -306,20 +312,23 @@ class JobController:
         self._state.show_status(f"Cleared all alignments and restored {changed} default proposals")
 
     def clear_all_slice_masks(self) -> None:
-        project = self._state.project
-        if project is None or not project.sections:
+        if self._state.project is None or not self._state.project.sections:
             return
+        n = len(self._state.project.sections)
         reply = QMessageBox.question(
             self._window,
             "Clear all slice masks",
-            f"Delete the slice mask for all {len(project.sections)} sections? "
-            "This removes the PNG files from disk.",
+            f"Delete the slice mask for all {n} sections? This removes the PNG files from disk.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
         if not self._window.confirm_discard_active_draft():
+            return
+        # Re-fetch after the confirm gate: a "Discard" reloads the project object.
+        project = self._state.project
+        if project is None:
             return
         removed = 0
         for section in project.sections:
@@ -342,20 +351,24 @@ class JobController:
         self._clear_all_cps(auto=True)
 
     def _clear_all_cps(self, *, auto: bool) -> None:
-        project = self._state.project
-        if project is None or not project.sections:
+        if self._state.project is None or not self._state.project.sections:
             return
+        n = len(self._state.project.sections)
         kind = "automatic" if auto else "manual"
         reply = QMessageBox.question(
             self._window,
             f"Clear all {kind} control points",
-            f"Remove every {kind} warp control point from all {len(project.sections)} sections?",
+            f"Remove every {kind} warp control point from all {n} sections?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
         if not self._window.confirm_discard_active_draft():
+            return
+        # Re-fetch after the confirm gate: a "Discard" reloads the project object.
+        project = self._state.project
+        if project is None:
             return
         cleared = 0
         for section in project.sections:
