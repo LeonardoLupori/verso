@@ -47,6 +47,8 @@ class AppState(QObject):
     section_changed = pyqtSignal(int)
     # The project's atlas: atlas_loading(name) when a load starts, then
     # atlas_changed when it is ready or atlas_error(message) if it failed.
+    # A request for the atlas already loaded emits only atlas_changed,
+    # synchronously from inside load_atlas.
     atlas_loading = pyqtSignal(str)
     atlas_changed = pyqtSignal()
     atlas_error = pyqtSignal(str)
@@ -234,7 +236,17 @@ class AppState(QObject):
         a partly downloaded atlas for a complete one. A request made while
         another load runs waits for it to finish; only the latest request is
         kept, and the result of a load nobody wants any more is dropped.
+
+        The atlas already loaded is kept (e.g. when Discard reloads the project,
+        or another project on the same atlas is opened): ``atlas_changed`` is
+        emitted at once so the new project's atlas setup runs.
         """
+        # A loaded atlas is the one last asked for, and no load is running or
+        # queued (each request clears it; it is set only when the wanted load
+        # finishes), so there is nothing to start or supersede.
+        if self._atlas is not None and self._atlas.atlas_name == atlas_name:
+            self.atlas_changed.emit()
+            return
         self._atlas = None
         self._wanted_atlas = atlas_name
         self.atlas_loading.emit(atlas_name)

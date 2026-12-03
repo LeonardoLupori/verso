@@ -1,4 +1,7 @@
-"""AppState loads one atlas at a time in the background and never blocks the UI (#66)."""
+"""AppState loads one atlas at a time in the background and never blocks the UI (#66).
+
+An atlas that is already loaded is kept rather than loaded again.
+"""
 
 from __future__ import annotations
 
@@ -120,6 +123,48 @@ def test_a_failed_load_of_the_wanted_atlas_is_reported(qtbot, state, loads):
 
     assert state.seen == ["loading X", "error X: offline"]
     assert state.atlas is None
+
+
+def test_asking_for_the_loaded_atlas_keeps_it(qtbot, state, loads):
+    loads.event("X").set()
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+    atlas = state.atlas
+
+    state.load_atlas("X")  # e.g. Discard reloads the project
+
+    assert state.atlas is atlas
+    assert not state.is_loading_atlas
+    assert loads.started == ["X"]
+    assert state.seen == ["loading X", "ready X", "ready X"]
+
+
+def test_asking_for_another_atlas_drops_the_loaded_one(qtbot, state, loads):
+    loads.event("X").set()
+    loads.event("Y").set()
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    state.load_atlas("Y")
+    assert state.atlas is None  # nothing uses X while Y loads
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    assert loads.started == ["X", "Y"]
+    assert state.seen == ["loading X", "ready X", "loading Y", "ready Y"]
+
+
+def test_a_failed_load_is_retried_when_asked_again(qtbot, state, loads):
+    loads.fail.add("X")
+    loads.event("X").set()
+    state.load_atlas("X")
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    loads.fail.discard("X")
+    state.load_atlas("X")  # "reopen the project to try again"
+    qtbot.waitUntil(lambda: not state.is_loading_atlas)
+
+    assert loads.started == ["X", "X"]
+    assert state.seen == ["loading X", "error X: offline", "loading X", "ready X"]
 
 
 def test_a_request_made_while_the_finished_load_is_being_handed_over_is_kept(qtbot, state, loads):
