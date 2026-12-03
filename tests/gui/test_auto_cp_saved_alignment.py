@@ -2,7 +2,8 @@
 
 The Save/Discard prompt comes first because Discard reloads the project (new
 section objects) and Save can turn edited sections into saved alignments; the
-sections to register are listed only afterwards, from the current project.
+sections to register are listed only afterwards, from the current project. The
+single-section button stops instead when Discard replaced its section.
 """
 
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 from PyQt6.QtWidgets import QMessageBox
 
 from fakes import CORONAL_25UM, make_section
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import Alignment, AtlasRef, Project, Section
 from verso.gui.controllers import job_controller
 from verso.gui.controllers.job_controller import JobController
 
@@ -92,6 +93,51 @@ def test_batch_with_no_saved_alignment_explains_and_does_not_run(monkeypatch):
 
     assert runs == []
     assert messages.infos == ["No saved alignments"]
+
+
+def test_single_section_runs_on_the_current_section(monkeypatch):
+    saved = _section("s1", saved=True)
+    controller, _messages, runs = _controller(monkeypatch, _project(saved), current_section=saved)
+
+    controller.auto_generate_warp_cps()
+
+    assert len(runs) == 1 and runs[0][0] is saved
+
+
+def test_single_section_stops_when_discard_reloads_the_section(monkeypatch):
+    old = _section("s1", saved=True)
+    reloaded = _section("s1", saved=True)
+
+    def discard(state):
+        # Discard all reloads the project from disk and leaves the Warp view.
+        state.project = _project(reloaded)
+        state.current_section = reloaded
+
+    controller, messages, runs = _controller(
+        monkeypatch, _project(old), current_section=old, on_prompt=discard
+    )
+
+    controller.auto_generate_warp_cps()
+
+    assert runs == []
+    assert messages.infos == []  # stops silently: the user is now in Overview
+
+
+def test_single_section_runs_on_an_alignment_saved_at_the_prompt(monkeypatch):
+    proposal = _section("s1", saved=False)
+
+    def save(state):
+        # Save all commits the alignment in place: same section object.
+        state.current_section.alignment = Alignment.from_plane(list(_PLANE))
+
+    controller, messages, runs = _controller(
+        monkeypatch, _project(proposal), current_section=proposal, on_prompt=save
+    )
+
+    controller.auto_generate_warp_cps()
+
+    assert len(runs) == 1 and runs[0][0] is proposal
+    assert messages.infos == []
 
 
 def test_single_section_refuses_a_proposal(monkeypatch):

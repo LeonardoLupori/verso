@@ -411,13 +411,17 @@ class JobController:
             return
         if not self._check_auto_cp_atlas():
             return
-        # Registration reads the section's mask + manual points from disk and
-        # only uses the saved alignment, so unsaved edits are saved or discarded
-        # first. Discard reloads the project, so the section is read afterwards.
-        if not self._window.confirm_discard_active_draft():
-            return
         section = self._state.current_section
         if section is None:
+            return
+        # Registration reads the section's mask + manual points from disk and
+        # only uses the saved alignment, so unsaved edits are saved or discarded
+        # first.
+        if not self._window.confirm_discard_active_draft():
+            return
+        # Discard reloads the project (new section objects) and switches to
+        # Overview, so there is no Warp editing session left to put the points into.
+        if self._state.current_section is not section:
             return
         if not section.alignment.is_registered:
             QMessageBox.information(
