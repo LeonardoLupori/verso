@@ -207,6 +207,16 @@ All "Clear all …" entries prompt for confirmation and route through
 `MainWindow._after_batch_clear` (resyncs the current view, refreshes the
 overview, writes `project.json`).
 
+**Background jobs** (DeepSlice, batch masks, automatic control points,
+quantification, project creation) run behind a modal progress dialog
+(`JobProgressDialog`) that blocks the whole window until the job ends, so
+nothing can change the project under a running job. Its **Cancel** button,
+Esc and the close button stop the job: the dialog says "Stopping…" until
+the work has stopped, and the cancelled job keeps nothing (no drafts, no
+files; working thumbnails it regenerated stay, as cache). Project creation
+can't be cancelled. Quitting VERSO during a job is refused; a cancellable
+job is asked to stop.
+
 ## Navigation flow
 
 ```

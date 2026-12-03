@@ -486,20 +486,23 @@ class ExportController:
 
         # ``on_progress`` is the worker's progress signal: the engine calls it
         # once per section so the dialog can name the section being quantified.
+        # ``should_cancel`` is the job's Cancel: the engine stops before the next
+        # section, and writes nothing.
         if kind == "intensity":
 
-            def run_fn(on_progress):
+            def run_fn(on_progress, should_cancel):
                 return quantify_intensity(
                     project,
                     project_dir=project_dir,
                     atlas=atlas,
                     options=options,
                     on_progress=on_progress,
+                    should_cancel=should_cancel,
                 )
         elif kind == "area":
             annotation = dlg.annotation()
 
-            def run_fn(on_progress):
+            def run_fn(on_progress, should_cancel):
                 return quantify_area(
                     project,
                     annotation,
@@ -507,13 +510,14 @@ class ExportController:
                     atlas=atlas,
                     options=options,
                     on_progress=on_progress,
+                    should_cancel=should_cancel,
                 )
         else:  # dots
             annotation = dlg.annotation()
             intensity_channels = dlg.intensity_channels()
             diameter = dlg.dot_diameter()
 
-            def run_fn(on_progress):
+            def run_fn(on_progress, should_cancel):
                 return quantify_dots(
                     project,
                     annotation,
@@ -523,6 +527,7 @@ class ExportController:
                     atlas=atlas,
                     options=options,
                     on_progress=on_progress,
+                    should_cancel=should_cancel,
                 )
 
         self._launch_quantify(run_fn, out_base, kind, plan.fallback_notes())
@@ -539,6 +544,7 @@ class ExportController:
             # BackgroundJob wires FunctionWorker.progress into the dialog: the bar
             # advances per section and the label names the one being quantified.
             min_width=320,
+            cancellable=True,
         )
         self._quant_job.start(
             lambda _result: self._show_export_done(

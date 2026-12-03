@@ -43,6 +43,7 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine import constants
+from verso.engine.cancel import CancelCallback
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, enumerate_scenes
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project, Section
@@ -196,7 +197,8 @@ class ProjectCreationDialog(QDialog):
         widgets beforehand, never the widgets themselves.
         """
 
-        def run(progress: ProgressCallback) -> tuple[Project, Path]:
+        def run(progress: ProgressCallback, _should_cancel: CancelCallback) -> tuple[Project, Path]:
+            # Not cancellable: stopping would leave a half-built project folder.
             # The engine reads the atlas metadata first, then writes the working copies.
             progress(0, 0, "Reading the atlas metadata…")
             return create(
