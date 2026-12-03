@@ -2,17 +2,21 @@ import contextlib
 import json
 import math
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image
 
+from verso.engine import deepslice
 from verso.engine.anchoring import (
     pack_series_anchoring,
     reset_in_progress_to_default_proposals,
     unpack_series_anchoring,
 )
+from verso.engine.cancel import Cancelled
 from verso.engine.deepslice import (
     DeepSliceError,
     DeepSliceOptions,
@@ -71,7 +75,7 @@ def test_run_deepslice_refuses_before_starting(tmp_path: Path, monkeypatch):
         "verso.engine.deepslice._copy_registration_images",
         lambda *a, **k: pytest.fail("staged images"),
     )
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("started DeepSlice"))
+    monkeypatch.setattr(deepslice, "_run_subprocess", lambda *a: pytest.fail("started"))
     with pytest.raises(DeepSliceError, match="coronal"):
         run_deepslice_suggestions(project)
 
@@ -79,7 +83,7 @@ def test_run_deepslice_refuses_before_starting(tmp_path: Path, monkeypatch):
 def test_run_deepslice_suggestions_reads_generated_json(tmp_path: Path, monkeypatch):
     project = _make_project(tmp_path)
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(Path(payload["folder"]).glob("*.png"))
         assert payload["section_numbers"] is True
@@ -105,7 +109,7 @@ def test_run_deepslice_suggestions_reads_generated_json(tmp_path: Path, monkeypa
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     result = run_deepslice_suggestions(project)
 
@@ -122,7 +126,7 @@ def test_run_deepslice_failure_does_not_mutate_project(tmp_path: Path, monkeypat
     def fake_run(*args, **kwargs):
         raise OSError("missing")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     with contextlib.suppress(Exception):
         run_deepslice_suggestions(project)
@@ -294,7 +298,7 @@ def test_apply_deepslice_suggestions_does_not_mirror_for_reversed_section_order(
 def test_run_deepslice_can_reverse_temporary_section_numbers(tmp_path: Path, monkeypatch):
     project = _make_project(tmp_path)
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(path.name for path in Path(payload["folder"]).glob("*.png"))
         assert copied == ["001_s002.png", "002_s001.png"]
@@ -313,7 +317,7 @@ def test_run_deepslice_can_reverse_temporary_section_numbers(tmp_path: Path, mon
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     from verso.engine.deepslice import DeepSliceOptions
 
@@ -344,7 +348,7 @@ def test_run_deepslice_reverses_section_numbers_by_reflection_preserving_gaps(
         ],
     )
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(path.name for path in Path(payload["folder"]).glob("*.png"))
         assert copied == ["010_s040.png", "020_s030.png", "040_s010.png"]
@@ -363,7 +367,7 @@ def test_run_deepslice_reverses_section_numbers_by_reflection_preserving_gaps(
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     from verso.engine.deepslice import DeepSliceOptions
 
@@ -521,7 +525,7 @@ def test_run_deepslice_uses_user_serial_as_filename_prefix(tmp_path: Path, monke
         ],
     )
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(p.name for p in Path(payload["folder"]).glob("*.png"))
         # Prefix is the user's serial, not s001/s002/s003.
@@ -542,7 +546,7 @@ def test_run_deepslice_uses_user_serial_as_filename_prefix(tmp_path: Path, monke
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     result = run_deepslice_suggestions(project)
     touched = apply_deepslice_suggestions(project, result)
@@ -573,7 +577,7 @@ def test_run_deepslice_reverse_visible_in_filenames_for_non_contiguous_serials(
         ],
     )
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(p.name for p in Path(payload["folder"]).glob("*.png"))
         # Prefix = user serial, suffix = reflected DeepSlice nr.
@@ -597,7 +601,7 @@ def test_run_deepslice_reverse_visible_in_filenames_for_non_contiguous_serials(
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     from verso.engine.deepslice import DeepSliceOptions
 
@@ -623,7 +627,7 @@ def test_run_deepslice_applies_gamma_to_staged_png(tmp_path: Path, monkeypatch):
 
     captured: dict[str, int] = {}
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(Path(payload["folder"]).glob("*.png"))
         with Image.open(copied[0]) as staged:
@@ -640,7 +644,7 @@ def test_run_deepslice_applies_gamma_to_staged_png(tmp_path: Path, monkeypatch):
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     from verso.engine.deepslice import DeepSliceOptions
 
@@ -673,7 +677,7 @@ def _stage_and_capture(project: Project, monkeypatch) -> np.ndarray:
     """Run DeepSlice with a stubbed subprocess and return the staged PNG array."""
     captured: dict[str, object] = {}
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(Path(payload["folder"]).glob("*.png"))
         with Image.open(copied[0]) as staged:
@@ -691,7 +695,7 @@ def _stage_and_capture(project: Project, monkeypatch) -> np.ndarray:
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
     run_deepslice_suggestions(project, DeepSliceOptions(gamma=1.0))
     return captured["mode"], captured["array"]
 
@@ -863,7 +867,7 @@ def test_run_deepslice_stages_working_resolution_png_with_display_flips(
         ],
     )
 
-    def fake_run(args, check, capture_output, text, **kwargs):
+    def fake_run(args, _should_cancel):
         payload = json.loads(args[3])
         copied = sorted(Path(payload["folder"]).glob("*.png"))
         assert len(copied) == 1
@@ -886,7 +890,7 @@ def test_run_deepslice_stages_working_resolution_png_with_display_flips(
         )
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
 
     run_deepslice_suggestions(project)
 
@@ -1010,3 +1014,47 @@ def test_reset_to_default_can_clear_complete_alignments(tmp_path: Path):
         assert section.alignment.source == "series_interpolation"
         assert section.alignment.current_anchoring != _plane(1.0)
         assert section.warp.control_points == []
+
+
+# ---------------------------------------------------------------------------
+# Cancelling
+# ---------------------------------------------------------------------------
+
+
+def test_run_subprocess_returns_the_child_output():
+    done = deepslice._run_subprocess([sys.executable, "-c", "print('hi')"], lambda: False)
+
+    assert done.returncode == 0
+    assert done.stdout.strip() == "hi"
+
+
+def test_run_subprocess_kills_the_child_when_cancelled():
+    start = time.monotonic()
+
+    with pytest.raises(Cancelled):
+        deepslice._run_subprocess(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            lambda: time.monotonic() - start > 0.3,
+        )
+
+    assert time.monotonic() - start < 10
+
+
+def test_run_deepslice_stops_staging_when_cancelled(tmp_path: Path, monkeypatch):
+    from verso.engine.io import image_io
+
+    project = _make_project(tmp_path)
+    real = image_io.ensure_working_copy
+    staged: list[str] = []
+
+    def ensure_working_copy(section, *args, **kwargs):
+        staged.append(section.id)
+        return real(section, *args, **kwargs)
+
+    monkeypatch.setattr(image_io, "ensure_working_copy", ensure_working_copy)
+    monkeypatch.setattr(deepslice, "_run_subprocess", lambda *a: pytest.fail("started"))
+
+    with pytest.raises(Cancelled):
+        run_deepslice_suggestions(project, should_cancel=lambda: len(staged) == 1)
+
+    assert staged == ["s001"]  # the second image was never staged

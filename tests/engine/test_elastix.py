@@ -10,13 +10,17 @@ subprocess in production; see ``verso.engine.elastix``).
 from __future__ import annotations
 
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from verso.engine import elastix
+from verso.engine.cancel import Cancelled
 from verso.engine.elastix import (
     anchor_source_points,
     auto_cp_unsupported_reason,
@@ -374,3 +378,133 @@ def test_prepare_registration_inputs_uses_displayed_frame(monkeypatch, tmp_path:
     assert inputs[0]["section"][3, 5, 0] == 200  # bottom-right once displayed
     assert inputs[0]["section"][0, 0, 0] == 0
     assert inputs[0]["mask"][3, 5] and not inputs[0]["mask"][0, 0]
+
+
+# ---------------------------------------------------------------------------
+# Cancelling
+# ---------------------------------------------------------------------------
+
+
+def test_prepare_registration_inputs_stops_when_cancelled():
+    sections = [
+        SimpleNamespace(id=f"s{i}", original_path=f"/tmp/slice_{i}.tif", alignment=Alignment())
+        for i in range(3)
+    ]
+    seen: list[str] = []
+
+    with pytest.raises(Cancelled):
+        elastix.prepare_registration_inputs(
+            sections,
+            atlas=None,
+            working_scale=1.0,
+            on_progress=lambda _done, section: seen.append(section.id),
+            should_cancel=lambda: len(seen) == 2,
+        )
+
+    assert seen == ["s0", "s1"]
+
+
+# A stand-in for the elastix child: the same line protocol, no registration.
+# Each section takes argv[1] seconds.
+_FAKE_CHILD = f"""
+import json, sys, time
+from pathlib import Path
+delay = float(sys.argv[1])
+print({elastix._WORKER_READY!r}, flush=True)
+for line in sys.stdin:
+    cmd = line.strip()
+    if not cmd or cmd == {elastix._WORKER_QUIT!r}:
+        break
+    job = json.loads((Path(cmd) / "job.json").read_text())
+    for i, s in enumerate(job["sections"]):
+        progress = {{"done": i, "total": len(job["sections"]), "id": s["id"]}}
+        print({elastix._WORKER_PROGRESS!r} + json.dumps(progress), flush=True)
+        time.sleep(delay)
+    result = {{"results": {{s["id"]: [] for s in job["sections"]}}, "errors": []}}
+    (Path(cmd) / "result.json").write_text(json.dumps(result))
+    print({elastix._WORKER_DONE!r}, flush=True)
+"""
+
+
+@pytest.fixture
+def fake_worker(request):
+    """An ElastixWorker running ``_FAKE_CHILD`` with the parametrized delay."""
+    worker = elastix.ElastixWorker([sys.executable, "-c", _FAKE_CHILD, str(request.param)])
+    yield worker
+    worker.shutdown()
+
+
+def _inputs() -> list[dict]:
+    return [
+        {
+            "id": "s1",
+            "anchoring": list(_CORONAL_25UM),
+            "manual_cps": [],
+            "section": np.zeros((4, 4, 1)),
+            "template": np.zeros((4, 4, 3)),
+            "mask": None,
+        }
+    ]
+
+
+@pytest.mark.parametrize("fake_worker", [0], indirect=True)
+def test_generate_returns_the_child_results(fake_worker):
+    results, errors = fake_worker.generate(_inputs(), (8, 6, 10), ElastixParams())
+
+    assert results == {"s1": []}
+    assert errors == []
+
+
+@pytest.mark.parametrize("fake_worker", [60], indirect=True)
+def test_generate_kills_the_child_when_cancelled_mid_job(fake_worker):
+    running = threading.Event()  # set once the child reports its first section
+    start = time.monotonic()
+
+    with pytest.raises(Cancelled):
+        fake_worker.generate(
+            _inputs(),
+            (8, 6, 10),
+            ElastixParams(),
+            on_progress=lambda *_: running.set(),
+            should_cancel=running.is_set,
+        )
+
+    assert time.monotonic() - start < 30
+    assert fake_worker._proc is None  # killed; the next call starts a new child
+
+
+@pytest.mark.parametrize("fake_worker", [0], indirect=True)
+def test_a_cancel_before_the_job_is_sent_keeps_the_warm_child(fake_worker):
+    answers = iter([False])  # passes the check before spawning, then cancels
+
+    with pytest.raises(Cancelled):
+        fake_worker.generate(
+            _inputs(), (8, 6, 10), ElastixParams(), should_cancel=lambda: next(answers, True)
+        )
+    child = fake_worker._proc
+    results, _errors = fake_worker.generate(_inputs(), (8, 6, 10), ElastixParams())
+
+    assert results == {"s1": []}
+    assert fake_worker._proc is child and child.poll() is None
+
+
+@pytest.mark.parametrize("fake_worker", [0], indirect=True)
+def test_generate_starts_nothing_when_already_cancelled(fake_worker):
+    with pytest.raises(Cancelled):
+        fake_worker.generate(_inputs(), (8, 6, 10), ElastixParams(), should_cancel=lambda: True)
+
+    assert fake_worker._proc is None
+
+
+@pytest.mark.parametrize("fake_worker", [0], indirect=True)
+def test_a_late_cancel_does_not_touch_the_next_job(fake_worker):
+    cancel = False
+    fake_worker.generate(_inputs(), (8, 6, 10), ElastixParams(), should_cancel=lambda: cancel)
+    child = fake_worker._proc
+    cancel = True  # e.g. a Cancel click landing as the first job returned
+    time.sleep(0.5)  # longer than the watchdog's poll interval
+
+    results, _errors = fake_worker.generate(_inputs(), (8, 6, 10), ElastixParams())
+
+    assert results == {"s1": []}
+    assert fake_worker._proc is child and child.poll() is None  # the warm child is reused

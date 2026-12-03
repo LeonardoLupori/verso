@@ -29,6 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from verso.engine.cancel import CancelCallback
 from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.io.annotation_io import slugify
 from verso.engine.io.image_io import (
@@ -67,7 +68,6 @@ _RGB_IDENTITY_PALETTE: list[tuple[int, int, int]] = [
 ]
 
 ProgressCallback = Callable[[int, int, str], None]
-CancelCallback = Callable[[], bool]
 
 
 class ProjectFolderNotEmptyError(FileExistsError):

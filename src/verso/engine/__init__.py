@@ -39,6 +39,8 @@ _EXPORTS = {
     # atlas
     "AtlasVolume": "verso.engine.atlas",
     "orientation_labels": "verso.engine.atlas",
+    # cancel
+    "Cancelled": "verso.engine.cancel",
     # export_rules
     "ExportRules": "verso.engine.export_rules",
     "ExportStopped": "verso.engine.export_rules",
@@ -111,6 +113,7 @@ __all__ = [
     "AtlasRef",
     "AtlasToImageResult",
     "AtlasVolume",
+    "Cancelled",
     "ChannelSpec",
     "ControlPoint",
     "DialogPrefs",
@@ -183,6 +186,7 @@ if TYPE_CHECKING:
         points_in_polygon,
     )
     from verso.engine.atlas import AtlasVolume, orientation_labels
+    from verso.engine.cancel import Cancelled
     from verso.engine.export_rules import ExportRules, ExportStopped
     from verso.engine.io.annotation_io import (
         annotations_dir,

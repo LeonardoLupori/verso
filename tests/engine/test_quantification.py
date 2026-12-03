@@ -14,7 +14,9 @@ import pytest
 import tifffile
 
 from fakes import fake_atlas
+from verso.engine import quantification
 from verso.engine.atlas import AtlasVolume
+from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io.annotation_io import save_annotations
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
@@ -593,6 +595,91 @@ def test_quantify_area_scope_subset(tmp_path):
 # ---------------------------------------------------------------------------
 # Integration: dots
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("per_slice", [False, True], ids=["pooled", "per-slice"])
+def test_quantify_stops_when_cancelled_and_writes_nothing(tmp_path, per_slice):
+    project, pdir, atlas = _make_project(tmp_path)
+    out = tmp_path / "exports"
+    seen: list[str] = []
+
+    with pytest.raises(Cancelled):
+        quantify_intensity(
+            project,
+            project_dir=pdir,
+            atlas=atlas,
+            options=QuantifyOptions(out_dir=out, per_slice=per_slice),
+            on_progress=lambda _done, _total, name: seen.append(name),
+            should_cancel=lambda: len(seen) == 1,  # after the first section
+        )
+
+    assert len(seen) == 1
+    assert not out.exists()
+
+
+def test_quantify_writes_nothing_when_cancelled_during_the_last_section(tmp_path):
+    project, pdir, atlas = _make_project(tmp_path)
+    out = tmp_path / "exports"
+    seen: list[str] = []
+
+    with pytest.raises(Cancelled):
+        quantify_intensity(
+            project,
+            project_dir=pdir,
+            atlas=atlas,
+            options=QuantifyOptions(out_dir=out),
+            on_progress=lambda _done, _total, name: seen.append(name),
+            should_cancel=lambda: len(seen) == 2,  # every section is quantified
+        )
+
+    assert not out.exists()
+
+
+def _count_sections(monkeypatch) -> list[str]:
+    """Record each section quantified (via ``region_map``), and return the record."""
+    real = quantification.region_map
+    done: list[str] = []
+
+    def region_map(reg, atlas, section, **kwargs):
+        done.append(section.id)
+        return real(reg, atlas, section, **kwargs)
+
+    monkeypatch.setattr(quantification, "region_map", region_map)
+    return done
+
+
+def test_quantify_checks_cancel_without_a_progress_callback(tmp_path, monkeypatch):
+    project, pdir, atlas = _make_project(tmp_path)
+    done = _count_sections(monkeypatch)
+
+    with pytest.raises(Cancelled):
+        quantify_intensity(
+            project, project_dir=pdir, atlas=atlas, should_cancel=lambda: len(done) == 1
+        )
+
+    assert len(done) == 1
+
+
+def test_quantify_dots_stops_when_cancelled(tmp_path, monkeypatch):
+    project, pdir, atlas = _make_project(tmp_path)
+    image = Path(project.sections[0].original_path).name
+    series = PointSeries(title="cells", points=[AnnotationPoint(x=1.0, y=1.0, image=image)])
+    save_annotations(pdir, [series])
+    done = _count_sections(monkeypatch)
+    out = tmp_path / "exports"
+
+    with pytest.raises(Cancelled):
+        quantify_dots(
+            project,
+            "cells",
+            project_dir=pdir,
+            atlas=atlas,
+            options=QuantifyOptions(out_dir=out),
+            should_cancel=lambda: len(done) == 1,
+        )
+
+    assert len(done) == 1
+    assert not out.exists()
 
 
 def _add_points(pdir: Path, section: Section, xy: list[tuple[float, float]]) -> None:

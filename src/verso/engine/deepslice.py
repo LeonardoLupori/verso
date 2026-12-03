@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from verso.engine.anchoring import is_valid_plane
+from verso.engine.cancel import CancelCallback, check_cancelled, kill_on_cancel
 from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE, supported_atlas
 from verso.engine.frames import flip_array
 from verso.engine.model.project import Project, Section
@@ -122,6 +123,8 @@ def deepslice_unsupported_reason(project: Project) -> str | None:
 def run_deepslice_suggestions(
     project: Project,
     options: DeepSliceOptions | None = None,
+    *,
+    should_cancel: CancelCallback | None = None,
 ) -> DeepSliceRunResult:
     """Run DeepSlice in a subprocess and return suggestions.
 
@@ -132,9 +135,16 @@ def run_deepslice_suggestions(
     The input project is not modified.  Call
     :func:`apply_deepslice_suggestions` only after this function succeeds.
 
+    Args:
+        project: The project to propose anchorings for.
+        options: Run options; defaults to :class:`DeepSliceOptions`.
+        should_cancel: Checked before each staged image and, while DeepSlice
+            runs, every 0.2 s (the child is killed). Optional.
+
     Raises:
         DeepSliceError: If DeepSlice cannot run on the project (see
             :func:`deepslice_unsupported_reason`) or the run fails.
+        Cancelled: If ``should_cancel`` asked to stop.
     """
     reason = deepslice_unsupported_reason(project)
     if reason is not None:
@@ -162,6 +172,7 @@ def run_deepslice_suggestions(
             reverse_section_order=opts.reverse_section_order,
             channels=project.channels,
             gamma=opts.gamma,
+            should_cancel=should_cancel,
         )
         # DeepSlice identifies bad sections by filename substring.
         sorted_entries = sorted(copied, key=lambda t: t[0].name)
@@ -183,11 +194,8 @@ def run_deepslice_suggestions(
         }
 
         try:
-            completed = subprocess.run(
-                [executable, "-c", _runner_script(), json.dumps(payload)],
-                check=False,
-                capture_output=True,
-                text=True,
+            completed = _run_subprocess(
+                [executable, "-c", _runner_script(), json.dumps(payload)], should_cancel
             )
         except OSError as exc:
             raise DeepSliceError(f"Cannot start DeepSlice subprocess: {exc}") from exc
@@ -211,6 +219,24 @@ def run_deepslice_suggestions(
             stdout=completed.stdout,
             stderr=completed.stderr,
         )
+
+
+def _run_subprocess(
+    args: list[str], should_cancel: CancelCallback | None
+) -> subprocess.CompletedProcess:
+    """Run DeepSlice's child process to the end, or kill it when cancelled.
+
+    Its output is captured as text. Tests replace this function rather than
+    start DeepSlice.
+
+    Raises:
+        Cancelled: If ``should_cancel`` asked to stop (the child is killed).
+    """
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    with kill_on_cancel(proc, should_cancel):
+        stdout, stderr = proc.communicate()
+    check_cancelled(should_cancel)
+    return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
 
 
 def apply_deepslice_suggestions(
@@ -430,6 +456,7 @@ def _copy_registration_images(
     reverse_section_order: bool = False,
     channels=None,
     gamma: float = 1.0,
+    should_cancel: CancelCallback | None = None,
 ) -> list[tuple[Path, str]]:
     """Write DeepSlice-ready PNGs and return (dst_path, section_id) pairs.
 
@@ -450,6 +477,7 @@ def _copy_registration_images(
     copied: list[tuple[Path, str]] = []
     slice_indices = [section.slice_index for section in sections]
     for section in sections:
+        check_cancelled(should_cancel)
         original_thumbnail_path = section.thumbnail_path
         try:
             img = ensure_working_copy(section, working_scale)

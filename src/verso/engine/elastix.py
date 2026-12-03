@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from verso.engine.anchoring import anchoring_to_vectors, atlas_to_normalized
+from verso.engine.cancel import CancelCallback, check_cancelled, kill_on_cancel
 from verso.engine.constants import supported_atlas
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.elastix import ElastixParams
@@ -352,6 +353,7 @@ def prepare_registration_inputs(
     atlas,
     working_scale: float,
     on_progress: Callable[[int, object], None] | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Build per-section registration inputs (arrays + metadata), in-process.
 
@@ -368,7 +370,8 @@ def prepare_registration_inputs(
 
     ``on_progress``, when given, is called as ``on_progress(done, section)``
     before each section is prepared, where ``done`` is the number of sections
-    already handled — used to drive a progress dialog.
+    already handled — used to drive a progress dialog. ``should_cancel``, when
+    given, is checked before each section and raises :class:`Cancelled`.
 
     Returns ``(inputs, errors)`` where each input is a dict with keys
     ``id``, ``anchoring``, ``manual_cps`` (list[ControlPoint]), ``section``
@@ -381,6 +384,7 @@ def prepare_registration_inputs(
     inputs: list[dict] = []
     errors: list[str] = []
     for done, section in enumerate(sections):
+        check_cancelled(should_cancel)
         if on_progress is not None:
             on_progress(done, section)
         name = Path(section.original_path).name
@@ -444,9 +448,17 @@ class ElastixWorker:
     returns whatever partial results were written, and the next call respawns.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, command: list[str] | None = None) -> None:
+        """Create the manager; the child starts on :meth:`start` or first use.
+
+        Args:
+            command: The child's command line. Defaults to VERSO's elastix
+                worker; tests pass a small fake child.
+        """
+        import sys
         import threading
 
+        self._command = command or [sys.executable, "-m", "verso.engine._elastix_worker", "--serve"]
         self._proc = None
         self._lock = threading.Lock()
 
@@ -456,13 +468,12 @@ class ElastixWorker:
 
     def _ensure_started(self) -> None:
         import subprocess
-        import sys
 
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return
             self._proc = subprocess.Popen(
-                [sys.executable, "-m", "verso.engine._elastix_worker", "--serve"],
+                self._command,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
@@ -482,6 +493,7 @@ class ElastixWorker:
         atlas_shape: tuple[int, int, int],
         params: ElastixParams,
         on_progress: Callable[[int, int, str], None] | None = None,
+        should_cancel: CancelCallback | None = None,
     ) -> tuple[dict[str, list[ControlPoint]], list[str]]:
         """Register ``inputs`` in the warm child process.
 
@@ -494,12 +506,18 @@ class ElastixWorker:
         ``on_progress(done, total, section_id)`` each time the child starts a
         section, so the caller can show which section is running and how many
         are left.
+
+        ``should_cancel``, when given, is checked before the job is sent and
+        every 0.2 s while it runs, and a cancel raises :class:`Cancelled`. One
+        before the job is sent keeps the warm child; one while it runs kills it
+        (mid-job, it can't be reused; the next call starts a new one).
         """
         import shutil
         import tempfile
 
         if not inputs:
             return {}, []
+        check_cancelled(should_cancel)
 
         _log.info("Registering %d section(s) via elastix worker", len(inputs))
         self._ensure_started()
@@ -528,29 +546,35 @@ class ElastixWorker:
                 "sections": sections_meta,
             }
             (tmp / "job.json").write_text(json.dumps(job))
-
-            try:
-                proc.stdin.write(f"{tmp}\n")
-                proc.stdin.flush()
-            except (BrokenPipeError, OSError):
-                self._reset()
-                raise RuntimeError("automatic-registration worker is not available") from None
+            # Checked again before sending: a cancel while the inputs were being
+            # saved leaves the warm child idle and alive.
+            check_cancelled(should_cancel)
 
             crashed = False
-            while True:
-                line = proc.stdout.readline()
-                if line == "":  # child died (EOF)
+            with kill_on_cancel(proc, should_cancel):
+                try:
+                    proc.stdin.write(f"{tmp}\n")
+                    proc.stdin.flush()
+                except (BrokenPipeError, OSError):
                     self._reset()
-                    crashed = True
-                    break
-                stripped = line.strip()
-                if stripped == _WORKER_DONE:
-                    break
-                if on_progress is not None and stripped.startswith(_WORKER_PROGRESS):
-                    with contextlib.suppress(Exception):
-                        p = json.loads(stripped[len(_WORKER_PROGRESS) :])
-                        on_progress(int(p["done"]), int(p["total"]), str(p["id"]))
+                    check_cancelled(should_cancel)
+                    raise RuntimeError("automatic-registration worker is not available") from None
+
+                while True:
+                    line = proc.stdout.readline()
+                    if line == "":  # child died (EOF): it crashed, or a cancel killed it
+                        self._reset()
+                        crashed = True
+                        break
+                    stripped = line.strip()
+                    if stripped == _WORKER_DONE:
+                        break
+                    if on_progress is not None and stripped.startswith(_WORKER_PROGRESS):
+                        with contextlib.suppress(Exception):
+                            p = json.loads(stripped[len(_WORKER_PROGRESS) :])
+                            on_progress(int(p["done"]), int(p["total"]), str(p["id"]))
             if crashed:
+                check_cancelled(should_cancel)
                 _log.warning("elastix worker died mid-batch; returning partial results")
             return self._read_result(tmp, crashed)
         finally:

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from verso.engine.cancel import CancelCallback, check_cancelled
 from verso.engine.export_rules import (
     ExportPlan,
     ExportRules,
@@ -203,22 +204,28 @@ def _aggregator(atlas: AtlasVolume, options: QuantifyOptions) -> RegionAggregato
 
 
 def _make_ticker(
-    on_progress: Callable[[int, int, str], None] | None, total: int
+    on_progress: Callable[[int, int, str], None] | None,
+    total: int,
+    should_cancel: CancelCallback | None = None,
 ) -> Callable[[Section], None] | None:
-    """Wrap ``on_progress`` as a per-section callback counting across the run.
+    """Wrap ``on_progress`` and ``should_cancel`` as a per-section callback.
 
     The pooled and per-slice paths both funnel every section through one of the
     ``_*_unit`` helpers, so a single counter here covers both. The returned
-    callback reports ``(sections done, total, image name)`` *before* each
-    section is processed; ``None`` in gives ``None`` out (no bookkeeping).
+    callback runs *before* each section is processed: it raises
+    :class:`Cancelled` when ``should_cancel`` asks to stop, then reports
+    ``(sections done, total, image name)``. With neither callback it is
+    ``None`` (no bookkeeping).
     """
-    if on_progress is None:
+    if on_progress is None and should_cancel is None:
         return None
     done = 0
 
     def tick(section: Section) -> None:
         nonlocal done
-        on_progress(done, total, Path(section.original_path).name)
+        check_cancelled(should_cancel)
+        if on_progress is not None:
+            on_progress(done, total, Path(section.original_path).name)
         done += 1
 
     return tick
@@ -230,13 +237,19 @@ def _make_ticker(
 
 
 def _write_outputs(
-    options: QuantifyOptions, plan: ExportPlan, tables: dict[str, dict[str, list[dict]]]
+    options: QuantifyOptions,
+    plan: ExportPlan,
+    tables: dict[str, dict[str, list[dict]]],
+    should_cancel: CancelCallback | None,
 ) -> None:
     """Write the CSV tables and ``export_info.json`` into a new output folder.
 
     ``tables`` maps a subfolder to its files: ``{"": files}`` for a pooled run,
-    ``{slug: files}`` per slice.
+    ``{slug: files}`` per slice. A cancel asked for before writing starts
+    raises :class:`Cancelled`, so a cancelled run leaves no folder (one that
+    lands while the files are written does not stop them).
     """
+    check_cancelled(should_cancel)
     if options.out_dir is None:
         return
     from verso.engine.io.quant_export import write_result_tables
@@ -293,7 +306,15 @@ def _pixel_unit(
 
 
 def _run_pixel_analysis(
-    project, project_dir, atlas, options, rules, scope_factory, file_prefix, on_progress=None
+    project,
+    project_dir,
+    atlas,
+    options,
+    rules,
+    scope_factory,
+    file_prefix,
+    on_progress=None,
+    should_cancel=None,
 ) -> dict:
     """Shared driver for intensity/area (``scope_factory`` builds the per-section scope)."""
     reg, proj, atl, pdir = _prepare(project, project_dir, atlas, options)
@@ -302,7 +323,7 @@ def _run_pixel_analysis(
     idxs, names = _channel_plan(proj, options.channels, _resolve_original(sections[0], pdir))
     agg = _aggregator(atl, options)
     scope_fn = scope_factory(proj, pdir)
-    tick = _make_ticker(on_progress, len(sections))
+    tick = _make_ticker(on_progress, len(sections), should_cancel)
 
     if options.per_slice:
         from verso.engine.io.quant_export import slug_for_section
@@ -317,13 +338,13 @@ def _run_pixel_analysis(
             slug = slug_for_section(section, used)
             result[slug] = ret
             file_map[slug] = files
-        _write_outputs(options, plan, file_map)
+        _write_outputs(options, plan, file_map, should_cancel)
         return result
 
     ret, files = _pixel_unit(
         reg, atl, sections, pdir, options, idxs, names, agg, scope_fn, file_prefix, tick
     )
-    _write_outputs(options, plan, {"": files})
+    _write_outputs(options, plan, {"": files}, should_cancel)
     return ret
 
 
@@ -335,6 +356,7 @@ def quantify_intensity(
     options: QuantifyOptions | None = None,
     rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> dict:
     """Per-region, per-channel intensity (mean + total) within the slice mask.
 
@@ -347,6 +369,8 @@ def quantify_intensity(
         rules: Export rules to apply; ``None`` uses ``project.export_rules``.
         on_progress: Called as ``(done, total, image_name)`` before each section,
             for driving a progress bar. Optional.
+        should_cancel: Checked before each section and before the CSVs are
+            written; when it returns True the run stops. Optional.
 
     Returns:
         Pooled: ``{"regions": [...], "regions_mid": [...], "regions_coarse": [...]}``
@@ -354,6 +378,7 @@ def quantify_intensity(
         slugified unique image name, each value the same shape.
 
     Raises:
+        Cancelled: When ``should_cancel`` stopped the run (nothing is written).
         ExportStopped: When the export rules stop the run (see
             :mod:`verso.engine.export_rules`).
         QuantificationError: When no section is left, an image is unreachable, or
@@ -366,7 +391,15 @@ def quantify_intensity(
         return lambda _section, slice_sc: slice_sc
 
     return _run_pixel_analysis(
-        project, project_dir, atlas, options, rules, scope_factory, "intensity", on_progress
+        project,
+        project_dir,
+        atlas,
+        options,
+        rules,
+        scope_factory,
+        "intensity",
+        on_progress,
+        should_cancel,
     )
 
 
@@ -379,6 +412,7 @@ def quantify_area(
     options: QuantifyOptions | None = None,
     rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> dict:
     """Per-region intensity restricted to an area annotation (``slice ∧ area``).
 
@@ -400,7 +434,15 @@ def quantify_area(
         return scope_fn
 
     return _run_pixel_analysis(
-        project, project_dir, atlas, options, rules, scope_factory, "area", on_progress
+        project,
+        project_dir,
+        atlas,
+        options,
+        rules,
+        scope_factory,
+        "area",
+        on_progress,
+        should_cancel,
     )
 
 
@@ -502,6 +544,7 @@ def quantify_dots(
     options: QuantifyOptions | None = None,
     rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> dict:
     """Quantify a point series: per-dot atlas table + per-region counts/density.
 
@@ -533,7 +576,7 @@ def quantify_dots(
         intensity_idxs = []
     _, all_names = _channel_plan(proj, None, sample)
     agg = _aggregator(atl, options)
-    tick = _make_ticker(on_progress, len(sections))
+    tick = _make_ticker(on_progress, len(sections), should_cancel)
 
     if options.per_slice:
         from verso.engine.io.quant_export import slug_for_section
@@ -558,7 +601,7 @@ def quantify_dots(
             slug = slug_for_section(section, used)
             result[slug] = ret
             file_map[slug] = files
-        _write_outputs(options, plan, file_map)
+        _write_outputs(options, plan, file_map, should_cancel)
         return result
 
     ret, files = _dots_unit(
@@ -574,5 +617,5 @@ def quantify_dots(
         dot_diameter_px,
         tick,
     )
-    _write_outputs(options, plan, {"": files})
+    _write_outputs(options, plan, {"": files}, should_cancel)
     return ret
