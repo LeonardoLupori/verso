@@ -1,8 +1,8 @@
 """Background workers and a small runner for off-the-UI-thread jobs.
 
 The workers here are plain ``QObject``s moved onto a ``QThread`` by
-:class:`BackgroundJob`, which also owns the indeterminate progress dialog and
-the standard signal wiring so call sites in the main window stay short.
+:class:`BackgroundJob`, which also owns the modal progress dialog and the
+standard signal wiring so call sites in the main window stay short.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtBoundSignal, pyqtSignal
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QProgressDialog, QWidget
 
 _log = logging.getLogger(__name__)
@@ -245,6 +246,46 @@ class JobWorker(Protocol):
     def deleteLater(self) -> None: ...
 
 
+class JobProgressDialog(QProgressDialog):
+    """A modal progress dialog that stays up until :meth:`finish`.
+
+    The work behind it can't be stopped, so Esc and the close button are
+    ignored: hiding the dialog would unblock the window while the work still
+    runs. Ignoring the close event is also what stops VERSO from quitting
+    meanwhile: Qt closes the modal dialog first and gives up when it refuses.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        title: str,
+        parent: QWidget,
+        *,
+        maximum: int = 0,
+        min_width: int | None = None,
+    ) -> None:
+        super().__init__(message, "", 0, maximum, parent)
+        self.setWindowTitle(title)
+        self.setCancelButton(None)
+        self.setMinimumDuration(0)
+        self.setAutoClose(False)
+        self.setAutoReset(False)
+        self.setModal(True)
+        if min_width is not None:
+            self.setMinimumWidth(min_width)
+
+    def reject(self) -> None:
+        """Ignore Esc."""
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        event.ignore()
+
+    def finish(self) -> None:
+        """Close the dialog for good, once the work is done."""
+        self.hide()
+        self.deleteLater()
+
+
 class BackgroundJob[W: JobWorker]:
     """Runs a worker ``QObject`` on a ``QThread`` behind a progress dialog.
 
@@ -258,9 +299,14 @@ class BackgroundJob[W: JobWorker]:
     indeterminate busy bar to a real 0..total bar and its label names the section
     currently being worked on.
 
+    The dialog is a :class:`JobProgressDialog`: it blocks the whole window until
+    the job ends, so nothing the user does can change the project under it.
+
     Pass ``silent=True`` for a job with no progress dialog — used when the work
     should run without the user noticing (e.g. loading annotations on project
-    open); ``title``/``message``/``modal``/``min_width`` are then ignored.
+    open); ``title``/``message``/``min_width`` are then ignored. A silent job
+    does not block the window, so its ``on_done`` must check that the result
+    still applies (the annotation loader stamps each load with a generation).
     """
 
     def __init__(
@@ -270,7 +316,6 @@ class BackgroundJob[W: JobWorker]:
         *,
         title: str = "",
         message: str = "",
-        modal: bool = False,
         min_width: int | None = None,
         silent: bool = False,
     ) -> None:
@@ -279,18 +324,9 @@ class BackgroundJob[W: JobWorker]:
         worker.moveToThread(self._thread)
 
         self._message = message
-        self._progress: QProgressDialog | None = None
+        self._progress: JobProgressDialog | None = None
         if not silent:
-            progress = QProgressDialog(message, "", 0, 0, parent)
-            progress.setWindowTitle(title)
-            progress.setCancelButton(None)
-            progress.setMinimumDuration(0)
-            progress.setAutoClose(False)
-            progress.setAutoReset(False)
-            progress.setModal(modal)
-            if min_width is not None:
-                progress.setMinimumWidth(min_width)
-            self._progress = progress
+            self._progress = JobProgressDialog(message, title, parent, min_width=min_width)
 
     def start(
         self,
@@ -370,5 +406,4 @@ class BackgroundJob[W: JobWorker]:
 
     def _teardown(self) -> None:
         if self._progress is not None:
-            self._progress.close()
-            self._progress.deleteLater()
+            self._progress.finish()

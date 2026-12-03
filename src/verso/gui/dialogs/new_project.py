@@ -204,7 +204,7 @@ class ProjectCreationDialog(QDialog):
             )
 
         self._buttons.setEnabled(False)
-        self._job = BackgroundJob(self, FunctionWorker(run), title=title, modal=True, min_width=320)
+        self._job = BackgroundJob(self, FunctionWorker(run), title=title, min_width=320)
         self._job.start(
             on_done=self._on_created,
             on_finished=self._on_creation_finished,

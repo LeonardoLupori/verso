@@ -130,14 +130,22 @@ class ExportController:
         )
         if reply == QMessageBox.StandardButton.Yes:
             from verso.engine.io.quint_io import write_section_pngs
+            from verso.gui.jobs import JobProgressDialog
 
-            progress = self._make_progress(
-                "Creating PNG copies…", "PNG export", len(project.sections)
+            # Not cancellable: the PNGs are overwritten in place next to the JSON
+            # just written, so a partial run would mix fresh and stale copies.
+            progress = JobProgressDialog(
+                "Creating PNG copies…",
+                "PNG export",
+                self._window,
+                maximum=len(project.sections),
+                min_width=320,
             )
+            progress.show()
             try:
                 write_section_pngs(project, out_dir, on_progress=self._progress_tick(progress))
             finally:
-                progress.close()
+                progress.finish()
 
     # ------------------------------------------------------------------
     # Images with overlay / aligned stack
@@ -297,7 +305,7 @@ class ExportController:
         :class:`~verso.engine.export_rules.ExportRun`, or None when it was
         cancelled or failed (after saying why).
         """
-        progress = self._make_progress(message, title, total, cancellable=True)
+        progress = self._make_progress(message, title, total)
         try:
             run = export(self._progress_tick(progress), progress.wasCanceled)
         except Exception as exc:
@@ -333,16 +341,12 @@ class ExportController:
     # Shared progress dialogs
     # ------------------------------------------------------------------
 
-    def _make_progress(
-        self, message: str, title: str, total: int, *, cancellable: bool = False
-    ) -> QProgressDialog:
-        """A modal 0..``total`` dialog, shown immediately."""
+    def _make_progress(self, message: str, title: str, total: int) -> QProgressDialog:
+        """A modal, cancellable 0..``total`` dialog, shown immediately."""
         from PyQt6.QtWidgets import QApplication
 
-        progress = QProgressDialog(message, "Cancel" if cancellable else "", 0, total, self._window)
+        progress = QProgressDialog(message, "Cancel", 0, total, self._window)
         progress.setWindowTitle(title)
-        if not cancellable:
-            progress.setCancelButton(None)
         progress.setMinimumWidth(320)
         progress.setMinimumDuration(0)
         progress.setAutoClose(False)
@@ -531,7 +535,6 @@ class ExportController:
             message=f"Running {kind} quantification…",
             # BackgroundJob wires FunctionWorker.progress into the dialog: the bar
             # advances per section and the label names the one being quantified.
-            modal=True,
             min_width=320,
         )
         self._quant_job.start(

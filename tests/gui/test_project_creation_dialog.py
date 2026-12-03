@@ -107,7 +107,7 @@ def test_failed_creation_explains_and_reenables_the_dialog(qtbot, tmp_path, monk
 def test_progress_dialog_labels_a_step_of_unknown_length(qtbot):
     parent = QWidget()
     qtbot.addWidget(parent)
-    job = BackgroundJob(parent, FunctionWorker(lambda progress: None), modal=True)
+    job = BackgroundJob(parent, FunctionWorker(lambda progress: None))
     dialog = job._progress
     assert dialog is not None
 

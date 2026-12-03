@@ -6,8 +6,9 @@ import threading
 
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from verso.gui.jobs import BackgroundJob
 
@@ -78,3 +79,52 @@ def test_the_thread_ends_when_the_worker_raises(qtbot, run_job):
     assert calls == [("finished",)]
     assert not job.is_running()
     assert len(exceptions) == 1
+
+
+# ----------------------------------------------------------------------
+# The dialog blocks the window until the job ends
+# ----------------------------------------------------------------------
+
+
+def test_a_running_job_blocks_the_window(run_job):
+    job, _calls = run_job(_Worker(threading.Event()))
+
+    assert job._progress.isVisible()
+    assert QApplication.activeModalWidget() is job._progress
+
+
+@pytest.mark.parametrize("dismiss", ["escape", "close button"])
+def test_a_running_jobs_dialog_cannot_be_dismissed(qtbot, run_job, dismiss):
+    gate = threading.Event()
+    job, calls = run_job(_Worker(gate))
+    dialog = job._progress
+
+    if dismiss == "escape":
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    else:
+        dialog.windowHandle().close()
+
+    assert dialog.isVisible()
+    assert QApplication.activeModalWidget() is dialog
+    gate.set()
+    qtbot.waitUntil(lambda: ("finished",) in calls)
+    assert QApplication.activeModalWidget() is None
+
+
+def test_quitting_is_refused_while_a_job_runs(run_job):
+    job, _calls = run_job(_Worker(threading.Event()))
+    window = job._progress.parentWidget()
+    window.show()
+
+    QApplication.closeAllWindows()
+
+    assert window.isVisible()
+    assert job._progress.isVisible()
+
+
+def test_a_silent_job_shows_no_dialog(qtbot, run_job):
+    job, calls = run_job(_Worker(), silent=True)
+
+    assert job._progress is None
+    assert QApplication.activeModalWidget() is None
+    qtbot.waitUntil(lambda: ("finished",) in calls)

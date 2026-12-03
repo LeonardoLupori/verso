@@ -119,9 +119,9 @@ class MainWindow(QMainWindow):
         self._switch_view(menus.VIEW_OVERVIEW)
 
     def closeEvent(self, event) -> None:
-        if self._jobs.warn_if_busy():
-            event.ignore()
-            return
+        # No check for running jobs: a job's modal dialog blocks this window, its
+        # close button included, and quitting stops at the dialog, which refuses
+        # to close (see JobProgressDialog).
         if not self.confirm_discard_active_draft():
             event.ignore()
             return

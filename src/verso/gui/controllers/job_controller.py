@@ -62,24 +62,6 @@ class JobController:
     def auto_cp_busy(self) -> bool:
         return self._auto_cp_job is not None
 
-    def warn_if_busy(self) -> bool:
-        """Show an info box and return True if a job blocks closing the window."""
-        if self._deepslice_job and self._deepslice_job.is_running():
-            QMessageBox.information(
-                self._window,
-                "DeepSlice is running",
-                "Wait for the DeepSlice proposal run to finish before closing VERSO.",
-            )
-            return True
-        if self._batch_mask_job and self._batch_mask_job.is_running():
-            QMessageBox.information(
-                self._window,
-                "Batch masks are running",
-                "Wait for batch mask auto-detection to finish before closing VERSO.",
-            )
-            return True
-        return False
-
     def warm_elastix_if_supported(self) -> None:
         """Spawn + warm the elastix child process so the first run isn't cold."""
         if self.auto_cp_unsupported_reason() is None:
@@ -516,7 +498,6 @@ class JobController:
             ),
             title="Automatic control points",
             message=message,
-            modal=True,
             min_width=350,
         )
         # Recompute batch-action availability (auto_cp_busy is now True → disabled)
