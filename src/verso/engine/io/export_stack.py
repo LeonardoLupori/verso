@@ -43,6 +43,7 @@ from verso.engine.anchoring import (
     project_onto_plane,
 )
 from verso.engine.atlas import AtlasVolume
+from verso.engine.cancel import CancelCallback
 from verso.engine.export_rules import (
     ExportRules,
     ExportRun,
@@ -302,15 +303,15 @@ def export_aligned_stack(
     *,
     rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
-    should_cancel: Callable[[], bool] | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> ExportRun:
     """Resample sections onto canonical atlas planes and write one OME-TIFF stack.
 
     Writes ``aligned_stack_<ts>/aligned_stack.ome.tif`` and ``export_info.json``
     under ``exports_dir``. Sections are chosen by the export rules; a section that
     cannot be resampled is reported in ``ExportRun.errors`` and left out. Nothing
-    is written when the run is cancelled or no section produced a page
-    (``ExportRun.out_dir`` is then ``None``).
+    is written when no section produced a page (``ExportRun.out_dir`` is then
+    ``None``), or when the run is cancelled.
 
     Args:
         sections: Sections to export, in the desired page order.
@@ -320,10 +321,12 @@ def export_aligned_stack(
         exports_dir: Folder the timestamped output folder is created in.
         rules: Export rules to apply; ``None`` uses ``project.export_rules``.
         on_progress: Called as ``(done, total, image_name)`` before each section.
-        should_cancel: Polled before each section; returning True stops the run.
+        should_cancel: Checked before each section; when it returns True the
+            run stops.
 
     Raises:
         ExportStopped: When the export rules stop the export.
+        Cancelled: When ``should_cancel`` stopped the run.
     """
     plan = check_sections(sections, rules or project.export_rules, stack_uses(options))
 
@@ -336,11 +339,11 @@ def export_aligned_stack(
         page, valid = result
         return section.slice_index, page, valid
 
-    entries, errors, cancelled = run_per_section(
+    entries, errors = run_per_section(
         plan.sections, resample, on_progress=on_progress, should_cancel=should_cancel
     )
-    if cancelled or not entries:
-        return ExportRun(plan, None, errors=errors, cancelled=cancelled)
+    if not entries:
+        return ExportRun(plan, None, errors=errors)
 
     pages = finalize_aligned_pages(entries, options)
     channel_names = [c.name for c in project.channels] or [

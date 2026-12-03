@@ -305,16 +305,19 @@ class ExportController:
         :class:`~verso.engine.export_rules.ExportRun`, or None when it was
         cancelled or failed (after saying why).
         """
+        from verso.engine.cancel import Cancelled
+
         progress = self._make_progress(message, title, total)
         try:
-            run = export(self._progress_tick(progress), progress.wasCanceled)
+            return export(self._progress_tick(progress), progress.wasCanceled)
+        except Cancelled:
+            return None
         except Exception as exc:
             _log.exception("%s failed", title)
             QMessageBox.warning(self._window, title, f"The export failed:\n{exc}")
             return None
         finally:
             progress.close()
-        return None if run.cancelled else run
 
     def _report_run(self, run, done_message: str) -> None:
         """Tell the user how an export went: where it was written, errors, fallbacks."""
@@ -583,9 +586,9 @@ class ExportController:
         """Completion box with an "Open folder" shortcut to the export dir.
 
         ``exports/`` is created by whichever writer produces the first file, so a
-        run that wrote nothing (cancelled, or a quantification with no tables)
-        leaves it absent. The button is offered only when the folder really
-        exists, rather than opening a path that is not there.
+        run that wrote nothing (a quantification with no tables) leaves it
+        absent. The button is offered only when the folder really exists, rather
+        than opening a path that is not there.
         """
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices

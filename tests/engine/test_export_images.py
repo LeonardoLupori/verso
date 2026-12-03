@@ -9,6 +9,7 @@ from scipy import ndimage
 
 from fakes import fake_atlas, make_section
 from verso.engine.atlas import AtlasVolume
+from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io import export_images
 from verso.engine.io.export_images import (
@@ -345,6 +346,34 @@ def test_overlay_export_follows_rules_and_collects_errors(monkeypatch, tmp_path)
     assert [s.id for s in run.plan.skipped] == ["guess"]
     info = json.loads((run.out_dir / "export_info.json").read_text())
     assert info["no_alignment"]["sections"] == ["guess.tif"]
+
+
+def test_a_cancelled_overlay_export_leaves_no_folder(monkeypatch, tmp_path):
+    def fake_export_section(section, _project, _atlas, _options, out_dir):
+        path = out_dir / f"{section.id}.png"
+        path.write_bytes(b"")
+        return [path]
+
+    monkeypatch.setattr(export_images, "export_section", fake_export_section)
+    project = SimpleNamespace(export_rules=ExportRules(no_alignment="skip"))
+    sections = _driver_sections()[:1] * 2  # two exportable sections
+    seen: list[str] = []
+
+    exports = tmp_path / "exports"
+    exports.mkdir()
+
+    with pytest.raises(Cancelled):
+        export_images_with_overlay(
+            sections,
+            project,
+            _blocks_atlas(),
+            ExportOptions(),
+            exports,
+            on_progress=lambda _done, _total, name: seen.append(name),
+            should_cancel=lambda: len(seen) == 1,  # after the first image is written
+        )
+
+    assert list(exports.iterdir()) == []
 
 
 def test_overlay_export_stops_before_writing_anything(tmp_path):

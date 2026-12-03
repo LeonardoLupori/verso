@@ -33,6 +33,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from verso.engine.cancel import CancelCallback, check_cancelled
+
 if TYPE_CHECKING:
     from verso.engine.model.project import Section
 
@@ -351,7 +353,6 @@ class ExportRun:
     out_dir: Path | None  # None when nothing was written
     written: list[Path] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # one line per failed section
-    cancelled: bool = False
 
 
 def run_per_section[T](
@@ -359,22 +360,24 @@ def run_per_section[T](
     work: Callable[[Section], T],
     *,
     on_progress: Callable[[int, int, str], None] | None = None,
-    should_cancel: Callable[[], bool] | None = None,
-) -> tuple[list[T], list[str], bool]:
+    should_cancel: CancelCallback | None = None,
+) -> tuple[list[T], list[str]]:
     """Call ``work(section)`` for each section, with progress, cancel and error collection.
 
     ``on_progress(done, total, name)`` is called before each section. A section
     whose ``work`` raises is reported in the returned errors and the run goes on.
 
     Returns:
-        ``(results, errors, cancelled)``.
+        ``(results, errors)``.
+
+    Raises:
+        Cancelled: When ``should_cancel``, checked before each section, asks to stop.
     """
     results: list[T] = []
     errors: list[str] = []
     total = len(sections)
     for done, section in enumerate(sections):
-        if should_cancel is not None and should_cancel():
-            return results, errors, True
+        check_cancelled(should_cancel)
         if on_progress is not None:
             on_progress(done, total, section.image_key)
         try:
@@ -382,15 +385,27 @@ def run_per_section[T](
         except Exception as exc:
             _log.exception("Export failed for %s", section.image_key)
             errors.append(f"{section.image_key}: {exc}")
-    return results, errors, False
+    return results, errors
 
 
 def make_export_dir(base_dir: str | Path, kind: str) -> Path:
-    """Create and return ``<base_dir>/<kind>_<YYYYMMDD-HHMMSS>/``."""
+    """Create and return a new ``<base_dir>/<kind>_<YYYYMMDD-HHMMSS>/``.
+
+    A run started in the same second as an earlier one gets ``-2``, ``-3``, …,
+    so no two runs share a folder (or delete each other's on cancel).
+    """
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(base_dir) / f"{kind}_{stamp}"
-    out.mkdir(parents=True, exist_ok=True)
-    return out
+    base = Path(base_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        out = base / (f"{kind}_{stamp}" if n == 1 else f"{kind}_{stamp}-{n}")
+        try:
+            out.mkdir()
+        except FileExistsError:
+            n += 1
+            continue
+        return out
 
 
 def write_export_info(out_dir: Path, plan: ExportPlan) -> Path:

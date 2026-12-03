@@ -15,6 +15,7 @@ upscale would show.
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ import numpy as np
 
 from verso.engine.anchoring import anchoring_to_vectors, make_atlas_sample_grid
 from verso.engine.atlas import AtlasVolume
+from verso.engine.cancel import CancelCallback, Cancelled
 from verso.engine.export_rules import (
     ExportRules,
     ExportRun,
@@ -446,7 +448,7 @@ def export_images_with_overlay(
     *,
     rules: ExportRules | None = None,
     on_progress: Callable[[int, int, str], None] | None = None,
-    should_cancel: Callable[[], bool] | None = None,
+    should_cancel: CancelCallback | None = None,
 ) -> ExportRun:
     """Write each section with its atlas overlay into ``images_with_overlay_<ts>/``.
 
@@ -462,22 +464,28 @@ def export_images_with_overlay(
         exports_dir: Folder the timestamped output folder is created in.
         rules: Export rules to apply; ``None`` uses ``project.export_rules``.
         on_progress: Called as ``(done, total, image_name)`` before each section.
-        should_cancel: Polled before each section; returning True stops the run.
+        should_cancel: Checked before each section; when it returns True the
+            run stops.
 
     Raises:
         ExportStopped: When the export rules stop the export.
+        Cancelled: When ``should_cancel`` stopped the run; the partly written
+            output folder is removed.
     """
     plan = check_sections(sections, rules or project.export_rules, OVERLAY_USES)
     if not plan.sections:
         return ExportRun(plan, None)
     out_dir = make_export_dir(exports_dir, "images_with_overlay")
-    written, errors, cancelled = run_per_section(
-        plan.sections,
-        lambda section: export_section(section, project, atlas, options, out_dir),
-        on_progress=on_progress,
-        should_cancel=should_cancel,
-    )
-    if not cancelled:
-        write_export_info(out_dir, plan)
+    try:
+        written, errors = run_per_section(
+            plan.sections,
+            lambda section: export_section(section, project, atlas, options, out_dir),
+            on_progress=on_progress,
+            should_cancel=should_cancel,
+        )
+    except Cancelled:
+        shutil.rmtree(out_dir, ignore_errors=True)  # a cancelled export keeps nothing
+        raise
+    write_export_info(out_dir, plan)
     files = [path for paths in written for path in paths]
-    return ExportRun(plan, out_dir, files, errors, cancelled)
+    return ExportRun(plan, out_dir, files, errors)

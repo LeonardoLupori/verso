@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import fields
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from fakes import CORONAL_25UM, make_section
+from verso.engine import export_rules
+from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import (
     RULE_FOR,
     RULES,
@@ -188,23 +191,40 @@ def test_run_per_section_collects_errors_and_reports_progress():
             raise OSError("unreadable")
         return section.id
 
-    results, errors, cancelled = run_per_section(
+    results, errors = run_per_section(
         sections, work, on_progress=lambda done, total, name: progress.append((done, total, name))
     )
     assert results == ["a", "c"]
     assert errors == ["b.tif: unreadable"]
-    assert not cancelled
     assert progress == [(0, 3, "a.tif"), (1, 3, "b.tif"), (2, 3, "c.tif")]
 
 
 def test_run_per_section_stops_when_cancelled():
     calls = []
-    _results, _errors, cancelled = run_per_section(
-        [_section("a"), _section("b")],
-        lambda s: calls.append(s.id),
-        should_cancel=lambda: len(calls) == 1,
-    )
-    assert cancelled and calls == ["a"]
+    with pytest.raises(Cancelled):
+        run_per_section(
+            [_section("a"), _section("b")],
+            lambda s: calls.append(s.id),
+            should_cancel=lambda: len(calls) == 1,
+        )
+    assert calls == ["a"]
+
+
+def test_export_dirs_started_in_the_same_second_are_kept_apart(tmp_path, monkeypatch):
+    class _SameSecond(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 3, 10, 0, 0)
+
+    monkeypatch.setattr(export_rules, "datetime", _SameSecond)
+
+    names = [make_export_dir(tmp_path / "exports", "aligned_stack").name for _ in range(3)]
+
+    assert names == [
+        "aligned_stack_20261203-100000",
+        "aligned_stack_20261203-100000-2",
+        "aligned_stack_20261203-100000-3",
+    ]
 
 
 def test_export_info_records_rules_and_what_happened(tmp_path):
