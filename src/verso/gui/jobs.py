@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
-from PyQt6.QtCore import QObject, QThread, pyqtBoundSignal, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QThread, pyqtBoundSignal, pyqtSignal
 from PyQt6.QtWidgets import QProgressDialog, QWidget
 
 _log = logging.getLogger(__name__)
@@ -248,10 +248,10 @@ class JobWorker(Protocol):
 class BackgroundJob[W: JobWorker]:
     """Runs a worker ``QObject`` on a ``QThread`` behind a progress dialog.
 
-    Wires the standard lifecycle: ``started`` → ``worker.run``, the worker's
-    ``done`` signal → quit, and ``thread.finished`` → ``deleteLater`` plus
-    dialog teardown. The worker must expose a ``done`` signal; an optional
-    ``error`` signal is routed to quit (and to ``on_error`` if given) too.
+    Wires the standard lifecycle: ``started`` → ``worker.run`` then quit, and
+    ``thread.finished`` → ``deleteLater`` plus dialog teardown. The thread ends
+    as soon as ``run`` returns, whether or not it raised. The worker must expose
+    a ``done`` signal; an optional ``error`` signal is routed to ``on_error``.
 
     A worker may also expose an optional ``progress(done, total, name)`` signal
     (see :class:`BatchMaskWorker`). When it does, the dialog switches from the
@@ -302,24 +302,29 @@ class BackgroundJob[W: JobWorker]:
 
         ``on_done`` receives the worker's ``done`` arguments; ``on_finished`` is
         called (no args) once the thread has fully stopped; ``on_error``, when
-        given, receives the worker's ``error`` argument.
+        given, receives the worker's ``error`` argument. By the time ``on_done``
+        or ``on_error`` runs, the thread may have ended and the worker's Qt object
+        been deleted: callbacks may read its Python attributes (e.g. ``results``)
+        but must not call its Qt methods.
         """
         thread = self._thread
         worker = self.worker
         thread.started.connect(worker.run)
+        # Quit right after run() returns, raised or not, so the thread always ends
+        # and the dialog closes. Slots run in connection order, both directly on
+        # the worker thread (DirectConnection: the QThread object itself lives on
+        # the UI thread). quit() before exec() makes exec() return at once.
+        thread.started.connect(thread.quit, Qt.ConnectionType.DirectConnection)
         # ``worker.done`` is declared ``pyqtSignal`` on the protocol; on the
         # concrete QObject worker it is the bound signal that carries ``.connect``.
         done = cast(pyqtBoundSignal, worker.done)
         done.connect(on_done)
-        done.connect(thread.quit)
         progress = getattr(worker, "progress", None)
         if progress is not None and self._progress is not None:
             progress.connect(self._on_progress)
         error = getattr(worker, "error", None)
-        if error is not None:
-            if on_error is not None:
-                error.connect(on_error)
-            error.connect(thread.quit)
+        if error is not None and on_error is not None:
+            error.connect(on_error)
         thread.finished.connect(worker.deleteLater)
         thread.finished.connect(self._teardown)
         thread.finished.connect(on_finished)
