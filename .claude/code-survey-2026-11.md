@@ -200,9 +200,17 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
 - `project_metadata._resolve` and `quantification._resolve_original` are the
   same helper. Five other readers (`export_images`, `export_stack`, `elastix`,
   `slice_scope`, `drafts`) don't resolve relative paths at all.
-- [#80](https://github.com/LeonardoLupori/verso/issues/80) · `-scene{NN}` naming is coded three times. Three places ignore
+- ~~[#80](https://github.com/LeonardoLupori/verso/issues/80) · `-scene{NN}` naming is coded three times. Three places ignore
   `scene_index`, so sections from one multi-scene CZI can overwrite each
-  other's output files.
+  other's output files.~~ **Solved:** `image_file_stem` / `Section.file_stem`
+  is the one definition; thumbnails, slice masks, `image_key`, QuickNII/VisuAlign
+  PNGs, overlay exports and quantification folders all use it. Left open:
+  images with the same file stem still share names
+  ([#99](https://github.com/LeonardoLupori/verso/issues/99)), GUI labels don't
+  show the scene ([#100](https://github.com/LeonardoLupori/verso/issues/100)),
+  "Reorder slices based on filename" and import guess slice indices differently
+  for multi-scene files, and QuickNII/VisuAlign re-import against the original
+  CZI matches only one scene.
 - ~~`slugify` and the natural-sort key are copied into the GUI.~~ **Solved
   (branch `engine-create-project`):** `project_setup.slugify_project_name` wraps
   `annotation_io.slugify`; the GUI uses `sections.natural_name_key`. The "slices
@@ -335,9 +343,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   `overlay_mode_changed` are removed too. `series_default_anchoring` stays: the
   anchoring tests use it as an independent reference for the default plane
   that `propagate_series_anchorings` builds.
-- **Private names used across modules:** `_export_image_filename`,
-  `_to_quicknii_convention`, `_stretch_per_channel`, `atlas._annotation`.
-  Controllers also reach into window internals.
+- **Private names used across modules:** `_to_quicknii_convention`,
+  `_stretch_per_channel`, `atlas._annotation`. Controllers also reach into
+  window internals.
 
 ## 7. MATLAB parity and tests
 

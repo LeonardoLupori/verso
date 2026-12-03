@@ -820,3 +820,14 @@ def test_slug_for_section_dedup(tmp_path):
     n2 = slug_for_section(s2, used)
     assert n1 == "slice"
     assert n2 != n1  # de-duplicated
+
+
+def test_slug_for_section_names_the_scene():
+    from verso.engine.io.quant_export import slug_for_section
+
+    used: set[str] = set()
+    names = [
+        slug_for_section(Section(f"s{i}", 1, "/x/slide07.czi", "", scene_index=i), used)
+        for i in (1, 2)
+    ]
+    assert names == ["slide07-scene01", "slide07-scene02"]

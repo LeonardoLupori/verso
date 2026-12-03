@@ -414,8 +414,9 @@ def export_section(
         thickness=options.outline_thickness,
     )
 
-    stem = Path(section.original_path).stem
-    base = f"{section.slice_index:03d}_{stem}"
+    # The file stem names each scene of a multi-scene file separately, so two
+    # scenes sharing a slice index do not overwrite each other.
+    base = f"{section.slice_index:03d}_{section.file_stem}"
     written: list[Path] = []
 
     if options.burn_overlay:

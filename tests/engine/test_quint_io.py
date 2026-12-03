@@ -592,7 +592,7 @@ def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
     from PIL import Image
 
     from verso.engine.io import image_io
-    from verso.engine.io.quint_io import _export_image_filename, write_section_pngs
+    from verso.engine.io.quint_io import export_image_filename, write_section_pngs
 
     image = np.zeros((3, 5), dtype=np.uint8)
     image[1, 0] = 255  # left edge on disk
@@ -601,7 +601,7 @@ def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
 
     project = _png_project(tmp_path, flip_h=False)
     write_section_pngs(project, out)
-    png = out / _export_image_filename(project.sections[0])
+    png = out / export_image_filename(project.sections[0])
     assert np.asarray(Image.open(png))[1, 0, 0] == 255
 
     # Flip, export again into the same folder: the stale PNG is replaced.
@@ -610,3 +610,70 @@ def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
     rgb = np.asarray(Image.open(png))
     assert rgb[1, 4, 0] == 255
     assert rgb[1, 0, 0] == 0
+
+
+# --- Per-scene PNG names (issue #80) ----------------------------------------
+
+
+def test_quint_export_writes_one_png_per_scene(monkeypatch, tmp_path: Path):
+    """Two scenes of one CZI get their own PNG, and every writer points at it.
+
+    All scenes used to share ``thumbnails/{stem}-thumb.png``, so the last scene
+    overwrote the others and every entry showed its pixels.
+    """
+    from PIL import Image
+
+    from verso.engine.io import image_io
+    from verso.engine.io.quint_import import match_registration_images
+    from verso.engine.io.quint_io import write_section_pngs
+
+    czi = str(tmp_path / "slide07.czi")
+    sections = [
+        Section("s001", 1, czi, "", scene_index=0, resolution_thumbnail_wh=(5, 3)),
+        Section("s002", 2, czi, "", scene_index=1, resolution_thumbnail_wh=(5, 3)),
+    ]
+    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=sections)
+    pixel = {0: 60, 1: 200}
+    monkeypatch.setattr(
+        image_io,
+        "ensure_working_copy",
+        lambda section, scale: np.full((3, 5), pixel[section.scene_index], dtype=np.uint8),
+    )
+    out = tmp_path / "export"
+    write_section_pngs(project, out)
+    save_quicknii(project, out / "quicknii.json")
+    save_visualign(project, out / "visualign.json")
+    save_quicknii_xml(project, out / "quicknii.xml")
+
+    expected = ["thumbnails/slide07-thumb.png", "thumbnails/slide07-scene01-thumb.png"]
+    for document in ("quicknii.json", "visualign.json", "quicknii.xml"):
+        slices = read_quint_document(out / document)["slices"]
+        assert [s["filename"] for s in slices] == expected
+    for name, value in zip(expected, (60, 200), strict=True):
+        assert np.asarray(Image.open(out / name))[0, 0, 0] == value
+
+    # Re-importing the export resolves each entry to its own PNG.
+    matched, unmatched = match_registration_images(out / "quicknii.json", out)
+    assert unmatched == []
+    assert [matched[i].name for i in (0, 1)] == [Path(n).name for n in expected]
+
+
+def test_export_image_filename_keeps_dotted_names_apart():
+    from verso.engine.io.quint_io import export_image_filename
+
+    names = [
+        export_image_filename(Section("a", 1, f"/raw/brain1.{s}.tif", "")) for s in ("s001", "s002")
+    ]
+    assert names == ["thumbnails/brain1.s001-thumb.png", "thumbnails/brain1.s002-thumb.png"]
+
+
+def test_ome_tiff_export_name_matches_its_original():
+    """``X.ome.tif`` exports as ``X.ome-thumb.png``, which re-import pairs with
+    ``X.ome.tif`` rather than a plain ``X.tif`` next to it."""
+    from verso.engine.io.quint_import import match_originals_by_similarity
+    from verso.engine.io.quint_io import export_image_filename
+
+    name = export_image_filename(Section("a", 1, "/raw/X.ome.tif", ""))
+    assert name == "thumbnails/X.ome-thumb.png"
+    candidates = [Path("/raw/X.tif"), Path("/raw/X.ome.tif")]
+    assert match_originals_by_similarity([name], candidates) == {0: Path("/raw/X.ome.tif")}

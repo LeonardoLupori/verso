@@ -46,7 +46,7 @@ quantification from their own pipeline using only `project-verso.json`.
 | **Channel columns** | `mean_ch_<Name>` and `tot_ch_<Name>` where `<Name>` is the slugified `ChannelSpec.name`. All channels quantified. **No median** — mean is sufficient. |
 | **Dot intensity** | Optional `mean_intensity_ch_<Name>` for **one or more user-chosen channels**; circle **diameter in original px** (default 1 px = the single pixel under the dot). |
 | **Missing originals** | Verify every section's `original_path` is reachable before running; if any is missing, **report the list and abort**. |
-| **Outputs** | Written to `<project>/exports/quantification_<YYYYMMDD-HHMMSS>/*.csv`. With "Separate output per slice" on, the timestamped folder instead holds one subfolder per section — named by the **slugified image stem** (`slugify(Path(original_path).stem)`, de-duplicated with `_unique_slug` on collision, reusing the helpers from `io/annotation_io.py`) — each with the same filenames inside, no pooled files at the top level. CSV rows carry **no** `section_id`/`image` column: the folder name (and, from the API, the dict key) identifies the slice. |
+| **Outputs** | Written to `<project>/exports/quantification_<YYYYMMDD-HHMMSS>/*.csv`. With "Separate output per slice" on, the timestamped folder instead holds one subfolder per section — named by the **slugified file stem** (`slugify(section.file_stem)`, which names each scene of a multi-scene file, de-duplicated with `_unique_slug` on collision, reusing the helpers from `io/annotation_io.py`) — each with the same filenames inside, no pooled files at the top level. CSV rows carry **no** `section_id`/`image` column: the folder name (and, from the API, the dict key) identifies the slice. |
 
 ---
 
@@ -336,7 +336,7 @@ rows = quantify_intensity(
 )   # per_slice=False -> {"regions": [ {region_id, acronym, name, n_pixels, mean_ch_…}, … ],
     #                     "regions_mid": [...], "regions_coarse": [...] }
     # per_slice=True  -> {image_name: {"regions": [...], "regions_mid": [...], …}, …}
-    #                     (image_name = slugified unique image stem)
+    #                     (image_name = slugified unique Section.file_stem)
 
 quantify_dots("…/project-verso.json", annotation="cells_ch1",
               intensity_channels=["cfos"], dot_diameter_px=3, options=…)
@@ -426,9 +426,10 @@ Engine unit tests (headless, `uv run pytest tests/engine/`):
   ancestor → `unassigned`; regrouped `mean = Σtot/Σn_pixels` is consistent with the
   pooled fine-level means.
 - `per_slice`: with `per_slice=True`, results are keyed by the slugified unique
-  image name, CSVs land in a like-named subfolder of the export folder, two
-  sections with the same basename get de-duplicated folder names, and summing the
-  per-slice `n_pixels`/`tot`/`n_dots` across sections reproduces the pooled result.
+  file stem, CSVs land in a like-named subfolder of the export folder, scenes of
+  one file are named by scene, two sections with the same stem get de-duplicated
+  folder names, and summing the per-slice `n_pixels`/`tot`/`n_dots` across
+  sections reproduces the pooled result.
 - `quant_export`: CSV headers + timestamped folder; `list[dict]` round-trips.
 
 Lint/format: `uv run ruff check src/ tests/` + `ruff format`.

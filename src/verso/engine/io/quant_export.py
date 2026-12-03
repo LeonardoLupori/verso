@@ -11,8 +11,12 @@ from __future__ import annotations
 import csv
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from verso.engine.io.annotation_io import _unique_slug, slugify
+
+if TYPE_CHECKING:
+    from verso.engine.model.project import Section
 
 
 def write_csv(path: str | Path, records: Sequence[dict]) -> None:
@@ -38,9 +42,13 @@ def write_csv(path: str | Path, records: Sequence[dict]) -> None:
             writer.writerow(rec)
 
 
-def slug_for_section(section, used: set[str]) -> str:
-    """Unique, filesystem-safe subfolder name from a section's image stem."""
-    base = slugify(Path(section.original_path).stem)
+def slug_for_section(section: Section, used: set[str]) -> str:
+    """Unique, filesystem-safe subfolder name from a section's file stem.
+
+    :attr:`Section.file_stem` names each scene of a multi-scene file; a
+    ``_2``, ``_3`` suffix still separates equal stems from different folders.
+    """
+    base = slugify(section.file_stem)
     name = _unique_slug(base, used)
     used.add(name)
     return name

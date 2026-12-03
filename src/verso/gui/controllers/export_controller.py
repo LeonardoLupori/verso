@@ -102,11 +102,9 @@ class ExportController:
         if project is None:
             return
         out_dir = Path(export_path).resolve().parent
-        from verso.engine.io.quint_io import _export_image_filename
+        from verso.engine.io.quint_io import export_image_filename
 
-        missing = [
-            s for s in project.sections if not (out_dir / _export_image_filename(s)).exists()
-        ]
+        missing = [s for s in project.sections if not (out_dir / export_image_filename(s)).exists()]
         total = len(project.sections)
         if missing:
             title = "PNG images required"

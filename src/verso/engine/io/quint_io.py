@@ -430,18 +430,14 @@ def _to_quicknii_convention(
     return [ox, (ap_max - 1) - oy, (dv_max - 1) - oz, ux, -uy, -uz, vx, -vy, -vz]
 
 
-def _export_image_filename(section) -> str:
+def export_image_filename(section: Section) -> str:
     """Return the PNG filename for a section in a QuickNII/VisuAlign export.
 
-    Strips all compound extensions (e.g. ``.ome.tif`` → bare stem) so the
-    exported name matches the original image name with a ``.png`` extension.
-    The path is relative to the exported JSON/XML and points into a
-    ``thumbnails/`` subfolder (forward-slash separator, cross-platform).
+    ``thumbnails/{file_stem}-thumb.png``, relative to the exported JSON/XML
+    (forward-slash separator, cross-platform). :attr:`Section.file_stem` names
+    each scene of a multi-scene file separately, so scenes never share a PNG.
     """
-    p = Path(section.original_path)
-    while p.suffix:
-        p = p.with_suffix("")
-    return f"thumbnails/{p.name}-thumb.png"
+    return f"thumbnails/{section.file_stem}-thumb.png"
 
 
 def write_section_pngs(
@@ -473,7 +469,7 @@ def write_section_pngs(
     output_dir.mkdir(parents=True, exist_ok=True)
     total = len(project.sections)
     for done, section in enumerate(project.sections):
-        png_path = output_dir / _export_image_filename(section)
+        png_path = output_dir / export_image_filename(section)
         if on_progress is not None:
             on_progress(done, total, png_path.name)
         png_path.parent.mkdir(parents=True, exist_ok=True)
@@ -529,7 +525,7 @@ def save_quicknii_xml(project: Project, path: Path) -> None:
     ]
     for section in project.sections:
         w, h = section.resolution_thumbnail_wh
-        filename = _export_image_filename(section)
+        filename = export_image_filename(section)
         line = (
             f"    <slice filename='{filename}' nr='{section.slice_index}' width='{w}' height='{h}"
         )
@@ -563,7 +559,7 @@ def save_quicknii(project: Project, path: Path) -> None:
     for section in project.sections:
         w, h = section.resolution_thumbnail_wh
         entry: dict[str, Any] = {
-            "filename": _export_image_filename(section),
+            "filename": export_image_filename(section),
             "nr": section.slice_index,
             "width": w,
             "height": h,
@@ -606,7 +602,7 @@ def save_visualign(project: Project, path: Path) -> None:
     for section in project.sections:
         w, h = section.resolution_thumbnail_wh
         entry: dict[str, Any] = {
-            "filename": _export_image_filename(section),
+            "filename": export_image_filename(section),
             "nr": section.slice_index,
             "width": w,
             "height": h,

@@ -354,3 +354,34 @@ def test_overlay_export_stops_before_writing_anything(tmp_path):
             _driver_sections(), project, _blocks_atlas(), ExportOptions(), tmp_path
         )
     assert list(tmp_path.iterdir()) == []
+
+
+# --- Per-scene file names (issue #80) ----------------------------------------
+
+
+@pytest.mark.parametrize("burn", [True, False])
+def test_export_section_names_each_scene(monkeypatch, tmp_path, burn):
+    """Two scenes of one CZI at the same slice index write separate files."""
+    monkeypatch.setattr(
+        export_images, "render_section_rgb", lambda *a: np.zeros((3, 5, 3), np.uint8)
+    )
+    monkeypatch.setattr(
+        export_images, "render_overlay_rgba", lambda *a, **k: np.zeros((3, 5, 4), np.uint8)
+    )
+    options = ExportOptions(burn_overlay=burn)
+    written = []
+    for scene in (0, 1):
+        section = make_section(f"s{scene}", 5, original_path="/raw/slide07.czi", scene_index=scene)
+        written += export_images.export_section(section, None, None, options, tmp_path)
+
+    names = sorted(p.name for p in written)
+    if burn:
+        assert names == ["005_slide07-scene01.png", "005_slide07.png"]
+    else:
+        assert names == [
+            "005_slide07-scene01.png",
+            "005_slide07-scene01_overlay.png",
+            "005_slide07.png",
+            "005_slide07_overlay.png",
+        ]
+    assert sorted(p.name for p in tmp_path.iterdir()) == names
