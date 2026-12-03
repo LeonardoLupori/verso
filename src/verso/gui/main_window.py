@@ -438,6 +438,7 @@ class MainWindow(QMainWindow):
             )
 
         self._align.set_interpolation_axis(project.interpolation_axis_index)
+        self._panel.set_interpolation_axis(project.interpolation_axis_index)
         self._props.align.slicing_position.set_axis_name(project.interpolation_axis)
 
         # Anatomical orientation labels at the canvas edges (Prep + shared

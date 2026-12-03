@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 
 from verso.engine.io.image_io import WORKING_SCALE
 from verso.engine.model.project import Section
+from verso.gui.utils import require
 from verso.gui.widgets.canvas import ImageCanvas
 from verso.gui.widgets.channel_display import push_channel_display
 
@@ -91,6 +92,9 @@ class SectionCanvasPanel(QWidget):
         # if a thumbnail must be regenerated from the original (see
         # ensure_working_copy); kept in sync with the active project.
         self._working_scale: float = WORKING_SCALE
+        # The anchoring voxel axis the project is sliced along, pushed via
+        # set_interpolation_axis when a project opens.
+        self._interpolation_axis: int | None = None
         # (planes_version, flip_h, flip_v, n) — invalidated only by section /
         # flip / channel-count changes; brightness/colour edits don't touch it.
         # planes_version is bumped on every raw-image (re)load; it replaces
@@ -195,6 +199,14 @@ class SectionCanvasPanel(QWidget):
     def set_working_scale(self, working_scale: float) -> None:
         """Set the project's working scale used for any thumbnail regeneration."""
         self._working_scale = working_scale
+
+    def set_interpolation_axis(self, axis: int) -> None:
+        """Set the anchoring voxel axis the project is sliced along (0 ML, 1 AP, 2 DV).
+
+        It orients the plane drawn for a section that has none yet (see
+        :meth:`plane`), so it must be set before a section is drawn with an atlas.
+        """
+        self._interpolation_axis = axis
 
     def set_overlay_mode(self, mode: str) -> None:
         if mode == self._overlay_mode:
@@ -314,22 +326,32 @@ class SectionCanvasPanel(QWidget):
         if self._overlay_mode == "outline":
             self.update_overlay()
 
-    def update_overlay(self) -> None:
+    def plane(self) -> list[float] | None:
+        """The plane the overlay shows, or None when there is nothing to show.
+
+        For a section without a plane yet, the plane drawn is one through the
+        atlas centre, perpendicular to the project's slicing axis. It is not
+        written back to the section (project-wide interpolation may still fill
+        it in), but a navigator edit starts from it and Align's Save stores it.
+        """
         if self._atlas is None or self._section is None or self._raw_image is None:
+            return None
+        if self._section.alignment.has_current_anchoring:
+            return self._section.alignment.current_anchoring
+        h, w = self._raw_image.shape[:2]
+        return self._atlas.default_anchoring(
+            axis=require(self._interpolation_axis), aspect_ratio=w / h
+        )
+
+    def update_overlay(self) -> None:
+        anchoring = self.plane()
+        if anchoring is None:
             self.canvas.set_overlay(None)
             return
+        # plane() returned a plane, so there is an atlas, a section and an image.
+        atlas = require(self._atlas)
+        h_bg, w_bg = require(self._raw_image).shape[:2]
 
-        anchoring = self._section.alignment.current_anchoring
-        if not self._section.alignment.has_current_anchoring:
-            # Render-only fallback for a section with no interpolated/edited
-            # plane yet.  Do NOT write this centered plane back to the section —
-            # leaving the anchoring unset lets project-wide interpolation fill in
-            # the correct guess (otherwise the section gets stuck mid-brain and
-            # the AP-plot dot reads a stale position_mm).
-            h, w = self._raw_image.shape[:2]
-            anchoring = self._atlas.default_anchoring(aspect_ratio=w / h)
-
-        h_bg, w_bg = self._raw_image.shape[:2]
         # The canvas stretches whatever we sample to fill the background exactly
         # via setRect; the sample resolution only sets quality, not placement.
         # Outline mode is sampled at *display* resolution so the boundary is
@@ -352,18 +374,18 @@ class SectionCanvasPanel(QWidget):
             self._outline_color,
             out_w,
             out_h,
-            id(self._atlas),
+            id(atlas),
         )
         if slice_key == self._slice_cache_key and self._slice_cache is not None:
             rgba = self._slice_cache
         else:
             try:
                 if self._overlay_mode == "outline":
-                    rgba = self._atlas.slice_outline(anchoring, out_w, out_h, self._outline_color)
+                    rgba = atlas.slice_outline(anchoring, out_w, out_h, self._outline_color)
                 elif self._overlay_mode == "reference":
-                    rgba = self._atlas.slice_reference_rgba(anchoring, out_w, out_h)
+                    rgba = atlas.slice_reference_rgba(anchoring, out_w, out_h)
                 else:
-                    rgba = self._atlas.slice_annotation(anchoring, out_w, out_h)
+                    rgba = atlas.slice_annotation(anchoring, out_w, out_h)
             except Exception:
                 self._slice_cache = None
                 self._slice_cache_key = None

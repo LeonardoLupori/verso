@@ -374,21 +374,15 @@ class AlignView(BaseCanvasView):
     def _commit(self) -> bool:
         """Seed a default plane if untouched, then promote to stored + COMPLETE."""
         section = require(self._panel.section)
-        atlas = self._panel.atlas
-        raw = self._panel.raw_image
-        if atlas is None:
+        if self._panel.atlas is None:
             return False
-        # If the user never touched the navigator but hits Save, seed a default
-        # plane so there's something to store.
+        # Saving a section that has no plane yet stores the plane drawn for it.
         if not section.alignment.has_current_anchoring:
-            if raw is None:
+            plane = self._panel.plane()
+            if plane is None:
                 return False
-            h, w = raw.shape[:2]
-            section.alignment.current_anchoring = atlas.default_anchoring(
-                axis=self._interpolation_axis,
-                aspect_ratio=w / h,
-            )
-            self._sync_position_from_anchoring(section.alignment.current_anchoring)
+            section.alignment.current_anchoring = plane
+            self._sync_position_from_anchoring(plane)
         commit_alignment(section)
         return True
 
