@@ -117,6 +117,24 @@ class Preprocessing:
         )
 
 
+def image_file_stem(path: str | Path, scene_index: int) -> str:
+    """Stem that names every file VERSO derives from one image.
+
+    The image's stem, plus ``-scene{NN}`` when the scene index is non-zero
+    (further scenes of a multi-scene container such as CZI). Single-image files
+    are scene 0 and keep their plain stem.
+
+    Args:
+        path: The source image path.
+        scene_index: The scene within the file; ``0`` for single-image formats.
+
+    Returns:
+        The stem, e.g. ``"brain_s012"`` or ``"slide07-scene01"``.
+    """
+    stem = Path(path).stem
+    return f"{stem}-scene{scene_index:02d}" if scene_index else stem
+
+
 @dataclass
 class Section:
     """One histological section within a project."""
@@ -132,13 +150,19 @@ class Section:
     # Index of the scene/image within a multi-scene container file (CZI).
     # ``0`` for single-image formats (TIFF/PNG/JPG) and for the first scene of a
     # container. Sections from the same container share ``original_path`` but
-    # differ in ``scene_index``; it also disambiguates their thumbnail names.
+    # differ in ``scene_index``; it also disambiguates their file names
+    # (see :func:`image_file_stem`).
     scene_index: int = 0
     resolution_original_wh: tuple[int, int] = (0, 0)
     resolution_thumbnail_wh: tuple[int, int] = (0, 0)
     preprocessing: Preprocessing = field(default_factory=Preprocessing)
     alignment: Alignment = field(default_factory=Alignment)
     warp: WarpState = field(default_factory=WarpState)
+
+    @property
+    def file_stem(self) -> str:
+        """Stem that names this section's files; see :func:`image_file_stem`."""
+        return image_file_stem(self.original_path, self.scene_index)
 
     @property
     def image_key(self) -> str:
@@ -148,14 +172,10 @@ class Section:
         image basename: a multi-scene container (CZI) yields several sections that
         share ``original_path``, so the basename alone is not unique and would make
         every scene's annotations collide onto one another. Scene ``0`` keeps the
-        plain filename — backward compatible with single-image projects and with
-        externally-produced point CSVs that reference images by name — while each
-        further scene gets a ``-scene{NN}`` suffix on the stem to stay distinct.
+        plain filename, so externally-produced point CSVs can reference images by
+        name; any other scene uses its :attr:`file_stem`.
         """
-        name = Path(self.original_path).name
-        if self.scene_index:
-            return f"{Path(name).stem}-scene{self.scene_index:02d}"
-        return name
+        return self.file_stem if self.scene_index else Path(self.original_path).name
 
     def to_dict(self) -> dict[str, Any]:
         return {

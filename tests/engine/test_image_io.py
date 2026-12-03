@@ -88,7 +88,11 @@ def test_guess_slice_indices_empty():
 
 
 def test_thumbnail_filename_is_ome_tiff():
-    assert thumbnail_filename("MOUSE_0042_CODEs.tif") == "MOUSE_0042_CODEs-thumb.ome.tif"
+    assert thumbnail_filename("MOUSE_0042_CODEs.tif", 0) == "MOUSE_0042_CODEs-thumb.ome.tif"
+
+
+def test_thumbnail_filename_strips_one_suffix():
+    assert thumbnail_filename("X.ome.tif", 0) == "X.ome-thumb.ome.tif"
 
 
 def test_thumbnail_filename_scene_zero_unchanged():

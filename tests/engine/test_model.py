@@ -7,7 +7,14 @@ import pytest
 
 from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
-from verso.engine.model.project import AtlasRef, ChannelSpec, Preprocessing, Project, Section
+from verso.engine.model.project import (
+    AtlasRef,
+    ChannelSpec,
+    Preprocessing,
+    Project,
+    Section,
+    image_file_stem,
+)
 
 # ---------------------------------------------------------------------------
 # ControlPoint
@@ -223,6 +230,21 @@ def test_section_scene_index_round_trip():
     d = s.to_dict()
     assert d["scene_index"] == 2
     assert Section.from_dict(d) == s
+
+
+def test_image_file_stem_suffixes_only_nonzero_scenes():
+    assert image_file_stem("/data/brain_s012.tif", 0) == "brain_s012"
+    assert image_file_stem("/data/slide07.czi", 0) == "slide07"
+    assert image_file_stem("/data/slide07.czi", 1) == "slide07-scene01"
+    assert image_file_stem("/data/X.ome.tif", 0) == "X.ome"
+
+
+def test_section_file_stem_and_image_key_per_scene():
+    scene0 = Section("s001", 1, "/data/slide07.czi", "t0.ome.tif", scene_index=0)
+    scene1 = Section("s002", 1, "/data/slide07.czi", "t1.ome.tif", scene_index=1)
+    assert (scene0.file_stem, scene1.file_stem) == ("slide07", "slide07-scene01")
+    # Scene 0 keeps the basename so external point CSVs can name the image.
+    assert (scene0.image_key, scene1.image_key) == ("slide07.czi", "slide07-scene01")
 
 
 def test_section_scene_index_absent_loads_as_zero():

@@ -32,6 +32,7 @@ import numpy as np
 from verso.engine.constants import THUMBNAILS_DIRNAME, WORKING_SCALE
 from verso.engine.io import scene_readers
 from verso.engine.io.scene_readers import SceneInfo
+from verso.engine.model.project import image_file_stem
 
 _log = logging.getLogger(__name__)
 
@@ -125,17 +126,13 @@ def guess_slice_indices(paths: Sequence[str | Path]) -> list[int]:
     return [nums[chosen] for nums in per_file]
 
 
-def thumbnail_filename(path: str | Path, scene_index: int = 0) -> str:
+def thumbnail_filename(path: str | Path, scene_index: int) -> str:
     """Return the working-thumbnail filename for a source image path + scene.
 
-    Scene ``0`` keeps the historical ``{stem}-thumb.ome.tif`` name so existing
-    single-image projects are unaffected. Additional scenes of a container file
-    get a ``-scene{NN}`` infix to keep each section's thumbnail unique.
+    ``{stem}-thumb.ome.tif``, with the stem from
+    :func:`~verso.engine.model.project.image_file_stem`.
     """
-    stem = Path(path).stem
-    if scene_index:
-        return f"{stem}-scene{scene_index:02d}-thumb.ome.tif"
-    return f"{stem}-thumb.ome.tif"
+    return f"{image_file_stem(path, scene_index)}-thumb.ome.tif"
 
 
 def enumerate_scenes(path: str | Path) -> list[SceneInfo]:

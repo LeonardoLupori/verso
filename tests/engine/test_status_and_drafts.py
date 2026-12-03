@@ -189,6 +189,15 @@ def test_reset_alignment_resets_everything():
 # ---------------------------------------------------------------------------
 
 
+def test_slice_mask_path_names_each_scene(tmp_path):
+    thumbs = tmp_path / "thumbnails"
+    plain = _section(original_path="/data/img.tif", thumbnail_path=str(thumbs / "a.tif"))
+    scene1 = _section(original_path="/data/slide07.czi", thumbnail_path=str(thumbs / "b.tif"))
+    scene1.scene_index = 1
+    assert slice_mask_path_for(plain) == tmp_path / "masks" / "img-slice-mask.png"
+    assert slice_mask_path_for(scene1) == tmp_path / "masks" / "slide07-scene01-slice-mask.png"
+
+
 def test_commit_prep_draft_writes_mask_and_sets_path(tmp_path):
     section = _section(
         original_path=str(tmp_path / "img.png"),

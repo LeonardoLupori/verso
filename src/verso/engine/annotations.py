@@ -115,10 +115,10 @@ def annotation_images(annotation: Annotation) -> set[str]:
         annotation: A point series or area annotation.
 
     Returns:
-        The set of image basenames the annotation touches, lower-cased so callers
-        can match a section's ``Path(original_path).name`` regardless of disk
-        casing. For a point series, the images its points reference; for an area,
-        the images with a non-empty mask (an all-``False`` mask does not count).
+        The set of image keys the annotation touches, lower-cased so callers can
+        match a section's ``image_key`` regardless of disk casing. For a point
+        series, the images its points reference; for an area, the images with a
+        non-empty mask (an all-``False`` mask does not count).
     """
     if isinstance(annotation, PointSeries):
         # A point series can hold hundreds of thousands of points but only ever

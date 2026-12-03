@@ -41,10 +41,11 @@ class AnnotationPoint:
     Attributes:
         x: X coordinate in original-resolution pixels.
         y: Y coordinate in original-resolution pixels.
-        image: Basename of the section's original image file
-            (``Path(section.original_path).name``). Maps the point to the
-            section it belongs to and lets externally-produced CSVs reference
-            images by name.
+        image: The section's ``Section.image_key``: the basename of its
+            original image for single-image files and scene 0 (so
+            externally-produced CSVs can reference images by name),
+            ``{stem}-scene{NN}`` for any other scene. Maps the point to the
+            section it belongs to.
     """
 
     x: float
@@ -106,9 +107,10 @@ class AreaAnnotation:
     """A per-section binary mask that may span multiple sections.
 
     Rendered as one coloured, semi-transparent overlay in the Annotate view. The
-    ``masks`` dict maps an image basename (``Path(section.original_path).name``) to
-    a working-resolution boolean mask (``True`` = inside the area); sections with
-    no mask are simply absent from the dict. Masks live on disk as 1-bit PNGs (see
+    ``masks`` dict maps a section's ``Section.image_key`` (the image basename for
+    single-image files and scene 0) to a working-resolution boolean mask
+    (``True`` = inside the area); sections with no mask are simply absent from
+    the dict. Masks live on disk as 1-bit PNGs (see
     :mod:`verso.engine.io.annotation_io`), not in ``annotation.json``.
     """
 
