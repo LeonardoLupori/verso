@@ -71,10 +71,14 @@ class DeepSliceOptions:
 
 @dataclass
 class DeepSliceSectionSuggestion:
-    """One affine suggestion returned by DeepSlice."""
+    """One affine suggestion returned by DeepSlice.
+
+    ``section_id`` is the section whose staged image the prediction is for;
+    ``filename`` is that staged file, kept for debugging.
+    """
 
     filename: str
-    slice_index: int
+    section_id: str
     anchoring: list[float]
     confidence: float | None = None
 
@@ -165,7 +169,7 @@ def run_deepslice_suggestions(
         output_base = tmp_dir / "deepslice_predictions"
         input_dir.mkdir()
 
-        copied = _copy_registration_images(
+        section_ids_by_file = _copy_registration_images(
             project.sections,
             input_dir,
             working_scale=project.working_scale,
@@ -175,11 +179,8 @@ def run_deepslice_suggestions(
             should_cancel=should_cancel,
         )
         # DeepSlice identifies bad sections by filename substring.
-        sorted_entries = sorted(copied, key=lambda t: t[0].name)
-        bad_filenames: list[str] = []
-        if opts.bad_section_ids:
-            bad_set = set(opts.bad_section_ids)
-            bad_filenames = [dst.name for dst, sid in sorted_entries if sid in bad_set]
+        bad_set = set(opts.bad_section_ids)
+        bad_filenames = [name for name, sid in section_ids_by_file.items() if sid in bad_set]
 
         payload = {
             "folder": str(input_dir),
@@ -207,7 +208,7 @@ def run_deepslice_suggestions(
             raise DeepSliceError(f"DeepSlice failed (exit {completed.returncode}):\n{detail}")
 
         output_json = _find_deepslice_json(tmp_dir, output_base)
-        suggestions = _load_suggestions(output_json)
+        suggestions = _load_suggestions(output_json, section_ids_by_file)
         if not suggestions:
             raise DeepSliceError("DeepSlice completed but produced no usable suggestions")
         _log.info("DeepSlice produced %d suggestion(s)", len(suggestions))
@@ -264,6 +265,11 @@ def apply_deepslice_suggestions(
     ``propagate_series_anchorings`` — so DeepSlice and the built-in proposals
     always scroll the same way.
 
+    Each prediction goes to the section whose staged image it came from
+    (``suggestion.section_id``), so sections sharing a slice index each get
+    their own row; a ``section_id`` no longer in the project is skipped and
+    logged.
+
     Sections listed in ``result.bad_section_ids`` get their DeepSlice
     prediction discarded.  Once the good predictions are in place, VERSO's
     standard series-interpolation fills the bad sections from their
@@ -280,35 +286,20 @@ def apply_deepslice_suggestions(
         The ids of the sections given a proposal: matched suggestions and
         interpolated bad sections.
     """
-    import re
-
     from verso.engine.io.quint_io import _to_quicknii_convention
 
     atlas_shape = supported_atlas(project.atlas.name).shape
-    by_stem = {Path(s.thumbnail_path or s.original_path).stem: s for s in project.sections}
-    by_original_stem = {Path(s.original_path).stem: s for s in project.sections}
-    by_slice_index = {s.slice_index: s for s in project.sections}
+    by_id = {s.id: s for s in project.sections}
     bad_ids = set(result.bad_section_ids)
     applied_section_ids: set[str] = set()
 
     for suggestion in result.suggestions:
-        stem = Path(suggestion.filename).stem
-        section = by_stem.get(stem) or by_original_stem.get(stem)
+        section = by_id.get(suggestion.section_id)
         if section is None:
-            # Staged-name format: ``{user_serial}[-counter]_s{deepslice_nr}``.
-            # An older format kept a leading ``s`` on the prefix; accept both.
-            m = re.match(r"^s?(\d+)(?:-\d+)?_s\d+$", stem)
-            if m:
-                section = by_slice_index.get(int(m.group(1)))
-        if section is None:
-            # Legacy staged-name format: ``{section.id}_s{nr}``
-            section = next(
-                (s for s in project.sections if stem.startswith(f"{s.id}_")),
-                None,
+            _log.warning(
+                "DeepSlice prediction for section %s, which is no longer in the project",
+                suggestion.section_id,
             )
-        if section is None:
-            section = by_slice_index.get(suggestion.slice_index)
-        if section is None:
             continue
         if section.id in bad_ids:
             # User flagged this section as bad — drop DeepSlice's prediction
@@ -457,8 +448,8 @@ def _copy_registration_images(
     channels=None,
     gamma: float = 1.0,
     should_cancel: CancelCallback | None = None,
-) -> list[tuple[Path, str]]:
-    """Write DeepSlice-ready PNGs and return (dst_path, section_id) pairs.
+) -> dict[str, str]:
+    """Write DeepSlice-ready PNGs and return each staged file name's section id.
 
     DeepSlice predicts anchorings in the pixel space of the files it receives.
     VERSO registers against the working-resolution image, so the staged PNGs
@@ -469,12 +460,15 @@ def _copy_registration_images(
     When *channels* is supplied (the project's :class:`ChannelSpec` list), only
     the ``visible`` flags are read — see :func:`_format_deepslice_image` for why
     the rest of the display settings are deliberately ignored.
+
+    The names are unique (sections sharing a slice index get a counter), so
+    the returned map is how each DeepSlice prediction finds its section.
     """
     from PIL import Image
 
     from verso.engine.io.image_io import ensure_working_copy
 
-    copied: list[tuple[Path, str]] = []
+    section_ids_by_file: dict[str, str] = {}
     slice_indices = [section.slice_index for section in sections]
     for section in sections:
         check_cancelled(should_cancel)
@@ -504,13 +498,14 @@ def _copy_registration_images(
         #   suffix to ``min+max-index`` so the reflection is visible.
         dst = input_dir / f"{section.slice_index:03d}_s{deepslice_nr:03d}.png"
         if dst.exists():
-            dst = input_dir / f"{section.slice_index:03d}-{len(copied)}_s{deepslice_nr:03d}.png"
+            n = len(section_ids_by_file)
+            dst = input_dir / f"{section.slice_index:03d}-{n}_s{deepslice_nr:03d}.png"
         Image.fromarray(img).save(dst)
-        copied.append((dst, section.id))
+        section_ids_by_file[dst.name] = section.id
 
-    if not copied:
+    if not section_ids_by_file:
         raise DeepSliceError("No readable registration images are available for DeepSlice")
-    return copied
+    return section_ids_by_file
 
 
 def _deepslice_section_number(
@@ -688,26 +683,40 @@ def _find_deepslice_json(tmp_dir: Path, output_base: Path) -> Path:
     raise DeepSliceError("DeepSlice did not write a JSON predictions file")
 
 
-def _load_suggestions(path: Path) -> list[DeepSliceSectionSuggestion]:
+def _load_suggestions(
+    path: Path, section_ids_by_file: dict[str, str]
+) -> list[DeepSliceSectionSuggestion]:
     """Read raw QuickNII-convention anchorings from the DeepSlice output JSON.
 
     Values are returned as-is (QuickNII convention, on DeepSlice's 25 µm grid).
     :func:`apply_deepslice_suggestions` rescales them into the project atlas and
     converts them to the BrainGlobe convention used by VERSO.
+
+    Each row is tied to its section through the staged file it names
+    (``section_ids_by_file``). A row for a file VERSO didn't stage, or with an
+    invalid plane, is dropped and logged.
     """
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw_sections = raw.get("slices") or raw.get("sections", [])
     suggestions: list[DeepSliceSectionSuggestion] = []
 
-    for i, raw_section in enumerate(raw_sections):
+    for raw_section in raw_sections:
+        filename = Path(raw_section.get("filename", "")).name
+        section_id = section_ids_by_file.get(filename)
+        if section_id is None:
+            _log.warning(
+                "DeepSlice returned a prediction for %r, which VERSO did not stage", filename
+            )
+            continue
         anchoring = [float(x) for x in raw_section.get("anchoring", [])]
         if not is_valid_plane(anchoring):
+            _log.warning("DeepSlice returned an invalid plane for %r", filename)
             continue
         confidence = raw_section.get("confidence")
         suggestions.append(
             DeepSliceSectionSuggestion(
-                filename=raw_section.get("filename", ""),
-                slice_index=int(raw_section.get("nr", i + 1)),
+                filename=filename,
+                section_id=section_id,
                 anchoring=anchoring,
                 confidence=float(confidence) if confidence is not None else None,
             )

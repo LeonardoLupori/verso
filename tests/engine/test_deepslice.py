@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from fakes import make_section
 from verso.engine import deepslice
 from verso.engine.anchoring import (
     pack_series_anchoring,
@@ -36,19 +37,28 @@ def _plane(k: float) -> list[float]:
     return [k, k, k, k, 0.0, 0.0, 0.0, k, 0.0]
 
 
+def _project(tmp_path: Path, indices: list[int], names: list[str] | None = None) -> Project:
+    """Sections s001… at slice ``indices``, each with a 100×80 PNG on disk.
+
+    The PNGs are named ``s001.png``… or, when given, ``names``. Thumbnails go
+    under ``tmp_path`` so staging writes nothing into the repo.
+    """
+    sections = []
+    for i, index in enumerate(indices):
+        sid = f"s{i + 1:03d}"
+        image = tmp_path / (names[i] if names else f"{sid}.png")
+        Image.new("RGB", (100, 80)).save(image)
+        thumbnail = tmp_path / "thumbnails" / f"{sid}.ome.tif"
+        sections.append(
+            make_section(
+                sid, index, original_path=str(image), thumbnail_path=str(thumbnail), work=(100, 80)
+            )
+        )
+    return Project(name="deep", atlas=AtlasRef(name="allen_mouse_25um"), sections=sections)
+
+
 def _make_project(tmp_path: Path) -> Project:
-    img1 = tmp_path / "s001.png"
-    img2 = tmp_path / "s002.png"
-    Image.new("RGB", (100, 80)).save(img1)
-    Image.new("RGB", (100, 80)).save(img2)
-    return Project(
-        name="deep",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        sections=[
-            Section("s001", 1, str(img1), str(img1), resolution_thumbnail_wh=(100, 80)),
-            Section("s002", 2, str(img2), str(img2), resolution_thumbnail_wh=(100, 80)),
-        ],
-    )
+    return _project(tmp_path, [1, 2])
 
 
 def test_deepslice_runs_on_coronal_ccf_projects(tmp_path: Path):
@@ -142,7 +152,7 @@ def test_apply_deepslice_suggestions_marks_editable_and_clears_warp(tmp_path: Pa
         suggestions=[
             DeepSliceSectionSuggestion(
                 filename="s001.png",
-                slice_index=1,
+                section_id="s001",
                 anchoring=_plane(1.0),
                 confidence=0.5,
             )
@@ -156,25 +166,6 @@ def test_apply_deepslice_suggestions_marks_editable_and_clears_warp(tmp_path: Pa
     assert s0.alignment.status == AlignmentStatus.IN_PROGRESS
     assert s0.alignment.source == "deepslice"
     assert s0.warp.control_points == []
-
-
-def test_apply_deepslice_suggestions_matches_temporary_id_filename(tmp_path: Path):
-    project = _make_project(tmp_path)
-    result = DeepSliceRunResult(
-        run_id="run-1",
-        suggestions=[
-            DeepSliceSectionSuggestion(
-                filename="s001_s999.png",
-                slice_index=999,
-                anchoring=_plane(1.0),
-            )
-        ],
-    )
-
-    touched = apply_deepslice_suggestions(project, result)
-
-    assert len(touched) == 1
-    assert project.sections[0].alignment.source == "deepslice"
 
 
 def test_apply_deepslice_suggestions_converts_quicknii_convention(tmp_path: Path):
@@ -196,7 +187,7 @@ def test_apply_deepslice_suggestions_converts_quicknii_convention(tmp_path: Path
         suggestions=[
             DeepSliceSectionSuggestion(
                 filename="s001_s001.png",
-                slice_index=1,
+                section_id="s001",
                 anchoring=quicknii,
             )
         ],
@@ -236,7 +227,7 @@ def test_apply_deepslice_suggestions_rescales_for_non_25um_atlas(tmp_path: Path)
         suggestions=[
             DeepSliceSectionSuggestion(
                 filename="s001_s001.png",
-                slice_index=1,
+                section_id="s001",
                 anchoring=raw,
             )
         ],
@@ -256,42 +247,6 @@ def test_apply_deepslice_suggestions_rescales_for_non_25um_atlas(tmp_path: Path)
         12.5,
         15.0,
         17.5,
-    ]
-
-
-def test_apply_deepslice_suggestions_does_not_mirror_for_reversed_section_order(
-    tmp_path: Path,
-):
-    """DeepSlice predicts each image's AP from pixel content, and
-    ``enforce_section_ordering`` re-sorts predictions monotonically by ``nr``.
-    Both happen regardless of how VERSO renames filenames for the reversed
-    case, so the QuickNII→BG convention conversion is the only adjustment
-    needed on apply.
-    """
-    project = _make_project(tmp_path)
-    result = DeepSliceRunResult(
-        run_id="run-1",
-        suggestions=[
-            DeepSliceSectionSuggestion(
-                filename="s001_s002.png",
-                slice_index=2,
-                anchoring=[10.0, 427.0, 279.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
-            )
-        ],
-    )
-
-    apply_deepslice_suggestions(project, result)
-
-    assert project.sections[0].alignment.current_anchoring == [
-        10.0,
-        100.0,
-        40.0,
-        20.0,
-        3.0,
-        4.0,
-        5.0,
-        6.0,
-        7.0,
     ]
 
 
@@ -327,6 +282,7 @@ def test_run_deepslice_can_reverse_temporary_section_numbers(tmp_path: Path, mon
     )
 
     assert [s.filename for s in result.suggestions] == ["001_s002.png", "002_s001.png"]
+    assert [s.section_id for s in result.suggestions] == ["s001", "s002"]
 
 
 def test_run_deepslice_reverses_section_numbers_by_reflection_preserving_gaps(
@@ -418,17 +374,17 @@ def test_apply_deepslice_discards_bad_predictions_and_interpolates(tmp_path: Pat
     suggestions = [
         DeepSliceSectionSuggestion(
             filename="001_s001.png",
-            slice_index=1,
+            section_id="s001",
             anchoring=[228.0, 100.0, 160.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0],
         ),
         DeepSliceSectionSuggestion(
             filename="002_s002.png",
-            slice_index=2,
+            section_id="s002",
             anchoring=[0.0, 999.0, 0.0, 999.0, 999.0, 999.0, 999.0, 999.0, 999.0],
         ),
         DeepSliceSectionSuggestion(
             filename="003_s003.png",
-            slice_index=3,
+            section_id="s003",
             anchoring=[228.0, 400.0, 160.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0],
         ),
     ]
@@ -486,7 +442,7 @@ def test_apply_deepslice_orients_series_to_verso_convention(tmp_path: Path):
     suggestions = [
         DeepSliceSectionSuggestion(
             filename=f"{i + 1:03d}_s{i + 1:03d}.png",
-            slice_index=i + 1,
+            section_id=f"s{i + 1:03d}",
             anchoring=[10.0, 250.0 - 100.0 * i, 20.0, 100.0, 0.0, 0.0, 0.0, 0.0, 80.0],
         )
         for i in range(3)
@@ -551,7 +507,7 @@ def test_run_deepslice_uses_user_serial_as_filename_prefix(tmp_path: Path, monke
     result = run_deepslice_suggestions(project)
     touched = apply_deepslice_suggestions(project, result)
     assert len(touched) == 3
-    # Each section keeps its own anchoring — matched via the serial prefix.
+    # Each section keeps its own anchoring, matched by the file it was staged as.
     expected = [_to_quicknii_convention(_plane(k), (528, 320, 456)) for k in (1.0, 2.0, 3.0)]
     assert [s.alignment.current_anchoring for s in project.sections] == expected
 
@@ -1058,3 +1014,135 @@ def test_run_deepslice_stops_staging_when_cancelled(tmp_path: Path, monkeypatch)
         run_deepslice_suggestions(project, should_cancel=lambda: len(staged) == 1)
 
     assert staged == ["s001"]  # the second image was never staged
+
+
+# ---------------------------------------------------------------------------
+# Matching predictions to sections (#83)
+# ---------------------------------------------------------------------------
+
+
+def _tagged(tag: float) -> list[float]:
+    """A raw DeepSlice plane carrying ``tag`` in u_x.
+
+    On the 25 µm atlas the rescale is the identity, and u_x survives the
+    QuickNII to BrainGlobe flip and the series orientation, so it shows which
+    staged file a section's prediction came from.
+    """
+    return [228.0, 200.0, 160.0, tag, 0.0, 0.0, 0.0, 0.0, 320.0]
+
+
+def _tag(section: Section) -> float | None:
+    anchoring = section.alignment.current_anchoring
+    return anchoring[3] if anchoring is not None else None
+
+
+def _run_and_apply(monkeypatch, project, *, bad=(), edit_rows=None):
+    """Run DeepSlice with a fake that predicts a tagged plane per staged file, then apply.
+
+    ``edit_rows(rows)`` may reorder or edit the output rows. Returns
+    ``(tags, touched)``: the tag each section's own staged file was given, and
+    what apply touched.
+    """
+    staged: dict[str, str] = {}
+    stage = deepslice._copy_registration_images
+
+    def record_staging(*args, **kwargs):
+        staged.update(stage(*args, **kwargs))
+        return staged
+
+    def fake_run(args, _should_cancel):
+        payload = json.loads(args[3])
+        # DeepSlice is told exactly the bad sections' files.
+        assert {staged[name] for name in payload["bad_filenames"]} == set(bad)
+        rows = [  # VERSO ignores ``nr``: rows are matched by file name
+            {"filename": name, "nr": 1, "anchoring": _tagged(100.0 + k)}
+            for k, name in enumerate(staged)
+        ]
+        Path(payload["output_base"]).with_suffix(".json").write_text(
+            json.dumps({"slices": edit_rows(rows) if edit_rows else rows})
+        )
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(deepslice, "_copy_registration_images", record_staging)
+    monkeypatch.setattr(deepslice, "_run_subprocess", fake_run)
+
+    result = run_deepslice_suggestions(project, DeepSliceOptions(bad_section_ids=list(bad)))
+    touched = apply_deepslice_suggestions(project, result)
+    tags = {sid: 100.0 + k for k, sid in enumerate(staged.values())}
+    return tags, touched
+
+
+@pytest.mark.parametrize("row_order", ["staged", "reversed"])
+def test_sections_sharing_a_slice_index_each_get_their_own_prediction(
+    tmp_path: Path, monkeypatch, row_order
+):
+    project = _project(tmp_path, [1, 5, 5, 5])
+
+    reverse = (lambda rows: rows[::-1]) if row_order == "reversed" else None
+    tags, touched = _run_and_apply(monkeypatch, project, edit_rows=reverse)
+
+    assert touched == {"s001", "s002", "s003", "s004"}
+    assert {s.id: _tag(s) for s in project.sections} == tags
+
+
+@pytest.mark.parametrize("row_order", ["staged", "reversed"])
+def test_a_bad_section_sharing_an_index_leaks_its_prediction_nowhere(
+    tmp_path: Path, monkeypatch, row_order
+):
+    project = _project(tmp_path, [1, 5, 5, 9])
+    reverse = (lambda rows: rows[::-1]) if row_order == "reversed" else None
+
+    tags, _touched = _run_and_apply(monkeypatch, project, bad={"s002"}, edit_rows=reverse)
+
+    by_id = {s.id: s for s in project.sections}
+    assert by_id["s002"].alignment.source == "deepslice_bad_interpolated"
+    assert tags["s002"] not in {_tag(s) for s in project.sections}
+    assert [_tag(by_id[sid]) for sid in ("s001", "s003", "s004")] == [
+        tags["s001"],
+        tags["s003"],
+        tags["s004"],
+    ]
+
+
+def test_originals_named_like_staged_files_do_not_redirect_predictions(tmp_path: Path, monkeypatch):
+    names = ["001_s001.png", "002_s002.png", "003_s003.png"]
+    project = _project(tmp_path, [3, 2, 1], names=names)
+
+    tags, _touched = _run_and_apply(monkeypatch, project)
+
+    assert {s.id: _tag(s) for s in project.sections} == tags
+
+
+def test_a_row_for_a_file_verso_did_not_stage_is_ignored(tmp_path: Path, monkeypatch):
+    project = _project(tmp_path, [1, 2, 3])
+
+    def stray(rows):
+        rows[1] = {"filename": "img_002.png", "nr": 2, "anchoring": _tagged(999.0)}
+        return rows
+
+    _tags, touched = _run_and_apply(monkeypatch, project, edit_rows=stray)
+
+    assert touched == {"s001", "s003"}
+    assert project.sections[1].alignment.source != "deepslice"
+
+
+def test_output_naming_no_staged_file_fails_loudly(tmp_path: Path, monkeypatch):
+    project = _project(tmp_path, [1, 2])
+
+    def renamed(rows):
+        return [dict(row, filename=f"img_{k}.png") for k, row in enumerate(rows)]
+
+    with pytest.raises(DeepSliceError, match="no usable suggestions"):
+        _run_and_apply(monkeypatch, project, edit_rows=renamed)
+
+
+def test_apply_skips_a_prediction_for_a_section_no_longer_in_the_project(tmp_path: Path):
+    project = _make_project(tmp_path)
+    result = DeepSliceRunResult(
+        run_id="run-1",
+        suggestions=[
+            DeepSliceSectionSuggestion(filename="x.png", section_id="s999", anchoring=_plane(1.0))
+        ],
+    )
+
+    assert apply_deepslice_suggestions(project, result) == set()

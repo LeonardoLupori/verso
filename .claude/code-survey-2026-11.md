@@ -153,6 +153,11 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   during a background load.
 - [#83](https://github.com/LeonardoLupori/verso/issues/83) ✓ **DeepSlice matches results by slice index,** so duplicate indices collide on
   one section.
+  **Solved (branch `survey-fixes`):** staging returns each staged file's section
+  id, every prediction carries the section whose file it came from, and apply
+  looks it up by id; the stem, slice-index, id-prefix and `nr` fallbacks are
+  gone. A row for a file VERSO didn't stage is dropped and logged, and a run
+  whose rows match no staged file fails with "no usable suggestions".
 - [#84](https://github.com/LeonardoLupori/verso/issues/84) ✓ **DeepSlice always uses the mouse model,** even for rat projects.
   **Solved (branch `atlas-registry`):** only supported atlases can be used, and
   `deepslice_unsupported_reason` refuses non-coronal projects and atlases
