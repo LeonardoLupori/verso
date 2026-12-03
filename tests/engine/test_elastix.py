@@ -9,6 +9,7 @@ subprocess in production; see ``verso.engine.elastix``).
 
 from __future__ import annotations
 
+import runpy
 import sys
 import threading
 import time
@@ -508,3 +509,13 @@ def test_a_late_cancel_does_not_touch_the_next_job(fake_worker):
 
     assert results == {"s1": []}
     assert fake_worker._proc is child and child.poll() is None  # the warm child is reused
+
+
+def test_the_worker_logs_under_verso_when_run_with_dash_m(monkeypatch):
+    # ``python -m`` runs the module as __main__, where getLogger(__name__) would
+    # be outside "verso" and its records never reach verso-elastix.log at INFO.
+    monkeypatch.delitem(sys.modules, "verso.engine._elastix_worker", raising=False)
+    # Any run name but "__main__", which would also run main().
+    module = runpy.run_module("verso.engine._elastix_worker", run_name="__mp_main__")
+
+    assert module["_log"].name.startswith("verso.")

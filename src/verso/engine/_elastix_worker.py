@@ -34,7 +34,9 @@ from pathlib import Path
 
 from verso.engine.elastix import _WORKER_DONE, _WORKER_PROGRESS, _WORKER_QUIT, _WORKER_READY
 
-_log = logging.getLogger(__name__)
+# Named, not __name__: run with ``python -m`` this module is "__main__", outside
+# the "verso" logger whose level configure_logging sets.
+_log = logging.getLogger("verso.engine._elastix_worker")
 
 
 def _prewarm() -> None:
