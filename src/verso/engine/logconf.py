@@ -3,10 +3,12 @@ logs go and *how* logging is set up.
 
 Pure stdlib + ``platformdirs`` (both Qt-free), so this module is safe to import
 from the engine and from the standalone elastix subprocess as well as the GUI.
-It configures only the ``verso`` package logger, never the root logger, so
-third-party logging (brainglobe, itk, …) is left untouched. Application code
-just calls ``logging.getLogger(__name__)``; handlers are attached here, once,
-from the entry points (``gui/app.py``, ``__main__.py``, ``_elastix_worker.py``).
+It sets up the process's logging: the handlers sit on the root logger, so the
+log holds VERSO's records at the chosen level plus Python warnings and other
+libraries' warnings and errors (brainglobe, tifffile, …).
+Application code just calls ``logging.getLogger(__name__)``; the handlers are
+attached here, once, by the entry points (``gui/app.py``,
+``_elastix_worker.py``).
 """
 
 from __future__ import annotations
@@ -18,10 +20,6 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import platformdirs
-
-#: Root logger for the whole package. Every module uses ``getLogger(__name__)``,
-#: which resolves under this one (``verso.gui.…`` / ``verso.engine.…``).
-ROOT_LOGGER_NAME = "verso"
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _MAX_BYTES = 2 * 1024 * 1024  # 2 MB per file
@@ -80,7 +78,16 @@ def configure_logging(
     console: bool = True,
     log_dir: Path | None = None,
 ) -> Path:
-    """Configure the ``verso`` logger. Idempotent — safe to call more than once.
+    """Configure the process's logging. Idempotent — safe to call more than once.
+
+    Meant for application entry points: the file (and stderr) handlers go on
+    the root logger. VERSO's loggers log at ``level``; everything else (other
+    libraries, Python ``warnings``) at WARNING or the chosen level, whichever
+    is higher. A script that set up its own logging should not call this: it
+    resets the root level and adds root handlers, so the script's records go
+    to VERSO's log too (and appear twice on a console it already logs to).
+    Scripts that don't call it are unaffected, and still receive VERSO's
+    records through propagation.
 
     Args:
         process_tag: Names the log file (``verso-<tag>.log``). Each process uses
@@ -107,11 +114,12 @@ def configure_logging(
     directory.mkdir(parents=True, exist_ok=True)
     log_file = directory / f"verso-{process_tag}.log"
 
-    logger = logging.getLogger(ROOT_LOGGER_NAME)
     resolved = _resolve_level(level)
-    logger.setLevel(resolved)
-    # Own handlers only; do not double up through the root logger.
-    logger.propagate = False
+    logging.getLogger("verso").setLevel(resolved)
+    # Other libraries and warnings: WARNING and above (their INFO / DEBUG floods
+    # the log), and nothing below the chosen level when that is higher.
+    root = logging.getLogger()
+    root.setLevel(max(logging.WARNING, resolved))
 
     # Publish the level so spawned children match it. The elastix worker calls
     # configure_logging() itself with no level, so without this ``verso -v``
@@ -125,21 +133,21 @@ def configure_logging(
         log_file, maxBytes=_MAX_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8"
     )
     file_handler.setFormatter(formatter)
-    logger.addHandler(file_handler)
+    root.addHandler(file_handler)
 
     # In a windowed (pythonw) build sys.stderr can be None; only stream when a
     # real stderr exists. Never stdout — it is the elastix worker's IPC channel.
     if console and sys.stderr is not None:
         stream_handler = logging.StreamHandler(sys.stderr)
         stream_handler.setFormatter(formatter)
-        logger.addHandler(stream_handler)
+        root.addHandler(stream_handler)
 
-    # Route the stdlib ``warnings`` module (py.warnings logger) into logging too.
+    # Send ``warnings.warn`` to the ``py.warnings`` logger, and so to the root handlers.
     logging.captureWarnings(True)
 
     _configured = True
     _log_file_path = log_file
-    logger.debug(
-        "Logging configured: file=%s level=%s", log_file, logging.getLevelName(logger.level)
+    logging.getLogger(__name__).debug(
+        "Logging configured: file=%s level=%s", log_file, logging.getLevelName(resolved)
     )
     return log_file

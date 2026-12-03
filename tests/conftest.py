@@ -1,10 +1,11 @@
 """Shared test fixtures.
 
 The autouse fixture below keeps logging hermetic: every test writes to a
-throwaway ``VERSO_LOG_DIR`` and the ``verso`` logger's handlers/level are
-snapshotted and restored, so a test that calls ``configure_logging`` never
-leaks handlers, an environment level, or writes to the real per-user log
-directory.
+throwaway ``VERSO_LOG_DIR``; the root logger's handlers, the root and
+``verso`` levels are snapshotted and restored, and warning capture is turned
+off again. So a test that calls ``configure_logging`` never leaks handlers,
+levels or an environment level into the next, nor writes to the real
+per-user log directory.
 Importing engine modules does not configure logging on its own — only
 ``configure_logging`` does — so tests that never touch it are unaffected.
 """
@@ -47,22 +48,29 @@ def _isolate_logging(tmp_path, monkeypatch):
     # on teardown instead of leaking one test's verbosity into the next.
     monkeypatch.delenv("VERSO_LOG_LEVEL", raising=False)
 
+    # configure_logging() puts its handlers on the root logger, sets the root and
+    # verso levels, and turns on logging.captureWarnings: undo all of it.
+    root = logging.getLogger()
     verso_logger = logging.getLogger("verso")
-    saved_handlers = verso_logger.handlers[:]
-    saved_level = verso_logger.level
-    saved_propagate = verso_logger.propagate
+    saved_handlers = root.handlers[:]
+    saved_root_level = root.level
+    saved_verso_level = verso_logger.level
 
     logconf._configured = False
     logconf._log_file_path = None
     try:
         yield
     finally:
-        for handler in verso_logger.handlers[:]:
-            if handler not in saved_handlers:
-                verso_logger.removeHandler(handler)
+        # pytest puts warnings.showwarning back after each test, but logging still
+        # thinks capture is on, so a later test's captureWarnings(True) would do
+        # nothing. Turn it off so the next call installs it again.
+        logging.captureWarnings(False)
+        for handler in root.handlers[:]:
+            if handler not in saved_handlers:  # pytest's own handlers stay
+                root.removeHandler(handler)
                 handler.close()
-        verso_logger.handlers[:] = saved_handlers
-        verso_logger.setLevel(saved_level)
-        verso_logger.propagate = saved_propagate
+        # setLevel, not .level =: it also clears the loggers' level caches.
+        root.setLevel(saved_root_level)
+        verso_logger.setLevel(saved_verso_level)
         logconf._configured = False
         logconf._log_file_path = None

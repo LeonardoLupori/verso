@@ -172,6 +172,11 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   gone.
 - [#86](https://github.com/LeonardoLupori/verso/issues/86) ✓ **Python warnings never reach the log file,** because `logconf` captures them
   to a logger outside `verso`.
+  **Solved (branch `survey-fixes`):** the handlers sit on the root logger, so
+  warnings and other libraries' warnings and errors are logged too (root at
+  WARNING or the chosen level, whichever is higher; VERSO at the chosen level).
+  They had been lost even from stderr: `captureWarnings` gives `py.warnings` a
+  `NullHandler`, which disables logging's last-resort output.
 
 ## 3. Duplicate functions
 
