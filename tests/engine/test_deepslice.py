@@ -111,7 +111,6 @@ def test_run_deepslice_suggestions_reads_generated_json(tmp_path: Path, monkeypa
                             "filename": copied[0].name,
                             "nr": 1,
                             "anchoring": [1, 2, 3, 4, 5, 6, 7, 8, 9],
-                            "confidence": 0.8,
                         }
                     ],
                 }
@@ -125,7 +124,6 @@ def test_run_deepslice_suggestions_reads_generated_json(tmp_path: Path, monkeypa
 
     assert len(result.suggestions) == 1
     assert result.suggestions[0].anchoring == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
-    assert result.suggestions[0].confidence == 0.8
     assert result.stdout == "ok"
 
 
@@ -154,7 +152,6 @@ def test_apply_deepslice_suggestions_marks_editable_and_clears_warp(tmp_path: Pa
                 filename="s001.png",
                 section_id="s001",
                 anchoring=_plane(1.0),
-                confidence=0.5,
             )
         ],
     )

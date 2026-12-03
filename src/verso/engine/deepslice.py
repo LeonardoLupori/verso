@@ -80,7 +80,6 @@ class DeepSliceSectionSuggestion:
     filename: str
     section_id: str
     anchoring: list[float]
-    confidence: float | None = None
 
 
 @dataclass
@@ -96,7 +95,6 @@ class DeepSliceRunResult:
     bad_section_ids: list[str] = field(default_factory=list)
     stdout: str = ""
     stderr: str = ""
-    output_json: str | None = None
 
 
 class DeepSliceError(RuntimeError):
@@ -712,13 +710,11 @@ def _load_suggestions(
         if not is_valid_plane(anchoring):
             _log.warning("DeepSlice returned an invalid plane for %r", filename)
             continue
-        confidence = raw_section.get("confidence")
         suggestions.append(
             DeepSliceSectionSuggestion(
                 filename=filename,
                 section_id=section_id,
                 anchoring=anchoring,
-                confidence=float(confidence) if confidence is not None else None,
             )
         )
     return suggestions
