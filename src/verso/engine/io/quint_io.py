@@ -27,10 +27,10 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from xml.sax.saxutils import escape
 
 from verso.engine import constants
 from verso.engine.anchoring import infer_interpolation_axis, is_valid_plane
@@ -114,6 +114,7 @@ def _parse_section_quicknii(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "filename": raw.get("filename", ""),
         "nr": int(raw.get("nr", 0)),
+        "size_wh": (int(raw.get("width") or 0), int(raw.get("height") or 0)),
         "anchoring": [float(x) for x in raw.get("anchoring", [0.0] * 9)],
     }
 
@@ -245,24 +246,34 @@ def parse_quicknii_xml(path: Path) -> dict[str, Any]:
     }
 
 
-# A backslash that starts an escape a filename can need in JSON (an escaped
-# backslash, quote or slash, or a \uXXXX character) — or any other backslash.
-_BACKSLASH = re.compile(r"""\\([\\"/]|u[0-9a-fA-F]{4})|\\""")
+_BACKSLASH = "\\"
 
 
-def _escape_bare_backslashes(text: str) -> str:
-    """Make the JSON that QuickNII and VisuAlign write on Windows valid JSON.
+def _loads_native_json(text: str) -> dict[str, Any]:
+    """Parse a QuickNII/VisuAlign/DeepSlice JSON document, valid JSON or not.
 
-    Both write strings as they are, so a Windows path keeps its single
-    backslashes (``thumbnails`` + backslash + ``HL_s001.jpg``). That is not
-    JSON: a strict parser refuses backslash-``H``, and reads backslash-``t`` or
-    backslash-``n`` as a tab or a newline. A filename holds no control
-    characters, so every backslash that does not start an escaped backslash,
-    quote, slash or ``uXXXX`` character is taken as a path separator and doubled.
-    Valid JSON (VERSO's and DeepSlice's own, or a file whose backslashes were
-    doubled by hand) comes through unchanged.
+    QuickNII and VisuAlign write strings as they are, so on Windows a path keeps
+    its single backslashes (``thumbnails`` + backslash + ``HL_s001.jpg``). That
+    is not JSON: a strict parser refuses backslash-``H``, and reads
+    backslash-``t`` or backslash-``n`` as a tab or a newline. So the text is
+    parsed strictly first, and read again with every backslash taken literally
+    when that fails or leaves a control character in a filename (which no real
+    filename holds). Valid JSON (VERSO's and DeepSlice's own, or a file whose
+    backslashes were doubled by hand) is parsed as it is.
+
+    Not recognised: an unescaped file whose every backslash happens to start a
+    valid, printable escape (a folder named ``u`` plus four hex digits).
     """
-    return _BACKSLASH.sub(lambda m: m.group(0) if m.group(1) else "\\\\", text)
+    as_written = text.replace(_BACKSLASH, _BACKSLASH * 2)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return json.loads(as_written)
+    slices = data.get("slices") or data.get("sections") or []
+    filenames = [str(raw.get("filename", "")) for raw in slices if isinstance(raw, dict)]
+    if any(ord(char) < 32 for name in filenames for char in name):
+        return json.loads(as_written)
+    return data
 
 
 def read_quint_document(path: Path) -> dict[str, Any]:
@@ -271,12 +282,13 @@ def read_quint_document(path: Path) -> dict[str, Any]:
     Dispatches on extension: ``.xml`` → :func:`parse_quicknii_xml`, anything else
     → JSON. This is the single entry point every loader uses so QuickNII XML and
     the JSON variants are accepted uniformly. JSON written by QuickNII or
-    VisuAlign on Windows is repaired first (see :func:`_escape_bare_backslashes`).
+    VisuAlign on Windows is not valid JSON and is still read (see
+    :func:`_loads_native_json`).
     """
     path = Path(path)
     if path.suffix.lower() == ".xml":
         return parse_quicknii_xml(path)
-    return json.loads(_escape_bare_backslashes(path.read_text(encoding="utf-8")))
+    return _loads_native_json(path.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +347,8 @@ def load_quicknii(path: Path) -> Project:
             slice_index=parsed["nr"],
             original_path=parsed["filename"],
             thumbnail_path="",
+            # The registration image's size: anchoring and markers refer to it.
+            resolution_thumbnail_wh=parsed["size_wh"],
             alignment=alignment,
         )
         sections.append(section)
@@ -376,9 +390,7 @@ def load_visualign(path: Path) -> Project:
     for section, raw in zip(project.sections, raw_sections, strict=False):
         markers = raw.get("markers", [])
         if markers:
-            w = int(raw.get("width", 0))
-            h = int(raw.get("height", 0))
-            cps = _markers_to_control_points(markers, w, h)
+            cps = _markers_to_control_points(markers, *section.resolution_thumbnail_wh)
             section.warp = WarpState(
                 control_points=cps,
                 status=AlignmentStatus.COMPLETE,
@@ -512,6 +524,11 @@ def write_section_pngs(
 # ---------------------------------------------------------------------------
 
 
+def _xml_attr(value: str) -> str:
+    """Escape *value* for the single-quoted attributes QuickNII writes."""
+    return escape(value, {"'": "&apos;"})
+
+
 def save_quicknii_xml(project: Project, path: Path) -> None:
     """Write alignment data in QuickNII native XML format.
 
@@ -530,7 +547,7 @@ def save_quicknii_xml(project: Project, path: Path) -> None:
     resolution = " ".join(str(int(n)) for n in _target_resolution_lr_ap_dv(shape))
     lines: list[str] = ["<?xml version='1.0' encoding='UTF-8'?>"]
     lines.append(
-        f"<series name='{project.name}' target='{project.atlas.name}' "
+        f"<series name='{_xml_attr(project.name)}' target='{project.atlas.name}' "
         f"target-resolution='{resolution}'>"
     )
 
@@ -547,7 +564,7 @@ def save_quicknii_xml(project: Project, path: Path) -> None:
     ]
     for section in project.sections:
         w, h = section.resolution_thumbnail_wh
-        filename = export_image_filename(section)
+        filename = _xml_attr(export_image_filename(section))
         line = (
             f"    <slice filename='{filename}' nr='{section.slice_index}' width='{w}' height='{h}"
         )
@@ -560,7 +577,8 @@ def save_quicknii_xml(project: Project, path: Path) -> None:
         lines.append(line)
 
     lines.append("</series>")
-    Path(path).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    # newline="": the lines already end in CRLF; text mode would double the CR on Windows.
+    Path(path).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
 
 
 def save_quicknii(project: Project, path: Path) -> None:
