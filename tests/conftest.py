@@ -1,6 +1,10 @@
 """Shared test fixtures.
 
-The autouse fixture below keeps logging hermetic: every test writes to a
+Two autouse fixtures keep every test off the user's machine: ``_isolate_settings``
+points ``VERSO_CONFIG_DIR`` at a throwaway folder, so no test reads or writes the
+real per-user settings file (any dialog that remembers its folder would).
+
+``_isolate_logging`` keeps logging hermetic: every test writes to a
 throwaway ``VERSO_LOG_DIR``; the root logger's handlers, the root and
 ``verso`` levels are snapshotted and restored, and warning capture is turned
 off again. So a test that calls ``configure_logging`` never leaks handlers,
@@ -38,6 +42,11 @@ def atlas_without_capabilities(monkeypatch) -> constants.SupportedAtlas:
     )
     monkeypatch.setattr(constants, "SUPPORTED_ATLASES", (*constants.SUPPORTED_ATLASES, entry))
     return entry
+
+
+@pytest.fixture(autouse=True)
+def _isolate_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERSO_CONFIG_DIR", str(tmp_path / "config"))
 
 
 @pytest.fixture(autouse=True)

@@ -114,9 +114,11 @@ def _project(sections: list[dict]) -> dict:
 
 
 def _reg(project: dict) -> VersoRegistration:
-    tmp = Path(tempfile.mkdtemp()) / "project-verso.json"
-    tmp.write_text(json.dumps(project))
-    return VersoRegistration(tmp)
+    # The registration reads the file once, so the folder can go straight away.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "project-verso.json"
+        path.write_text(json.dumps(project))
+        return VersoRegistration(path)
 
 
 # ---------------------------------------------------------------------------
@@ -475,7 +477,7 @@ def _assert_close(a, b, path: str = "") -> None:
 def test_parity_fixture_matches_engine():
     fresh, projects = build_cases()
 
-    if os.environ.get("UPDATE_PARITY_FIXTURES"):
+    if os.environ.get("UPDATE_PARITY_FIXTURES") == "1":
         FIXTURE.parent.mkdir(parents=True, exist_ok=True)
         for rel, proj in projects.items():
             path = FIXTURE.parent / rel
