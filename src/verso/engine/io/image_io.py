@@ -468,8 +468,9 @@ def ensure_working_copy(
     Args:
         section: A :class:`~verso.engine.model.project.Section` instance.
         working_scale: The project's :attr:`Project.working_scale`. Used only
-            when regenerating from the original (path 3); paths 1 and 2 return
-            the cached thumbnail unchanged. **Always pass the project value** —
+            when regenerating from the original (path 3); path 1 returns the
+            cached copy unchanged and path 2 the legacy thumbnail, stretched.
+            **Always pass the project value** —
             every section in a project must share one scale, so this is required
             (no default) to make an accidental mis-scaled regeneration impossible.
 
@@ -482,8 +483,7 @@ def ensure_working_copy(
     # 1. Canonical OME-TIFF already on disk.
     if canonical.exists():
         try:
-            raw = load_image(canonical)
-            img = to_multichannel(raw)
+            img = _load_working_copy(canonical)
             section.thumbnail_path = str(canonical)
             return img
         except Exception:
@@ -554,6 +554,29 @@ def ensure_working_copy(
         _log.warning("Could not cache working copy to %s", canonical, exc_info=True)
 
     return img
+
+
+def _load_working_copy(path: Path) -> np.ndarray:
+    """Read a cached working copy back as the uint8 ``(H, W, C)`` array that was saved.
+
+    The file is already the stretched copy, so it is not stretched again, and
+    its layout is read from the axes :func:`_save_ome_tiff` wrote (``CYX``)
+    instead of guessed from the shape, which goes wrong for a very small image
+    or one with many channels.
+    """
+    import tifffile
+
+    with tifffile.TiffFile(str(path)) as tif:
+        series = tif.series[0]
+        axes = series.axes.upper()
+        arr = series.asarray()
+    if axes == "CYX":
+        img = np.moveaxis(arr, 0, -1)
+    elif axes == "YX":
+        img = arr[:, :, np.newaxis]
+    else:  # not written by _save_ome_tiff
+        img = _normalize_layout(arr)
+    return img if img.dtype == np.uint8 else _stretch_per_channel(img)
 
 
 def _default_channel_names(n: int) -> list[str]:

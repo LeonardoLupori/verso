@@ -1,53 +1,88 @@
-"""Tests for image IO helpers."""
+"""Tests for image IO helpers.
+
+Container (CZI) files are covered in ``test_scene_readers.py``, including the
+``image_io`` functions that dispatch to them.
+"""
 
 from pathlib import Path
 
 import numpy as np
+import pytest
+import tifffile
+from PIL import Image
 
+from fakes import make_section
 from verso.engine.io.image_io import (
-    SUPPORTED_IMAGE_EXTENSIONS,
     WORKING_SCALE,
     _save_ome_tiff,
     compute_working_scale,
+    ensure_working_copy,
     enumerate_scenes,
     guess_slice_indices,
+    image_dimensions,
+    load_filmstrip_thumbnail,
     load_full_res_raw,
     load_image,
     probe_channels,
+    resize_by_scale,
+    resize_to_max_side,
     thumbnail_filename,
     to_multichannel,
 )
 
 
 def _write_tiff(path: Path, height: int, width: int) -> Path:
-    import tifffile
-
     tifffile.imwrite(str(path), np.zeros((height, width), dtype=np.uint8))
     return path
 
 
-def test_compute_working_scale_fits_largest_image(tmp_path: Path):
-    small = _write_tiff(tmp_path / "small.tif", 500, 800)
-    big = _write_tiff(tmp_path / "big.tif", 4000, 10000)  # long side 10000
+def _two_channel_tiff(path: Path, ch0: int = 40, ch1: int = 90, hw=(20, 40)) -> Path:
+    """A channels-first ``(2, H, W)`` uint8 TIFF with one constant value per channel."""
+    data = np.empty((2, *hw), dtype=np.uint8)
+    data[0] = ch0
+    data[1] = ch1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tifffile.imwrite(str(path), data)
+    return path
 
-    # 2000 / 10000 = 0.2, applied uniformly to the whole batch.
-    assert compute_working_scale([small, big], max_side=2000) == 0.2
+
+# ---------------------------------------------------------------------------
+# compute_working_scale
+# ---------------------------------------------------------------------------
+
+
+def test_compute_working_scale_fits_largest_image(tmp_path: Path):
+    small = _write_tiff(tmp_path / "small.tif", 50, 80)
+    big = _write_tiff(tmp_path / "big.tif", 400, 1000)  # long side 1000
+
+    # 200 / 1000 = 0.2, applied uniformly to the whole batch. A (path, scene)
+    # entry is measured like a bare path.
+    assert compute_working_scale([small, (big, 0)], max_side=200) == 0.2
 
 
 def test_compute_working_scale_rounds_to_two_decimals(tmp_path: Path):
-    big = _write_tiff(tmp_path / "odd.tif", 3000, 9000)  # 2000/9000 = 0.2222…
+    big = _write_tiff(tmp_path / "odd.tif", 300, 900)  # 200/900 = 0.2222…
 
-    assert compute_working_scale([big], max_side=2000) == 0.22
+    assert compute_working_scale([big], max_side=200) == 0.22
 
 
 def test_compute_working_scale_never_upscales(tmp_path: Path):
-    small = _write_tiff(tmp_path / "tiny.tif", 300, 400)
+    small = _write_tiff(tmp_path / "tiny.tif", 30, 40)
 
-    assert compute_working_scale([small], max_side=2000) == 1.0
+    assert compute_working_scale([small], max_side=200) == 1.0
 
 
-def test_compute_working_scale_falls_back_when_unreadable(tmp_path: Path):
-    assert compute_working_scale([tmp_path / "missing.tif"]) == WORKING_SCALE
+def test_compute_working_scale_skips_unreadable_and_falls_back(tmp_path: Path):
+    big = _write_tiff(tmp_path / "big.tif", 400, 1000)
+    missing = tmp_path / "missing.tif"
+
+    assert compute_working_scale([missing, big], max_side=200) == 0.2
+    assert compute_working_scale([missing]) == WORKING_SCALE == 0.2
+
+
+# ---------------------------------------------------------------------------
+# guess_slice_indices
+# ---------------------------------------------------------------------------
 
 
 def test_guess_slice_indices_picks_most_discriminating_field():
@@ -70,55 +105,52 @@ def test_guess_slice_indices_preserves_gaps_and_duplicates():
     assert guess_slice_indices(paths) == [1, 2, 18, 18]
 
 
-def test_guess_slice_indices_falls_back_to_sequential_when_no_numbers():
-    paths = ["anterior.tif", "middle.tif", "posterior.tif"]
-    # No numeric field → 1..N assigned by natural-sorted name order.
-    assert guess_slice_indices(paths) == [1, 2, 3]
+def test_guess_slice_indices_falls_back_to_name_order_when_no_numbers():
+    # No numeric field → 1..N by name order, whatever order the files came in.
+    paths = ["posterior.tif", "anterior.tif", "middle.tif"]
+    assert guess_slice_indices(paths) == [3, 1, 2]
 
 
 def test_guess_slice_indices_ignores_partial_number_field():
-    # The numeric field is absent from the first file, so no token position has
-    # full coverage → sequential fallback assigned by name order.
-    paths = ["plain.tif", "plain_2.tif", "plain_3.tif"]
-    assert guess_slice_indices(paths) == [1, 2, 3]
+    # The number is absent from one file, so no token position has full coverage
+    # → 1..N by *natural* name order: a, a_9, a_10 (plain string order would put
+    # a_10 before a_9).
+    paths = ["a_10.tif", "a.tif", "a_9.tif"]
+    assert guess_slice_indices(paths) == [3, 1, 2]
 
 
 def test_guess_slice_indices_empty():
     assert guess_slice_indices([]) == []
 
 
-def test_thumbnail_filename_is_ome_tiff():
-    assert thumbnail_filename("MOUSE_0042_CODEs.tif", 0) == "MOUSE_0042_CODEs-thumb.ome.tif"
-
-
-def test_thumbnail_filename_strips_one_suffix():
-    assert thumbnail_filename("X.ome.tif", 0) == "X.ome-thumb.ome.tif"
-
-
-def test_thumbnail_filename_scene_zero_unchanged():
-    # Scene 0 keeps the historical name so existing projects are unaffected.
-    assert thumbnail_filename("stack.czi", 0) == "stack-thumb.ome.tif"
-
-
-def test_thumbnail_filename_scene_gets_infix():
-    assert thumbnail_filename("stack.czi", 3) == "stack-scene03-thumb.ome.tif"
-
-
 # ---------------------------------------------------------------------------
-# container extensions + scene enumeration
+# thumbnail_filename
 # ---------------------------------------------------------------------------
 
 
-def test_container_extensions_supported():
-    assert ".czi" in SUPPORTED_IMAGE_EXTENSIONS
-    assert ".lif" not in SUPPORTED_IMAGE_EXTENSIONS
+@pytest.mark.parametrize(
+    ("path", "scene", "expected"),
+    [
+        ("MOUSE_0042_CODEs.tif", 0, "MOUSE_0042_CODEs-thumb.ome.tif"),
+        ("X.ome.tif", 0, "X.ome-thumb.ome.tif"),  # only one suffix is stripped
+        ("stack.czi", 0, "stack-thumb.ome.tif"),  # scene 0 keeps the plain name
+        ("stack.czi", 3, "stack-scene03-thumb.ome.tif"),
+    ],
+)
+def test_thumbnail_filename(path, scene, expected):
+    assert thumbnail_filename(path, scene) == expected
+
+
+# ---------------------------------------------------------------------------
+# enumerate_scenes / image_dimensions / probe_channels (single-image formats)
+# ---------------------------------------------------------------------------
 
 
 def test_enumerate_scenes_single_image_is_one_scene(tmp_path: Path):
     p = _write_tiff(tmp_path / "img.tif", 40, 30)
     scenes = enumerate_scenes(p)
     assert len(scenes) == 1
-    assert scenes[0].scene_index == 0
+    assert (scenes[0].scene_index, scenes[0].name) == (0, "img")
     assert (scenes[0].width, scenes[0].height) == (30, 40)
 
 
@@ -126,7 +158,39 @@ def test_enumerate_scenes_tolerates_missing_file():
     # Pure path handling: no scene read required for single-image formats.
     scenes = enumerate_scenes("does/not/exist.tif")
     assert len(scenes) == 1
-    assert scenes[0].scene_index == 0
+    assert (scenes[0].scene_index, scenes[0].width, scenes[0].height) == (0, 0, 0)
+
+
+def test_image_dimensions_are_width_then_height(tmp_path: Path):
+    gray = _write_tiff(tmp_path / "gray.tif", 10, 20)
+    rgb = tmp_path / "rgb.tif"
+    tifffile.imwrite(str(rgb), np.zeros((10, 20, 3), dtype=np.uint8))
+    channels_first = _two_channel_tiff(tmp_path / "cf.tif", hw=(10, 20))
+    png = tmp_path / "a.png"
+    Image.new("RGBA", (20, 10)).save(png)
+
+    for path in (gray, rgb, channels_first, png):
+        assert image_dimensions(path) == (20, 10), path.name
+
+
+def test_probe_channels_reads_ome_names(tmp_path: Path):
+    arr = np.zeros((20, 30, 2), dtype=np.uint8)
+    path = tmp_path / "with-names.ome.tif"
+    _save_ome_tiff(arr, path, channel_names=["DAPI", "GFP"])
+
+    assert probe_channels(path) == ["DAPI", "GFP"]
+
+
+def test_probe_channels_falls_back_to_generic_names(tmp_path: Path):
+    gray = _write_tiff(tmp_path / "plain.tif", 20, 30)
+    rgb = tmp_path / "rgb.tif"
+    tifffile.imwrite(str(rgb), np.zeros((20, 30, 3), dtype=np.uint8))
+    rgba_png = tmp_path / "a.png"
+    Image.new("RGBA", (30, 20)).save(rgba_png)
+
+    assert probe_channels(gray) == ["Ch 0"]
+    assert probe_channels(rgb) == ["Ch 0", "Ch 1", "Ch 2"]
+    assert probe_channels(rgba_png) == ["Ch 0", "Ch 1", "Ch 2"]  # alpha is dropped on load
 
 
 # ---------------------------------------------------------------------------
@@ -135,99 +199,326 @@ def test_enumerate_scenes_tolerates_missing_file():
 
 
 def test_load_full_res_raw_max_projects_labelled_zstack(tmp_path: Path):
-    import tifffile
-
-    zc = np.random.randint(0, 1000, size=(4, 2, 10, 12)).astype(np.uint16)
+    zc = np.random.default_rng(0).integers(0, 1000, size=(4, 2, 10, 12)).astype(np.uint16)
     p = tmp_path / "zstack.tif"
     tifffile.imwrite(str(p), zc, metadata={"axes": "ZCYX"})
     raw = load_full_res_raw(p)
     assert raw.shape == (10, 12, 2)
-    assert raw.dtype == np.uint16
+    assert raw.dtype == np.uint16  # native dtype, not stretched
     # per-channel maximum-intensity projection over Z
     assert np.array_equal(raw[:, :, 0], zc[:, 0].max(axis=0))
+    assert np.array_equal(raw[:, :, 1], zc[:, 1].max(axis=0))
 
 
 def test_load_full_res_raw_keeps_unlabelled_channels_first(tmp_path: Path):
-    import tifffile
-
     # No axis metadata: tifffile labels the leading axis generically, so the
     # channels-first heuristic (not the Z-flatten) must keep both channels.
-    cf = np.random.randint(0, 255, size=(2, 10, 12)).astype(np.uint8)
+    cf = np.random.default_rng(1).integers(0, 255, size=(2, 10, 12)).astype(np.uint8)
     p = tmp_path / "cf.tif"
     tifffile.imwrite(str(p), cf)
     raw = load_full_res_raw(p)
     assert raw.shape == (10, 12, 2)
+    assert np.array_equal(raw[:, :, 0], cf[0])
+    assert np.array_equal(raw[:, :, 1], cf[1])
 
 
 # ---------------------------------------------------------------------------
-# to_multichannel
+# to_multichannel: layout
 # ---------------------------------------------------------------------------
+# A constant uint8 plane has nothing to stretch and comes back unchanged, so
+# these planes identify which input channel ended up where.
 
 
 def test_to_multichannel_2d_grayscale_becomes_single_plane():
-    gray = np.array([[10, 20], [30, 40]], dtype=np.uint8)
-    out = to_multichannel(gray)
-    assert out.shape == (2, 2, 1)
+    out = to_multichannel(np.full((2, 3), 128, dtype=np.uint8))
+    assert out.shape == (2, 3, 1)
     assert out.dtype == np.uint8
+    assert (out == 128).all()
 
 
-def test_to_multichannel_rgb_kept_as_three_channels():
-    rgb = np.zeros((100, 100, 3), dtype=np.uint8)
-    rgb[..., 0] = 200  # bright red
+def test_to_multichannel_rgb_keeps_its_three_channels_in_order():
+    rgb = np.empty((20, 30, 3), dtype=np.uint8)
+    rgb[...] = (10, 20, 30)
     out = to_multichannel(rgb)
-    assert out.shape == (100, 100, 3)
+    assert out.shape == (20, 30, 3)
+    assert (out == (10, 20, 30)).all()
 
 
 def test_to_multichannel_rgba_drops_alpha():
-    rgba = np.zeros((100, 100, 4), dtype=np.uint8)
-    rgba[..., 0] = 200
+    rgba = np.empty((20, 30, 4), dtype=np.uint8)
+    rgba[...] = (10, 20, 30, 255)
     out = to_multichannel(rgba)
-    assert out.shape == (100, 100, 3)
+    assert out.shape == (20, 30, 3)
+    assert (out == (10, 20, 30)).all()
 
 
 def test_to_multichannel_channels_first_is_transposed():
     # OME-TIFF layout: (C, H, W) with C small, H/W large
-    chw = np.zeros((4, 200, 150), dtype=np.uint8)
-    chw[0] = 200
-    chw[1] = 100
+    chw = np.empty((4, 20, 15), dtype=np.uint8)
+    for c, value in enumerate((50, 90, 130, 170)):
+        chw[c] = value
     out = to_multichannel(chw)
-    assert out.shape == (200, 150, 4)
+    assert out.shape == (20, 15, 4)
+    assert (out == (50, 90, 130, 170)).all()
 
 
 # ---------------------------------------------------------------------------
-# OME-TIFF roundtrip
+# to_multichannel: percentile stretch to uint8
+# ---------------------------------------------------------------------------
+
+
+def test_stretch_maps_the_value_range_onto_0_255():
+    # 100 pixels each of 100, 200, 300: the 1st percentile is 100 and the 99.8th
+    # is 300, so 100 → 0, 200 → 127 (127.5 truncated), 300 → 255.
+    image = np.repeat(np.array([100, 200, 300], dtype=np.uint16), 100).reshape(30, 10)
+    out = to_multichannel(image)
+    assert out.dtype == np.uint8
+    assert out[0, 0, 0] == 0
+    assert out[10, 0, 0] == 127
+    assert out[29, 9, 0] == 255
+
+
+def test_stretch_clips_a_bright_outlier_instead_of_flattening_the_image():
+    # One hot pixel in 1000 lies above the 99.8th percentile (300): it saturates
+    # and the rest keeps the full range.
+    image = np.array([100] * 500 + [300] * 499 + [60000], dtype=np.uint16).reshape(25, 40)
+    out = to_multichannel(image)[:, :, 0].ravel()
+    assert (out[:500] == 0).all()
+    assert (out[500:] == 255).all()
+
+
+def test_stretch_is_per_channel():
+    image = np.zeros((10, 20, 2), dtype=np.uint16)
+    image[:, 10:, 0] = 1000
+    image[:, 10:, 1] = 50  # a dim channel is stretched by its own range
+    out = to_multichannel(image)
+    assert (out[:, :10] == 0).all()
+    assert (out[:, 10:] == 255).all()
+
+
+def test_stretch_of_a_constant_plane():
+    # Nothing to stretch: uint8 is kept as it is, other dtypes become black.
+    assert (to_multichannel(np.full((5, 5), 77, dtype=np.uint8)) == 77).all()
+    assert (to_multichannel(np.full((5, 5), 7700, dtype=np.uint16)) == 0).all()
+
+
+# ---------------------------------------------------------------------------
+# resize
+# ---------------------------------------------------------------------------
+
+
+def test_resize_by_scale():
+    image = np.full((10, 20, 2), 7, dtype=np.uint8)
+    out, scale = resize_by_scale(image, 0.5)
+    assert out.shape == (5, 10, 2)
+    assert scale == 0.5
+    assert (out == 7).all()
+
+    same, scale = resize_by_scale(image, 1.0)
+    assert same is image
+    assert scale == 1.0
+
+
+def test_resize_to_max_side():
+    image = np.full((100, 50, 3), 9, dtype=np.uint8)
+    out, scale = resize_to_max_side(image, 20)
+    assert out.shape == (20, 10, 3)
+    assert scale == 0.2
+    assert (out == 9).all()
+
+    gray, _ = resize_to_max_side(np.full((100, 50), 9, dtype=np.uint8), 20)
+    assert gray.shape == (20, 10)
+
+    same, scale = resize_to_max_side(image, 100)  # already fits
+    assert same is image
+    assert scale == 1.0
+
+
+# ---------------------------------------------------------------------------
+# OME-TIFF working-copy file
 # ---------------------------------------------------------------------------
 
 
 def test_save_and_load_ome_tiff_preserves_channels(tmp_path: Path):
-    arr = np.zeros((50, 60, 3), dtype=np.uint8)
-    arr[..., 0] = 100
-    arr[..., 1] = 150
-    arr[..., 2] = 200
+    arr = np.empty((50, 60, 3), dtype=np.uint8)
+    arr[...] = (100, 150, 200)
     path = tmp_path / "test-thumb.ome.tif"
     _save_ome_tiff(arr, path, channel_names=["DAPI", "GFP", "RFP"])
 
+    # On disk: channels first, as the OME axes say.
+    with tifffile.TiffFile(str(path)) as tif:
+        assert tif.is_ome
+        assert tif.series[0].axes == "CYX"
+        assert tif.series[0].shape == (3, 50, 60)
+        on_disk = tif.series[0].asarray()
+    assert [int(on_disk[c, 0, 0]) for c in range(3)] == [100, 150, 200]
+
     loaded = to_multichannel(load_image(path))
     assert loaded.shape == (50, 60, 3)
+    assert (loaded == (100, 150, 200)).all()
 
 
-def test_probe_channels_reads_ome_names(tmp_path: Path):
-    arr = np.zeros((20, 30, 2), dtype=np.uint8)
-    path = tmp_path / "with-names.ome.tif"
-    _save_ome_tiff(arr, path, channel_names=["DAPI", "GFP"])
-
-    names = probe_channels(path)
-    assert names == ["DAPI", "GFP"]
+# ---------------------------------------------------------------------------
+# ensure_working_copy
+# ---------------------------------------------------------------------------
 
 
-def test_probe_channels_falls_back_to_generic_names(tmp_path: Path):
-    # Plain TIFF without OME metadata.
-    import tifffile
+def test_working_copy_is_generated_from_the_original(tmp_path: Path):
+    """Stretched per channel, scaled, cached as an OME-TIFF, and the path recorded."""
+    data = np.zeros((2, 20, 40), dtype=np.uint16)
+    data[0, :, 20:] = 3000  # channel 0: dark left half, bright right half
+    data[1] = 500  # channel 1: constant
+    original = tmp_path / "raw" / "brain.tif"
+    original.parent.mkdir()
+    tifffile.imwrite(str(original), data)
+    thumbs = tmp_path / "proj" / "thumbnails"
+    section = make_section(
+        original_path=str(original), thumbnail_path=str(thumbs / "brain-thumb.ome.tif")
+    )
 
-    arr = np.zeros((20, 30), dtype=np.uint8)
-    path = tmp_path / "plain.tif"
-    tifffile.imwrite(str(path), arr)
+    full = ensure_working_copy(section, 1.0)
 
-    names = probe_channels(path)
-    assert len(names) == 1
-    assert names[0].startswith("Ch ")
+    assert full.shape == (20, 40, 2)
+    assert full.dtype == np.uint8
+    assert (full[:, :20, 0] == 0).all()
+    assert (full[:, 20:, 0] == 255).all()
+    assert (full[:, :, 1] == 0).all()
+    canonical = thumbs / "brain-thumb.ome.tif"
+    assert section.thumbnail_path == str(canonical)
+    assert probe_channels(canonical) == ["Ch 0", "Ch 1"]
+    assert image_dimensions(canonical) == (40, 20)
+
+
+def test_working_copy_is_scaled_by_the_working_scale(tmp_path: Path):
+    original = _two_channel_tiff(tmp_path / "brain.tif", 40, 90, hw=(20, 40))
+    section = make_section(
+        original_path=str(original), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
+    )
+
+    half = ensure_working_copy(section, 0.5)
+
+    assert half.shape == (10, 20, 2)
+    assert (half == (40, 90)).all()
+    assert image_dimensions(section.thumbnail_path) == (20, 10)
+
+
+def test_working_copy_reuses_the_cached_file(tmp_path: Path):
+    """The canonical file wins: the original is not read (here it does not exist)."""
+    thumbs = tmp_path / "thumbnails"
+    thumbs.mkdir()
+    cached = np.empty((16, 24, 2), dtype=np.uint8)
+    cached[...] = (11, 22)
+    _save_ome_tiff(cached, thumbs / "brain-thumb.ome.tif", channel_names=["a", "b"])
+    section = make_section(
+        original_path=str(tmp_path / "gone" / "brain.tif"),
+        thumbnail_path=str(thumbs / "stale-name.ome.tif"),
+    )
+
+    out = ensure_working_copy(section, 0.5)
+
+    assert out.shape == (16, 24, 2)  # not rescaled
+    assert (out == (11, 22)).all()
+    assert section.thumbnail_path == str(thumbs / "brain-thumb.ome.tif")
+
+
+def test_working_copy_from_cache_equals_the_generated_one(tmp_path: Path):
+    noise = np.random.default_rng(0).integers(0, 4000, size=(200, 300)).astype(np.uint16)
+    original = tmp_path / "noise.tif"
+    tifffile.imwrite(str(original), noise)
+    section = make_section(
+        original_path=str(original), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
+    )
+
+    generated = ensure_working_copy(section, 0.5)
+    from_cache = ensure_working_copy(section, 0.5)
+
+    np.testing.assert_array_equal(from_cache, generated)
+
+
+@pytest.mark.parametrize("shape", [(9, 60, 80), (3, 6, 8)], ids=["nine-channels", "tiny"])
+def test_working_copy_from_cache_keeps_its_layout(tmp_path: Path, shape):
+    """The cached layout is read from the file, not guessed again from the shape.
+
+    How the original's own layout is guessed is another matter: these two shapes
+    are outside what that guess handles, which is what made the cached copy come
+    back different from the generated one.
+    """
+    planes = np.random.default_rng(1).integers(0, 255, size=shape).astype(np.uint8)
+    original = tmp_path / "planes.tif"
+    tifffile.imwrite(str(original), planes, photometric="minisblack", metadata={"axes": "CYX"})
+    section = make_section(
+        original_path=str(original), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
+    )
+
+    generated = ensure_working_copy(section, 1.0)
+    from_cache = ensure_working_copy(section, 1.0)
+
+    np.testing.assert_array_equal(from_cache, generated)
+
+
+def test_working_copy_migrates_a_legacy_thumbnail(tmp_path: Path):
+    """A thumbnail at a non-canonical path is loaded and re-saved as the canonical OME-TIFF."""
+    old = tmp_path / "thumbnails" / "brain.png"
+    old.parent.mkdir()
+    Image.new("L", (20, 10), color=77).save(old)
+    section = make_section(
+        original_path=str(tmp_path / "gone" / "brain.tif"), thumbnail_path=str(old)
+    )
+
+    out = ensure_working_copy(section, 0.5)
+
+    assert out.shape == (10, 20, 1)
+    assert (out == 77).all()
+    canonical = tmp_path / "thumbnails" / "brain-thumb.ome.tif"
+    assert section.thumbnail_path == str(canonical)
+    assert (to_multichannel(load_image(canonical)) == 77).all()
+
+
+def test_working_copy_without_a_thumbnail_path_goes_next_to_the_original(tmp_path: Path):
+    original = _two_channel_tiff(tmp_path / "raw" / "brain.tif")
+    section = make_section(original_path=str(original), thumbnail_path="", scene_index=0)
+
+    assert ensure_working_copy(section, 1.0) is not None
+    assert section.thumbnail_path == str(tmp_path / "raw" / "thumbnails" / "brain-thumb.ome.tif")
+    assert Path(section.thumbnail_path).exists()
+
+
+def test_working_copy_of_a_missing_original_is_none(tmp_path: Path):
+    section = make_section(
+        original_path=str(tmp_path / "gone.tif"),
+        thumbnail_path=str(tmp_path / "thumbnails" / "gone-thumb.ome.tif"),
+    )
+    assert ensure_working_copy(section, 0.5) is None
+    assert not (tmp_path / "thumbnails").exists()
+
+
+def test_working_copy_of_an_unreadable_original_raises(tmp_path: Path):
+    broken = tmp_path / "broken.tif"
+    broken.write_text("not a tiff")
+    section = make_section(
+        original_path=str(broken), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
+    )
+    with pytest.raises(RuntimeError, match=r"Cannot load image 'broken\.tif'"):
+        ensure_working_copy(section, 0.5)
+
+
+# ---------------------------------------------------------------------------
+# load_filmstrip_thumbnail
+# ---------------------------------------------------------------------------
+
+
+def test_filmstrip_thumbnail_is_a_small_gray_max_projection(tmp_path: Path):
+    original = _two_channel_tiff(tmp_path / "brain.tif", 40, 90, hw=(300, 600))
+    section = make_section(
+        original_path=str(original), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
+    )
+
+    tile = load_filmstrip_thumbnail(section, 1.0)
+
+    assert tile.shape == (75, 150, 3)  # long side = FILMSTRIP_MAX_SIDE
+    assert (tile == 90).all()  # brightest channel, same in R, G and B
+
+
+def test_filmstrip_thumbnail_without_an_image_is_none(tmp_path: Path):
+    section = make_section(original_path=str(tmp_path / "gone.tif"), thumbnail_path="")
+    assert load_filmstrip_thumbnail(section, 1.0) is None

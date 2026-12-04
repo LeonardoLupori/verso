@@ -336,9 +336,10 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   anatomical boundary). Allen output is byte-identical. Still different:
   `image_to_atlas(kind="boundary")` zeroes the labels and so marks that edge;
   quantification counts are unaffected.
-- [#90](https://github.com/LeonardoLupori/verso/issues/90) · **Working copy re-stretched on reload:** `ensure_working_copy` re-stretches
-  the cached thumbnail, and copies with more than 8 channels come back with the
-  wrong layout.
+- [#90](https://github.com/LeonardoLupori/verso/issues/90) · **Working copy re-stretched on reload — fixed:** `ensure_working_copy` re-stretched
+  the cached thumbnail, and copies with more than 8 channels came back with the
+  wrong layout. The cached copy is now returned as saved, its layout read from
+  the file's axes (`_load_working_copy`).
 - **Silent `except` blocks** in about 15 places (Prep mask case: [#89](https://github.com/LeonardoLupori/verso/issues/89), **fixed:** Prep now logs, warns and turns mask editing off for that section). Risky example:
   [prep_view.py:459](../src/verso/gui/views/prep_view.py#L459) shows an
   unreadable mask as empty, and the next Save overwrites the file.
