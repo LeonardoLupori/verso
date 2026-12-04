@@ -180,6 +180,19 @@ old VERSO exports — that legacy form *is* normalised and gets multiplied by
 > only real markers belong in the JSON. Do **not** inject image-corner markers
 > into exports — that double-anchors the border and breaks parity.
 
+### Files written by the real tools
+
+Checked against files saved by QuickNII and VisuAlign on Windows:
+
+- `target-resolution` is the atlas voxel counts as **LR AP DV** in both the
+  QuickNII XML (`target-resolution='456 528 320'`) and the VisuAlign JSON
+  (`[456.0, 528.0, 320.0]`).
+- Both tools write strings as they are, so a Windows path in their JSON keeps
+  single backslashes (`"thumbnails\HL_s001.jpg"`). That is **not valid JSON**: a
+  strict parser refuses `\H` and reads `\t` as a tab. `read_quint_document`
+  repairs this before parsing (`_escape_bare_backslashes`). VERSO itself writes
+  forward slashes, which both tools read, so its exports are valid JSON.
+
 ## DeepSlice output
 
 DeepSlice outputs QuickNII-compatible JSON (same `anchoring` field, same top-level structure). No `markers` field. VERSO can load it directly via the QuickNII reader.

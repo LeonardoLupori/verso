@@ -164,7 +164,7 @@ def test_load_quicknii_atlas_name(tmp_path: Path):
 QUICKNII_XML = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<series name="AL1A" target="ABA_Mouse_CCFv3_2017_25um.cutlas" '
-    'target_resolution="456 528 320">\n'
+    'target-resolution="456 528 320">\n'
     '    <slice filename="thumbnails/IMG_0001-thumb.png" nr="1" width="1000" height="800" '
     'anchoring="ox=0&amp;oy=160&amp;oz=228&amp;ux=456&amp;uy=0&amp;uz=0&amp;'
     'vx=0&amp;vy=0&amp;vz=320"/>\n'
@@ -264,6 +264,41 @@ def test_load_deepslice_marks_suggestions_in_progress(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # load_visualign
 # ---------------------------------------------------------------------------
+
+
+def test_json_written_by_quicknii_or_visualign_on_windows_loads(tmp_path: Path):
+    """They write Windows paths unescaped, which is not valid JSON.
+
+    A strict parser refuses backslash-H and reads backslash-t as a tab; VERSO
+    takes both as path separators. Properly escaped JSON still reads the same.
+    """
+    backslash = chr(92)
+    names = [
+        f"thumbnails{backslash}HL_s001.jpg",  # invalid escape
+        f"thumbnails{backslash}thumb_s002.jpg",  # would be a tab
+        f"thumbnails{backslash}new_s003.jpg",  # would be a newline
+    ]
+    slices = ",\n".join(
+        f'{{"filename":"{name}","nr":{i + 1},"width":10,"height":8}}'
+        for i, name in enumerate(names)
+    )
+    native = (
+        '{"name":"n","target":"ABA_Mouse_CCFv3_2017_25um.cutlas",'
+        f'"target-resolution":[456.0, 528.0, 320.0],"slices":[\n{slices}]}}'
+    )
+    path = tmp_path / "native.json"
+    path.write_text(native, encoding="utf-8")
+
+    assert [s.original_path for s in load_visualign(path).sections] == names
+
+    # Valid JSON is left alone: doubled backslashes, an escaped quote, \u escapes.
+    valid = tmp_path / "valid.json"
+    valid_names = [*names, 'odd"name.png', "caf\u00e9.png"]
+    valid.write_text(
+        json.dumps({"name": "n", "slices": [{"filename": n, "nr": 1} for n in valid_names]}),
+        encoding="utf-8",
+    )
+    assert [s.original_path for s in load_quicknii(valid).sections] == valid_names
 
 
 def test_load_visualign_control_points(tmp_path: Path):
@@ -417,7 +452,8 @@ def test_save_quicknii_xml_converts_with_the_registry_shape(tmp_path: Path):
     save_quicknii_xml(project, path)
 
     text = path.read_text(encoding="utf-8")
-    assert "target-resolution='528 320 456'" in text
+    # Voxel counts as LR AP DV, the order QuickNII itself writes.
+    assert "target-resolution='456 528 320'" in text
     # QuickNII convention applied: AP flips (527 - 100 = 427), DV flips (319 - 40 = 279).
     assert "oy=427" in text
     assert "oz=279" in text
