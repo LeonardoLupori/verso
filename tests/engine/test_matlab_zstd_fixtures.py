@@ -165,6 +165,17 @@ def _strip_content_size(frame: bytes, size: int) -> bytes:
     return frame[:4] + bytes([new_fhd, exponent << 3]) + dict_id + frame[blocks_start:]
 
 
+def _restore_content_size(frame: bytes, size: int) -> bytes:
+    """Inverse of :func:`_strip_content_size`: a single-segment frame with a 4-byte size."""
+    fhd = frame[4]
+    dict_len = (0, 1, 2, 4)[fhd & 3]
+    dict_id = frame[6 : 6 + dict_len]  # after the 1-byte Window_Descriptor
+    new_fhd = (2 << 6) | (1 << 5) | (fhd & 0x07)  # 4-byte FCS, single segment
+    return (
+        frame[:4] + bytes([new_fhd]) + dict_id + size.to_bytes(4, "little") + frame[6 + dict_len :]
+    )
+
+
 def _encode_case(name, parts, level, checksum) -> bytes:
     codec = Zstd(level=level, checksum=checksum)
     frames = []
@@ -210,13 +221,16 @@ def test_zstd_fixtures_decode_to_generated_payloads():
         "zstd fixture manifest is stale; regenerate with UPDATE_PARITY_FIXTURES=1"
     )
     codec = Zstd()
-    for name, parts, level, checksum in CASES:
+    for name, parts, _level, _checksum in CASES:
         data = (FIXTURE_DIR / f"{name}.zst").read_bytes()
         if name.endswith("_nosize"):
-            # numcodecs needs the content size, so check the header rewrite
-            # instead: the frame must equal the rewritten reference encoding.
-            assert data == _encode_case(name, parts, level, checksum), name
+            # numcodecs needs the content size, which these frames lack: check
+            # the header says so, then put a size back to decode the blocks.
+            # (Not compared with a fresh encoding: zstd's compressed bytes may
+            # change between library versions.)
             assert data[4] >> 5 == 0, name  # no content size, not single-segment
+            ((kind, n),) = parts
+            assert bytes(codec.decode(_restore_content_size(data, n))) == generate(kind, n), name
             continue
         # numcodecs decodes one frame at a time; split on the skippable frames.
         decoded = b""
