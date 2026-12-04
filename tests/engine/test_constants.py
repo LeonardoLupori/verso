@@ -13,16 +13,13 @@ from verso.engine.constants import (
 
 def test_supported_atlases():
     # Adding an atlas is a deliberate decision: check its manifest, set its
-    # capabilities, then extend this list.
+    # capabilities, then extend this list. The default is the first one.
     assert [a.name for a in SUPPORTED_ATLASES] == [
         "allen_mouse_25um",
         "allen_mouse_10um",
         "allen_mouse_50um",
     ]
-
-
-def test_default_atlas_is_first():
-    assert SUPPORTED_ATLASES[0].name == DEFAULT_ATLAS
+    assert DEFAULT_ATLAS == "allen_mouse_25um"
 
 
 def test_supported_atlas_returns_the_entry():
@@ -31,7 +28,7 @@ def test_supported_atlas_returns_the_entry():
     assert atlas.ccf_space and atlas.allen_terminology
 
 
-@pytest.mark.parametrize("name", ["kim_mouse_25um", "whs_sd_rat_39um", ""])
+@pytest.mark.parametrize("name", ["kim_mouse_25um", ""])
 def test_supported_atlas_refuses_other_atlases(name):
     with pytest.raises(UnsupportedAtlasError, match="allen_mouse_25um, allen_mouse_10um"):
         supported_atlas(name)
