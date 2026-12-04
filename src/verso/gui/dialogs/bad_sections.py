@@ -50,7 +50,7 @@ class BadSectionsDialog(QDialog):
     """Configure and launch a DeepSlice run.
 
     Lets the user mark bad sections (passed to ``DSModel.set_bad_sections()``)
-    and declare whether section numbering runs posterior→anterior.
+    and declare a series numbered anterior→posterior (the reverse of the default).
 
     Also surfaces which channels the run will use: ``visible`` is a real input to
     the alignment, not a display preference, so it should not be something the
