@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -98,7 +99,7 @@ def visualign_unsupported_reason(atlas_name: str) -> str | None:
 
 
 def _target_resolution_lr_ap_dv(shape: tuple[int, int, int]) -> list[float]:
-    """The ``target-resolution`` VisuAlign expects: voxel counts as ``[LR, AP, DV]``."""
+    """The ``target-resolution`` of QuickNII and VisuAlign: voxel counts as ``[LR, AP, DV]``."""
     ap, dv, lr = shape
     return [float(lr), float(ap), float(dv)]
 
@@ -244,17 +245,38 @@ def parse_quicknii_xml(path: Path) -> dict[str, Any]:
     }
 
 
+# A backslash that starts an escape a filename can need in JSON (an escaped
+# backslash, quote or slash, or a \uXXXX character) — or any other backslash.
+_BACKSLASH = re.compile(r"""\\([\\"/]|u[0-9a-fA-F]{4})|\\""")
+
+
+def _escape_bare_backslashes(text: str) -> str:
+    """Make the JSON that QuickNII and VisuAlign write on Windows valid JSON.
+
+    Both write strings as they are, so a Windows path keeps its single
+    backslashes (``thumbnails`` + backslash + ``HL_s001.jpg``). That is not
+    JSON: a strict parser refuses backslash-``H``, and reads backslash-``t`` or
+    backslash-``n`` as a tab or a newline. A filename holds no control
+    characters, so every backslash that does not start an escaped backslash,
+    quote, slash or ``uXXXX`` character is taken as a path separator and doubled.
+    Valid JSON (VERSO's and DeepSlice's own, or a file whose backslashes were
+    doubled by hand) comes through unchanged.
+    """
+    return _BACKSLASH.sub(lambda m: m.group(0) if m.group(1) else "\\\\", text)
+
+
 def read_quint_document(path: Path) -> dict[str, Any]:
     """Read a QuickNII/VisuAlign/DeepSlice alignment file as a document dict.
 
     Dispatches on extension: ``.xml`` → :func:`parse_quicknii_xml`, anything else
     → JSON. This is the single entry point every loader uses so QuickNII XML and
-    the JSON variants are accepted uniformly.
+    the JSON variants are accepted uniformly. JSON written by QuickNII or
+    VisuAlign on Windows is repaired first (see :func:`_escape_bare_backslashes`).
     """
     path = Path(path)
     if path.suffix.lower() == ".xml":
         return parse_quicknii_xml(path)
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(_escape_bare_backslashes(path.read_text(encoding="utf-8")))
 
 
 # ---------------------------------------------------------------------------
@@ -505,11 +527,11 @@ def save_quicknii_xml(project: Project, path: Path) -> None:
         UnsupportedAtlasError: If the project's atlas is not supported.
     """
     shape = supported_atlas(project.atlas.name).shape
-    ap, dv, lr = shape
+    resolution = " ".join(str(int(n)) for n in _target_resolution_lr_ap_dv(shape))
     lines: list[str] = ["<?xml version='1.0' encoding='UTF-8'?>"]
     lines.append(
         f"<series name='{project.name}' target='{project.atlas.name}' "
-        f"target-resolution='{ap} {dv} {lr}'>"
+        f"target-resolution='{resolution}'>"
     )
 
     prefixes = [
