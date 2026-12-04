@@ -5,7 +5,9 @@ import math
 import numpy as np
 import pytest
 
+from fakes import make_section
 from verso.engine.anchoring import (
+    anchoring_center,
     anchoring_to_vectors,
     atlas_to_normalized,
     clamp_inplane_rotation,
@@ -28,41 +30,80 @@ from verso.engine.anchoring import (
     unpack_series_anchoring,
     vectors_to_anchoring,
 )
-from verso.engine.model.alignment import Alignment, AlignmentStatus
-from verso.engine.model.project import Preprocessing, Section
+from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint
 
-# Coronal anchoring for Allen Mouse 25 µm atlas (illustrative — not exact).
-# Represents a mid-brain coronal section.
+# Horizontal plane in the Allen Mouse 25 µm atlas (illustrative — not exact):
+# u along LR, v along AP, so the normal is along DV.
 SAMPLE_ANCHORING = [
     # origin: left-top corner of the section in voxel space
     0.0,
     160.0,
     228.0,
-    # u: 456 px wide section → moves 456 voxels along x
+    # u: moves 456 voxels along x (LR)
     456.0,
     0.0,
     0.0,
-    # v: 320 px tall section → moves 320 voxels along y
+    # v: moves 320 voxels along y (AP)
     0.0,
     320.0,
     0.0,
 ]
 
+# Allen mouse 25 µm annotation shape (AP, DV, LR), and a working image size
+# whose default coronal plane spans the atlas: u = 456 along LR, v = 320 along DV.
+ATLAS_SHAPE = (528, 320, 456)
+SIZE = (1000, 800)
+
+
+def _coronal(ap: float) -> list[float]:
+    """Upright coronal plane at AP ``ap``, spanning the atlas, centred in LR and DV."""
+    return [0.0, ap, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+
+
+def _centers(anchorings) -> np.ndarray:
+    """Plane centres ``o + (u + v) / 2``, one row per anchoring."""
+    a = np.asarray(anchorings, dtype=np.float64)
+    return a[:, 0:3] + (a[:, 3:6] + a[:, 6:9]) / 2.0
+
+
+def _sections(planes, *, slice_indices=None, sizes=None):
+    """Sections ``s1..sN``; a ``None`` plane leaves that section unaligned."""
+    n = len(planes)
+    slice_indices = slice_indices or list(range(1, n + 1))
+    sizes = sizes or [SIZE] * n
+    return [
+        make_section(f"s{i + 1}", slice_indices[i], plane=planes[i], work=sizes[i])
+        for i in range(n)
+    ]
+
+
+def _set_manual_edit(section, plane) -> None:
+    """Give ``section`` a hand-placed plane that was never saved."""
+    section.alignment = Alignment(
+        current_anchoring=list(plane), status=AlignmentStatus.IN_PROGRESS, source="manual"
+    )
+
 
 # ---------------------------------------------------------------------------
-# anchoring_to_vectors / vectors_to_anchoring
+# anchoring_to_vectors / vectors_to_anchoring / anchoring_center
 # ---------------------------------------------------------------------------
 
 
-def test_anchoring_round_trip():
+def test_anchoring_splits_into_origin_u_v_and_packs_back():
     o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    rebuilt = vectors_to_anchoring(o, u, v)
-    np.testing.assert_allclose(rebuilt, SAMPLE_ANCHORING)
+    np.testing.assert_array_equal(o, [0.0, 160.0, 228.0])
+    np.testing.assert_array_equal(u, [456.0, 0.0, 0.0])
+    np.testing.assert_array_equal(v, [0.0, 320.0, 0.0])
+    assert vectors_to_anchoring(o, u, v) == SAMPLE_ANCHORING
 
 
 def test_anchoring_to_vectors_wrong_length():
     with pytest.raises(ValueError):
         anchoring_to_vectors([1.0] * 8)
+
+
+def test_anchoring_center_is_the_middle_of_the_plane():
+    np.testing.assert_allclose(anchoring_center(SAMPLE_ANCHORING), [228.0, 320.0, 228.0])
 
 
 @pytest.mark.parametrize(
@@ -106,23 +147,20 @@ def test_infer_interpolation_axis_recovers_plane():
 # ---------------------------------------------------------------------------
 
 
-def test_origin_maps_to_origin():
-    xyz = normalized_to_atlas(0.0, 0.0, SAMPLE_ANCHORING)
-    np.testing.assert_allclose(xyz, SAMPLE_ANCHORING[:3])
+def test_normalized_to_atlas_maps_the_frame_onto_the_plane():
+    np.testing.assert_allclose(normalized_to_atlas(0.0, 0.0, SAMPLE_ANCHORING), [0, 160, 228])
+    np.testing.assert_allclose(normalized_to_atlas(1.0, 1.0, SAMPLE_ANCHORING), [456, 480, 228])
+    np.testing.assert_allclose(normalized_to_atlas(0.25, 0.5, SAMPLE_ANCHORING), [114, 320, 228])
 
 
-def test_corner_maps_correctly():
-    xyz = normalized_to_atlas(1.0, 1.0, SAMPLE_ANCHORING)
-    o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    np.testing.assert_allclose(xyz, o + u + v)
-
-
-def test_round_trip_normalized_atlas():
-    for s, t in [(0.0, 0.0), (0.5, 0.3), (1.0, 1.0), (0.25, 0.75)]:
-        xyz = normalized_to_atlas(s, t, SAMPLE_ANCHORING)
-        s2, t2 = atlas_to_normalized(xyz, SAMPLE_ANCHORING)
-        assert abs(s2 - s) < 1e-9, f"s mismatch at ({s}, {t})"
-        assert abs(t2 - t) < 1e-9, f"t mismatch at ({s}, {t})"
+def test_atlas_to_normalized_inverts_and_projects_off_plane_points():
+    assert atlas_to_normalized([114.0, 320.0, 228.0], SAMPLE_ANCHORING) == pytest.approx(
+        (0.25, 0.5)
+    )
+    # 50 voxels off the plane along its normal (DV): projected straight down.
+    assert atlas_to_normalized([114.0, 320.0, 278.0], SAMPLE_ANCHORING) == pytest.approx(
+        (0.25, 0.5)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -130,38 +168,16 @@ def test_round_trip_normalized_atlas():
 # ---------------------------------------------------------------------------
 
 
-def test_set_position_along_axis_changes_only_origin_z():
+def test_set_position_along_axis_moves_only_that_origin_component():
     new_anch = set_position_along_axis(SAMPLE_ANCHORING, voxel=300.0, axis=2)
-    o, u, v = anchoring_to_vectors(new_anch)
-
-    assert abs(o[2] - 300.0) < 1e-9
-    # u and v unchanged
-    np.testing.assert_allclose(u, SAMPLE_ANCHORING[3:6])
-    np.testing.assert_allclose(v, SAMPLE_ANCHORING[6:9])
+    np.testing.assert_allclose(new_anch, [0, 160, 300, 456, 0, 0, 0, 320, 0])
 
 
 def test_set_center_position_along_axis_moves_midpoint_only():
-    tilted = [
-        10.0,
-        20.0,
-        30.0,
-        100.0,
-        12.0,
-        0.0,
-        0.0,
-        18.0,
-        80.0,
-    ]
-
+    # Centre along AP is 20 + (12 + 18) / 2 = 35; moving it to 75 shifts o by 40.
+    tilted = [10.0, 20.0, 30.0, 100.0, 12.0, 0.0, 0.0, 18.0, 80.0]
     new_anch = set_center_position_along_axis(tilted, voxel=75.0, axis=1)
-    o, u, v = anchoring_to_vectors(new_anch)
-    old_o, old_u, old_v = anchoring_to_vectors(tilted)
-    center = o + (u + v) / 2.0
-
-    assert abs(center[1] - 75.0) < 1e-9
-    np.testing.assert_allclose(u, old_u)
-    np.testing.assert_allclose(v, old_v)
-    np.testing.assert_allclose(o[[0, 2]], old_o[[0, 2]])
+    np.testing.assert_allclose(new_anch, [10, 60, 30, 100, 12, 0, 0, 18, 80])
 
 
 # ---------------------------------------------------------------------------
@@ -169,25 +185,27 @@ def test_set_center_position_along_axis_moves_midpoint_only():
 # ---------------------------------------------------------------------------
 
 
-def test_rotate_180_inverts_uv():
-    rotated = rotate_anchoring(SAMPLE_ANCHORING, math.pi)
-    _o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    _ro, ru, rv = anchoring_to_vectors(rotated)
+def test_rotate_quarter_turn_spins_u_toward_minus_v_rigidly():
+    # Documented direction: a positive angle spins u toward -v (and v toward +u).
+    # Lengths are kept (|u| stays 456, |v| stays 320): a rigid spin, not a
+    # rotation in the raw u/v basis, which would swap the two lengths.
+    rotated = rotate_anchoring(SAMPLE_ANCHORING, math.pi / 2, pivot_s=0.0, pivot_t=0.0)
+    np.testing.assert_allclose(rotated, [0, 160, 228, 0, -456, 0, 320, 0, 0], atol=1e-9)
 
-    np.testing.assert_allclose(ru, -u, atol=1e-9)
-    np.testing.assert_allclose(rv, -v, atol=1e-9)
+
+@pytest.mark.parametrize("pivot", [(0.5, 0.5), (0.0, 0.0), (1.0, 0.25)])
+def test_rotate_keeps_the_pivot_fixed_in_atlas_space(pivot):
+    rotated = rotate_anchoring(SAMPLE_ANCHORING, math.pi / 4, *pivot)
+    np.testing.assert_allclose(
+        normalized_to_atlas(*pivot, rotated),
+        normalized_to_atlas(*pivot, SAMPLE_ANCHORING),
+        atol=1e-9,
+    )
 
 
-def test_rotate_preserves_pivot_in_atlas_space():
-    pivot_s, pivot_t = 0.5, 0.5
-    o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    pivot_before = o + pivot_s * u + pivot_t * v
-
-    rotated = rotate_anchoring(SAMPLE_ANCHORING, math.pi / 4, pivot_s, pivot_t)
-    ro, ru, rv = anchoring_to_vectors(rotated)
-    pivot_after = ro + pivot_s * ru + pivot_t * rv
-
-    np.testing.assert_allclose(pivot_after, pivot_before, atol=1e-9)
+def test_rotate_default_pivot_is_the_plane_centre():
+    rotated = rotate_anchoring(SAMPLE_ANCHORING, math.pi / 3)
+    np.testing.assert_allclose(_centers([rotated])[0], [228.0, 320.0, 228.0], atol=1e-9)
 
 
 # ---------------------------------------------------------------------------
@@ -195,25 +213,17 @@ def test_rotate_preserves_pivot_in_atlas_space():
 # ---------------------------------------------------------------------------
 
 
-def test_scale_uniform_doubles_uv():
+def test_scale_uniform_about_the_centre():
+    # u and v double; the centre (228, 320, 228) stays put.
     scaled = scale_anchoring(SAMPLE_ANCHORING, 2.0)
-    _o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    _so, su, sv = anchoring_to_vectors(scaled)
-
-    np.testing.assert_allclose(su, 2.0 * u, atol=1e-9)
-    np.testing.assert_allclose(sv, 2.0 * v, atol=1e-9)
+    np.testing.assert_allclose(scaled, [-228, 0, 228, 912, 0, 0, 0, 640, 0])
 
 
-def test_scale_preserves_pivot():
-    pivot_s, pivot_t = 0.5, 0.5
-    o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
-    pivot_before = o + pivot_s * u + pivot_t * v
-
-    scaled = scale_anchoring(SAMPLE_ANCHORING, 1.5, pivot_s=pivot_s, pivot_t=pivot_t)
-    so, su, sv = anchoring_to_vectors(scaled)
-    pivot_after = so + pivot_s * su + pivot_t * sv
-
-    np.testing.assert_allclose(pivot_after, pivot_before, atol=1e-9)
+def test_scale_per_axis_about_a_given_pivot():
+    # Pivot (1, 0) is the top-right corner (456, 160, 228): u doubles away from
+    # it, v halves, and the corner does not move.
+    scaled = scale_anchoring(SAMPLE_ANCHORING, 2.0, 0.5, pivot_s=1.0, pivot_t=0.0)
+    np.testing.assert_allclose(scaled, [-456, 160, 228, 912, 0, 0, 0, 160, 0])
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +237,7 @@ def test_series_default_anchoring_uses_series_stretch():
         image_height=400,
         max_width=1000,
         max_height=800,
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
     )
 
@@ -237,96 +247,157 @@ def test_series_default_anchoring_uses_series_stretch():
     np.testing.assert_allclose(o, [114.0, 264.0, 80.0])
 
 
-def test_pack_unpack_round_trip():
+@pytest.mark.parametrize(
+    "axis, expected",
+    [
+        (0, [228, 0, 0, 0, 528, 0, 0, 0, 320]),  # sagittal: u along AP, v along DV
+        (1, [0, 264, 0, 456, 0, 0, 0, 0, 320]),  # coronal: u along ML, v along DV
+        (2, [0, 0, 160, 456, 0, 0, 0, 528, 0]),  # horizontal: u along ML, v along AP
+    ],
+)
+def test_series_default_anchoring_for_each_axis(axis, expected):
+    anchoring = series_default_anchoring(
+        image_width=1000,
+        image_height=800,
+        max_width=1000,
+        max_height=800,
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=axis,
+    )
+    np.testing.assert_allclose(anchoring, expected)
+
+
+def test_pack_unpack_series_anchoring():
+    # Midpoint, unit u and v, and stretch per image pixel (456/1000, 320/800).
     unpacked = [456, 527, 160, 1, 0, 0, 0, 0, -1, 0.456, 0.4]
     anchoring = pack_series_anchoring(unpacked, image_width=1000, image_height=800)
-    restored = unpack_series_anchoring(anchoring, image_width=1000, image_height=800)
+    np.testing.assert_allclose(anchoring, [228, 527, 320, 456, 0, 0, 0, 0, -320])
 
+    restored = unpack_series_anchoring(anchoring, image_width=1000, image_height=800)
     np.testing.assert_allclose(restored, unpacked)
+
+
+# ---------------------------------------------------------------------------
+# propagate_series_anchorings
+# ---------------------------------------------------------------------------
 
 
 def test_coronal_series_initializes_ap_endpoints():
     anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
+        image_sizes=[SIZE] * 3,
         slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
     )
-
-    centers = []
-    vectors = []
-    for anchoring in anchorings:
-        o, u, v = anchoring_to_vectors(anchoring)
-        centers.append(o + u / 2 + v / 2)
-        vectors.append((u, v))
-    np.testing.assert_allclose([c[1] for c in centers], [527.0, 263.5, 0.0])
-    np.testing.assert_allclose([c[0] for c in centers], [228.0, 228.0, 228.0])
-    np.testing.assert_allclose([c[2] for c in centers], [160.0, 160.0, 160.0])
-    np.testing.assert_allclose(vectors[0][0], [456.0, 0.0, 0.0])
-    np.testing.assert_allclose(vectors[0][1], [0.0, 0.0, 320.0])
+    np.testing.assert_allclose(anchorings, [_coronal(527.0), _coronal(263.5), _coronal(0.0)])
 
 
 def test_coronal_series_can_reverse_ap_proposal():
     anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
+        image_sizes=[SIZE] * 3,
         slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
         reverse_axis=True,
     )
-
-    centers = []
-    for anchoring in anchorings:
-        o, u, v = anchoring_to_vectors(anchoring)
-        centers.append(o + u / 2 + v / 2)
-    np.testing.assert_allclose([c[1] for c in centers], [0.0, 263.5, 527.0])
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], [0.0, 263.5, 527.0])
 
 
 def test_coronal_series_uses_slice_indices_not_list_indices():
     anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
+        image_sizes=[SIZE] * 3,
         slice_indices=[30, 10, 20],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
     )
+    # Returned in input order: slice 30 is last in the series, slice 10 first.
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], [0.0, 527.0, 263.5])
 
-    centers_by_serial = {}
-    for serial, anchoring in zip([30, 10, 20], anchorings, strict=True):
-        o, u, v = anchoring_to_vectors(anchoring)
-        centers_by_serial[serial] = o + u / 2 + v / 2
 
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_series_endpoints_span_the_slicing_axis_and_are_centred_in_plane(axis):
+    qn_dims = np.array([456.0, 528.0, 320.0])  # (ML, AP, DV)
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 2,
+        slice_indices=[1, 2],
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=axis,
+    )
+    # First section at the far end of the slicing axis, second at 0; both at
+    # the atlas midpoint of the two in-plane axes.
+    expected = np.tile(qn_dims / 2.0, (2, 1))
+    expected[:, axis] = [qn_dims[axis] - 1, 0.0]
+    np.testing.assert_allclose(_centers(anchorings), expected)
+
+
+@pytest.mark.parametrize(
+    "keyframe_at, reverse_axis, expected_ap",
+    [
+        (1, False, [527.0, 300.0, 0.0]),  # both atlas ends are synthesized
+        (1, True, [0.0, 300.0, 527.0]),
+        (0, False, [300.0, 150.0, 0.0]),  # the keyframe is the first control
+        (2, False, [527.0, 413.5, 300.0]),  # the keyframe is the last control
+    ],
+)
+def test_one_keyframe_series_runs_from_the_keyframe_to_the_atlas_ends(
+    keyframe_at, reverse_axis, expected_ap
+):
+    stored = [None, None, None]
+    stored[keyframe_at] = _coronal(300.0)
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 3,
+        slice_indices=[1, 2, 3],
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=1,
+        stored_anchorings=stored,
+        reverse_axis=reverse_axis,
+    )
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], expected_ap)
+
+
+def test_series_ends_beyond_the_keyframes_follow_their_regression_line():
+    # Keyframes at slices 2, 3, 4 with AP 400, 310, 200: the least-squares line
+    # is AP = 303.33 - 100 * (slice - 3), so the open ends land on 503.33 and
+    # 103.33 (extending the nearest pair instead would give 490 and 90).
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 5,
+        slice_indices=[1, 2, 3, 4, 5],
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=1,
+        stored_anchorings=[None, _coronal(400.0), _coronal(310.0), _coronal(200.0), None],
+    )
     np.testing.assert_allclose(
-        [centers_by_serial[n][1] for n in [10, 20, 30]],
-        [527.0, 263.5, 0.0],
+        anchorings,
+        [
+            _coronal(1510.0 / 3.0),
+            _coronal(400.0),
+            _coronal(310.0),
+            _coronal(200.0),
+            _coronal(310.0 / 3.0),
+        ],
+        atol=1e-9,
     )
 
 
-def test_coronal_series_duplicate_serial_gets_stored_ap_but_default_orientation():
-    stored = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
-        slice_indices=[9, 10, 11],
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
-    )
+def test_duplicate_serial_takes_the_keyframes_position_but_is_upright_and_centred():
+    # Keyframe: off-centre (midpoint LR 120, DV 90), spun 20° in plane.
+    c, s = math.cos(math.radians(20.0)), math.sin(math.radians(20.0))
+    keyframe = pack_series_anchoring([120, 300, 90, c, 0, s, -s, 0, c, 0.456, 0.4], *SIZE)
 
     anchorings = propagate_series_anchorings(
-        image_sizes=[(800, 600), (1000, 800), (1000, 800), (1000, 800)],
-        slice_indices=[10, 10, 11, 12],
-        atlas_shape=(528, 320, 456),
+        image_sizes=[(800, 600), SIZE, SIZE],
+        slice_indices=[10, 10, 11],
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
-        stored_anchorings=[None, stored[1], None, None],
+        stored_anchorings=[None, keyframe, None],
     )
 
-    stored_u = unpack_series_anchoring(anchorings[1], 1000, 800)
-    dup_u = unpack_series_anchoring(anchorings[0], 800, 600)
-
-    # AP position matches the stored section.
-    np.testing.assert_allclose(dup_u[1], stored_u[1])
-    # Orientation is reset to the default upright coronal, not copied from stored.
-    np.testing.assert_allclose(dup_u[3:9], [1.0, 0.0, 0.0, 0.0, 0.0, 1.0], atol=1e-9)
-    # LR and DV are at the atlas centre.
-    np.testing.assert_allclose(dup_u[0], 228.0)  # lr_dim/2 = 456/2
-    np.testing.assert_allclose(dup_u[2], 160.0)  # dv_dim/2 = 320/2
+    # The 800x600 sibling: AP 300 like the keyframe, same stretch per pixel
+    # (u = 0.456 * 800, v = 0.4 * 600), but upright and centred on (228, 160).
+    np.testing.assert_allclose(
+        anchorings[0], [45.6, 300.0, 40.0, 364.8, 0, 0, 0, 0, 240.0], atol=1e-9
+    )
+    np.testing.assert_allclose(anchorings[1], keyframe)
 
 
 def test_coronal_series_same_serial_same_ap_with_different_sizes():
@@ -334,169 +405,144 @@ def test_coronal_series_same_serial_same_ap_with_different_sizes():
     anchorings = propagate_series_anchorings(
         image_sizes=[(800, 600), (1000, 800), (600, 400)],
         slice_indices=[10, 10, 10],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
     )
-    # All three must land on the same AP voxel (same midpoint in atlas space).
-    centers = [
-        anchoring_to_vectors(a)[0] + anchoring_to_vectors(a)[1] / 2 + anchoring_to_vectors(a)[2] / 2
-        for a in anchorings
-    ]
-    np.testing.assert_allclose(centers[0][1], centers[1][1])  # AP axis
-    np.testing.assert_allclose(centers[0][1], centers[2][1])
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], [527.0, 527.0, 527.0])
 
 
 def test_coronal_series_centers_generated_proposals_from_off_center_keyframes():
-    off_center_left = pack_series_anchoring(
-        [120.0, 500.0, 90.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.456, 0.4],
-        image_width=1000,
-        image_height=800,
-    )
-    off_center_right = pack_series_anchoring(
-        [340.0, 100.0, 250.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.456, 0.4],
-        image_width=1000,
-        image_height=800,
-    )
+    off_center_left = pack_series_anchoring([120, 500, 90, 1, 0, 0, 0, 0, 1, 0.456, 0.4], *SIZE)
+    off_center_right = pack_series_anchoring([340, 100, 250, 1, 0, 0, 0, 0, 1, 0.456, 0.4], *SIZE)
 
     anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
+        image_sizes=[SIZE] * 3,
         slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
         stored_anchorings=[off_center_left, None, off_center_right],
     )
 
-    proposal = unpack_series_anchoring(anchorings[1], 1000, 800)
-    np.testing.assert_allclose(proposal[0], 228.0)
-    np.testing.assert_allclose(proposal[2], 160.0)
+    np.testing.assert_allclose(anchorings[1], _coronal(300.0))
     np.testing.assert_allclose(anchorings[0], off_center_left)
     np.testing.assert_allclose(anchorings[2], off_center_right)
 
 
-def test_coronal_series_proposals_are_upright_even_when_keyframe_is_rotated():
-    """Interpolated proposals must have default (upright) rotation regardless of keyframes."""
-    left_anchoring = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
-        voxel=400.0,
-    )
-    right_base = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
-        voxel=100.0,
-    )
-    right_anchoring = rotate_anchoring(right_base, math.radians(15))
+def test_center_proposals_off_interpolates_the_in_plane_position_too():
+    off_center_left = pack_series_anchoring([120, 500, 90, 1, 0, 0, 0, 0, 1, 0.456, 0.4], *SIZE)
+    off_center_right = pack_series_anchoring([340, 100, 250, 1, 0, 0, 0, 0, 1, 0.456, 0.4], *SIZE)
 
     anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800)] * 3,
+        image_sizes=[SIZE] * 3,
         slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
-        stored_anchorings=[left_anchoring, None, right_anchoring],
+        stored_anchorings=[off_center_left, None, off_center_right],
+        center_proposals=False,
     )
-
-    mid_u = unpack_series_anchoring(anchorings[1], 1000, 800)
-    default_u = unpack_series_anchoring(
-        series_default_anchoring(
-            image_width=1000,
-            image_height=800,
-            max_width=1000,
-            max_height=800,
-            atlas_shape=(528, 320, 456),
-            interpolation_axis=1,
-        ),
-        1000,
-        800,
-    )
-    # Rotation components of the proposal must equal the default upright orientation.
-    np.testing.assert_allclose(mid_u[3:9], default_u[3:9], atol=1e-9)
+    np.testing.assert_allclose(_centers(anchorings)[1], [230.0, 300.0, 170.0])
 
 
-def test_interpolate_anchorings_uses_decomposed_space(tmp_path):
-    from PIL import Image
+@pytest.mark.parametrize(
+    "axis, u_unit, v_unit",
+    [
+        (1, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),  # coronal
+        (0, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),  # sagittal
+    ],
+)
+def test_proposals_are_upright_even_when_a_keyframe_is_spun_in_plane(axis, u_unit, v_unit):
+    def default(voxel):
+        return series_default_anchoring(*SIZE, *SIZE, ATLAS_SHAPE, axis, voxel=voxel)
 
-    paths = []
-    for i in range(3):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", (1000, 800)).save(path)
-        paths.append(path)
-
-    stored = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 3,
         slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=axis,
+        stored_anchorings=[
+            default(400.0),
+            None,
+            rotate_anchoring(default(100.0), math.radians(15)),
+        ],
     )
-    sections = [
-        Section(
-            id="s001",
-            slice_index=1,
-            original_path=str(paths[0]),
-            thumbnail_path=str(paths[0]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(stored[0]),
-        ),
-        Section(
-            id="s002",
-            slice_index=2,
-            original_path=str(paths[1]),
-            thumbnail_path=str(paths[1]),
-            resolution_thumbnail_wh=(1000, 800),
-        ),
-        Section(
-            id="s003",
-            slice_index=3,
-            original_path=str(paths[2]),
-            thumbnail_path=str(paths[2]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(stored[2]),
-        ),
-    ]
 
-    interpolate_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
+    middle = unpack_series_anchoring(anchorings[1], *SIZE)
+    np.testing.assert_allclose(middle[3:6], u_unit, atol=1e-9)
+    np.testing.assert_allclose(middle[6:9], v_unit, atol=1e-9)
+    assert middle[axis] == pytest.approx(250.0)
 
-    expected = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
+
+def test_proposals_keep_the_keyframes_tilt():
+    # Both keyframes are tilted 18° about DV: u leans out of the coronal plane
+    # (an AP component of sin 18°). That tilt is not an in-plane spin, so the
+    # proposal between them keeps it.
+    angle = math.radians(18.0)
+    tilted = [math.cos(angle), math.sin(angle), 0.0, 0.0, 0.0, 1.0, 0.456, 0.4]
+    left = pack_series_anchoring([228.0, 500.0, 160.0, *tilted], *SIZE)
+    right = pack_series_anchoring([228.0, 100.0, 160.0, *tilted], *SIZE)
+
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 3,
         slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
+        atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
-        stored_anchorings=[stored[0], None, stored[2]],
+        stored_anchorings=[left, None, right],
     )
-    np.testing.assert_allclose(sections[1].alignment.current_anchoring, expected[1])
-    assert sections[1].alignment.status == AlignmentStatus.IN_PROGRESS
+
+    np.testing.assert_allclose(
+        unpack_series_anchoring(anchorings[1], *SIZE), [228.0, 300.0, 160.0, *tilted], atol=1e-9
+    )
+
+
+# ---------------------------------------------------------------------------
+# interpolate_anchorings / initialize_default_anchorings (model-aware wrappers)
+# ---------------------------------------------------------------------------
+
+
+def test_interpolate_anchorings_fills_unsaved_sections_between_saved_keyframes():
+    first, middle, last = _sections([_coronal(500.0), None, _coronal(100.0)])
+
+    # Passed out of series order: the wrapper sorts by slice_index.
+    interpolate_anchorings([last, first, middle], atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
+
+    np.testing.assert_allclose(middle.alignment.current_anchoring, _coronal(300.0))
+    assert middle.alignment.status == AlignmentStatus.IN_PROGRESS
+    assert middle.alignment.source == "series_interpolation"
+    assert not middle.alignment.is_registered
+    # The saved keyframes are left alone.
+    assert first.alignment.registered_anchoring == _coronal(500.0)
+    assert last.alignment.registered_anchoring == _coronal(100.0)
+
+
+def test_interpolate_anchorings_uses_each_sections_working_size():
+    # The half-size section gets a half-size plane (same stretch per pixel).
+    sections = _sections([_coronal(500.0), None], sizes=[SIZE, (500, 400)])
+
+    interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
+
+    np.testing.assert_allclose(
+        sections[1].alignment.current_anchoring, [114, 0, 80, 228, 0, 0, 0, 0, 160]
+    )
+
+
+def test_interpolate_anchorings_ignores_unsaved_planes_as_keyframes():
+    # The middle section's hand-placed, unsaved plane neither steers the
+    # series nor survives: only saved planes are keyframes.
+    sections = _sections([_coronal(500.0), None, _coronal(100.0)])
+    _set_manual_edit(sections[1], _coronal(20.0))
+
+    interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
+
+    np.testing.assert_allclose(sections[1].alignment.current_anchoring, _coronal(300.0))
 
 
 def test_interpolated_proposal_drops_a_stale_saved_plane():
     # A non-COMPLETE section must never keep a saved plane next to its proposal,
     # or the stale plane would be written to project.json.
-    stored = propagate_series_anchorings(
-        image_sizes=[(1000, 800)] * 3,
-        slice_indices=[1, 2, 3],
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
-    )
-    sections = [
-        Section(
-            id=f"s{i}",
-            slice_index=i + 1,
-            original_path=f"s{i}.png",
-            thumbnail_path=f"s{i}.png",
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(stored[i]),
-        )
-        for i in range(3)
-    ]
+    sections = _sections([_coronal(527.0), _coronal(263.5), _coronal(0.0)])
     sections[1].alignment.status = AlignmentStatus.IN_PROGRESS  # saved plane, but not COMPLETE
 
-    interpolate_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
+    interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
 
     middle = sections[1].alignment
     assert middle.stored_anchoring is None
@@ -504,286 +550,61 @@ def test_interpolated_proposal_drops_a_stale_saved_plane():
     assert not middle.is_registered
 
 
-def test_interpolate_anchorings_with_one_keyframe_matches_series_interpolation(tmp_path):
-    from PIL import Image
-
-    paths = []
-    for i in range(2):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", (1000, 800)).save(path)
-        paths.append(path)
-
-    sections = [
-        Section(
-            id="s001",
-            slice_index=1,
-            original_path=str(paths[0]),
-            thumbnail_path=str(paths[0]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(SAMPLE_ANCHORING),
-        ),
-        Section(
-            id="s002",
-            slice_index=2,
-            original_path=str(paths[1]),
-            thumbnail_path=str(paths[1]),
-            resolution_thumbnail_wh=(1000, 800),
-        ),
-    ]
-
-    interpolate_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
-
-    expected = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800)],
-        slice_indices=[1, 2],
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
-        stored_anchorings=[SAMPLE_ANCHORING, None],
-    )
-    np.testing.assert_allclose(sections[1].alignment.current_anchoring, expected[1])
-    assert sections[1].alignment.status == AlignmentStatus.IN_PROGRESS
-
-
-def test_initialize_default_anchorings_preserves_manual_edits(tmp_path):
-    from PIL import Image
-
-    paths = []
-    for i in range(3):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", (1000, 800)).save(path)
-        paths.append(path)
-
-    def _section(idx: int, **align_kwargs) -> Section:
-        return Section(
-            id=f"s{idx:03d}",
-            slice_index=idx,
-            original_path=str(paths[idx - 1]),
-            thumbnail_path=str(paths[idx - 1]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(**align_kwargs),
-        )
-
+def test_initialize_default_anchorings_preserves_manual_edits():
     manual = list(SAMPLE_ANCHORING)
-    sections = [
-        _section(1),  # NOT_STARTED → gets a default proposal
-        _section(  # manual in-progress edit → preserved
-            2,
-            current_anchoring=manual,
-            status=AlignmentStatus.IN_PROGRESS,
-            source="manual",
-        ),
-        _section(  # prior default proposal → regenerated
-            3,
-            current_anchoring=list(SAMPLE_ANCHORING),
-            status=AlignmentStatus.IN_PROGRESS,
-            source="series_interpolation",
-        ),
-    ]
+    sections = _sections([None, None, None])
+    _set_manual_edit(sections[1], manual)
+    # A stale default proposal from an earlier run: regenerated.
+    sections[2].alignment.set_auto_proposal(_coronal(77.0), source="series_interpolation")
 
-    initialize_default_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
+    initialize_default_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
 
+    # NOT_STARTED → the default proposal for the first section of the series.
     assert sections[0].alignment.status == AlignmentStatus.IN_PROGRESS
     assert sections[0].alignment.source == "series_interpolation"
-    assert sections[0].alignment.has_current_anchoring
+    np.testing.assert_allclose(sections[0].alignment.current_anchoring, _coronal(527.0))
 
     assert sections[1].alignment.current_anchoring == manual
     assert sections[1].alignment.source == "manual"
 
     assert sections[2].alignment.source == "series_interpolation"
-    assert sections[2].alignment.has_current_anchoring
+    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(0.0))
 
 
-def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling(tmp_path):
+def test_initialize_default_anchorings_keeps_a_proposal_that_carries_control_points():
+    """Control points were placed on that plane: re-guessing it would move the warp."""
+    sections = _sections([None, None, None])
+    for section in sections[1:]:
+        section.alignment.set_auto_proposal(_coronal(77.0), source="series_interpolation")
+    sections[1].warp.control_points.append(ControlPoint(10.0, 10.0, 12.0, 11.0))
+
+    initialize_default_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
+
+    assert sections[1].alignment.current_anchoring == _coronal(77.0)
+    # The same stale proposal without control points is regenerated.
+    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(0.0))
+
+
+def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling():
     """A hand-placed, unsaved plane on a duplicate slice_index must survive.
 
     Regression: saving one section used to silently reset a same-index
     sibling's in-progress manual plane to mirror the stored one.
     """
-    from PIL import Image
+    saved = _coronal(300.0)
+    manual = rotate_anchoring(saved, math.radians(12.0))
+    # Two sections share slice_index 5: one saved, one hand-edited but unsaved.
+    sections = _sections([saved, None, None], slice_indices=[5, 5, 7])
+    _set_manual_edit(sections[1], manual)
 
-    paths = []
-    for i in range(3):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", (1000, 800)).save(path)
-        paths.append(path)
+    initialize_default_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
 
-    def _section(sid: str, slice_index: int, path_idx: int, **align_kwargs) -> Section:
-        return Section(
-            id=sid,
-            slice_index=slice_index,
-            original_path=str(paths[path_idx]),
-            thumbnail_path=str(paths[path_idx]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment(**align_kwargs),
-        )
-
-    saved = list(SAMPLE_ANCHORING)
-    manual = rotate_anchoring(SAMPLE_ANCHORING, math.radians(12.0))
-    sections = [
-        # Two sections share slice_index 5: one saved, one hand-edited but unsaved.
-        _section(
-            "a",
-            5,
-            0,
-            current_anchoring=saved,
-            status=AlignmentStatus.COMPLETE,
-            stored_anchoring=saved,
-            source="manual",
-        ),
-        _section(
-            "b",
-            5,
-            1,
-            current_anchoring=list(manual),
-            status=AlignmentStatus.IN_PROGRESS,
-            source="manual",
-        ),
-        _section("c", 7, 2),  # NOT_STARTED → gets a default proposal
-    ]
-
-    initialize_default_anchorings(sections, atlas_shape=(528, 320, 456), interpolation_axis=1)
-
-    # The saved sibling is untouched.
-    assert sections[0].alignment.stored_anchoring == saved
+    assert sections[0].alignment.registered_anchoring == saved
     # The hand-edited sibling keeps its own plane instead of mirroring the saved one.
-    assert sections[1].alignment.current_anchoring == list(manual)
+    assert sections[1].alignment.current_anchoring == manual
     assert sections[1].alignment.source == "manual"
-
-
-def test_interpolate_anchorings_handles_horizontally_flipped_stored_keyframe(
-    tmp_path,
-):
-    from PIL import Image
-
-    atlas_shape = (528, 320, 456)
-    paths = []
-    for i in range(3):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", (1000, 800)).save(path)
-        paths.append(path)
-
-    angle = math.radians(18.0)
-    unpacked_left = [
-        228.0,
-        500.0,
-        160.0,
-        math.cos(angle),
-        math.sin(angle),
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.456,
-        0.4,
-    ]
-    unpacked_right = list(unpacked_left)
-    unpacked_right[1] = 100.0
-    left = pack_series_anchoring(unpacked_left, 1000, 800)
-    right = pack_series_anchoring(unpacked_right, 1000, 800)
-    sections = [
-        Section(
-            id="s001",
-            slice_index=1,
-            original_path=str(paths[0]),
-            thumbnail_path=str(paths[0]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(left),
-        ),
-        Section(
-            id="s002",
-            slice_index=2,
-            original_path=str(paths[1]),
-            thumbnail_path=str(paths[1]),
-            resolution_thumbnail_wh=(1000, 800),
-        ),
-        Section(
-            id="s003",
-            slice_index=3,
-            original_path=str(paths[2]),
-            thumbnail_path=str(paths[2]),
-            resolution_thumbnail_wh=(1000, 800),
-            preprocessing=Preprocessing(flip_horizontal=True),
-            alignment=Alignment(
-                current_anchoring=right,
-                stored_anchoring=right,
-                status=AlignmentStatus.COMPLETE,
-            ),
-        ),
-    ]
-
-    interpolate_anchorings(sections, atlas_shape=atlas_shape, interpolation_axis=1)
-
-    middle = unpack_series_anchoring(sections[1].alignment.current_anchoring, 1000, 800)
-    np.testing.assert_allclose(middle[4], math.sin(angle), atol=1e-9)
-    np.testing.assert_allclose(middle[1], 300.0, atol=1e-9)
-    assert sections[1].alignment.status == AlignmentStatus.IN_PROGRESS
-
-
-def test_interpolate_anchorings_duplicate_serial_strips_inplane_rotation_keeps_tilt(
-    tmp_path,
-):
-    from PIL import Image
-
-    atlas_shape = (528, 320, 456)
-    # Stored section: upright coronal anchoring with an in-plane rotation applied.
-    stored_base = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=atlas_shape,
-        interpolation_axis=1,
-        voxel=300.0,
-    )
-    stored_anchoring = rotate_anchoring(stored_base, math.radians(20))
-
-    paths = []
-    image_sizes = [(800, 600), (1000, 800), (1000, 800)]
-    for i, size in enumerate(image_sizes):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", size).save(path)
-        paths.append(path)
-
-    sections = [
-        Section(
-            id="s001",
-            slice_index=10,
-            original_path=str(paths[0]),
-            thumbnail_path=str(paths[0]),
-            resolution_thumbnail_wh=(800, 600),
-        ),
-        Section(
-            id="s002",
-            slice_index=10,
-            original_path=str(paths[1]),
-            thumbnail_path=str(paths[1]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(stored_anchoring),
-        ),
-        Section(
-            id="s003",
-            slice_index=11,
-            original_path=str(paths[2]),
-            thumbnail_path=str(paths[2]),
-            resolution_thumbnail_wh=(1000, 800),
-        ),
-    ]
-
-    interpolate_anchorings(sections, atlas_shape=atlas_shape, interpolation_axis=1)
-
-    duplicate_unpacked = unpack_series_anchoring(
-        sections[0].alignment.current_anchoring,
-        *image_sizes[0],
-    )
-    stored_unpacked = unpack_series_anchoring(
-        sections[1].alignment.current_anchoring,
-        *image_sizes[1],
-    )
-    # AP position must match the stored section.
-    np.testing.assert_allclose(duplicate_unpacked[1], stored_unpacked[1])
-    # In-plane rotation removed; rotate_anchoring leaves u_y=v_y=0, so result is upright.
-    np.testing.assert_allclose(duplicate_unpacked[3:9], [1.0, 0.0, 0.0, 0.0, 0.0, 1.0], atol=1e-9)
-    assert sections[0].alignment.status == AlignmentStatus.IN_PROGRESS
+    # The untouched third section is seeded: one keyframe, so the atlas end.
+    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -791,171 +612,19 @@ def test_interpolate_anchorings_duplicate_serial_strips_inplane_rotation_keeps_t
 # ---------------------------------------------------------------------------
 
 
-def test_sample_grid_shape():
-    grid = make_atlas_sample_grid(SAMPLE_ANCHORING, out_width=10, out_height=8)
-    assert grid.shape == (8, 10, 3)
-
-
 def test_sample_grid_corners():
     w, h = 10, 8
     grid = make_atlas_sample_grid(SAMPLE_ANCHORING, out_width=w, out_height=h)
-    o, u, v = anchoring_to_vectors(SAMPLE_ANCHORING)
+    assert grid.shape == (h, w, 3)
 
     # ``i / N`` convention (VisuAlign getInt32Slice): pixel i maps to fraction
     # i/N, so the first pixel sits at the origin and the last pixel stops one
     # step short of s=1 (the far edge is never sampled). NOT linspace's i/(N-1).
-    np.testing.assert_allclose(grid[0, 0], o, atol=1e-9)
-    np.testing.assert_allclose(grid[0, -1], o + (w - 1) / w * u, atol=1e-9)
-    np.testing.assert_allclose(grid[-1, 0], o + (h - 1) / h * v, atol=1e-9)
-    np.testing.assert_allclose(grid[-1, -1], o + (w - 1) / w * u + (h - 1) / h * v, atol=1e-9)
-
-
-# ---------------------------------------------------------------------------
-# Non-coronal axes
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "axis, axis_dim_idx, u_axis, v_axis",
-    [
-        (0, 2, 1, 2),  # sagittal (ML) — atlas_shape[2]=lr_dim along ML
-        (1, 0, 0, 2),  # coronal (AP) — atlas_shape[0]=ap_dim along AP
-        (2, 1, 0, 1),  # horizontal (DV) — atlas_shape[1]=dv_dim along DV
-    ],
-)
-def test_series_default_anchoring_for_each_axis(axis, axis_dim_idx, u_axis, v_axis):
-    atlas_shape = (528, 320, 456)  # (AP, DV, LR)
-    anchoring = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=atlas_shape,
-        interpolation_axis=axis,
-    )
-    _o, u, v = anchoring_to_vectors(anchoring)
-    # The slicing-axis component of u and v is zero (plane perpendicular to axis).
-    assert abs(u[axis]) < 1e-9
-    assert abs(v[axis]) < 1e-9
-    # u lies along its natural axis, v along its natural axis.
-    assert abs(u[u_axis]) > 0
-    assert abs(v[v_axis]) > 0
-
-
-@pytest.mark.parametrize("axis", [0, 1, 2])
-def test_series_endpoint_voxels_match_axis_dim(axis):
-    atlas_shape = (528, 320, 456)
-    qn_dims = (456, 528, 320)  # (ML, AP, DV)
-    anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800)],
-        slice_indices=[1, 2],
-        atlas_shape=atlas_shape,
-        interpolation_axis=axis,
-    )
-    o0, u0, v0 = anchoring_to_vectors(anchorings[0])
-    o1, u1, v1 = anchoring_to_vectors(anchorings[1])
-    center0 = o0 + (u0 + v0) / 2.0
-    center1 = o1 + (u1 + v1) / 2.0
-    # First section endpoint sits at the far end of the slicing axis; second at 0.
-    assert abs(center0[axis] - (qn_dims[axis] - 1)) < 1e-9
-    assert abs(center1[axis] - 0.0) < 1e-9
-
-
-def test_sagittal_series_interpolates_along_ml():
-    """For a sagittal series (axis=0), proposals should vary in ML, not AP."""
-    atlas_shape = (528, 320, 456)
-    anchorings = propagate_series_anchorings(
-        image_sizes=[(1000, 800), (1000, 800), (1000, 800)],
-        slice_indices=[1, 2, 3],
-        atlas_shape=atlas_shape,
-        interpolation_axis=0,
-    )
-    centers = [
-        anchoring_to_vectors(a)[0] + (anchoring_to_vectors(a)[1] + anchoring_to_vectors(a)[2]) / 2.0
-        for a in anchorings
-    ]
-    # ML axis varies through the series.
-    assert centers[0][0] != centers[1][0]
-    assert centers[1][0] != centers[2][0]
-    # AP/DV stay centered at the atlas midpoint.
-    for c in centers:
-        np.testing.assert_allclose(c[1], 528 / 2.0)  # AP midpoint
-        np.testing.assert_allclose(c[2], 320 / 2.0)  # DV midpoint
-
-
-def test_interpolate_anchorings_sagittal_axis_strips_in_plane_rotation(tmp_path):
-    """Rotation around the slicing axis is stripped for any axis."""
-    from PIL import Image
-
-    atlas_shape = (528, 320, 456)
-    axis = 0  # ML slicing
-    paths = []
-    for i in range(3):
-        path = tmp_path / f"s{i + 1}.png"
-        Image.new("RGB", (1000, 800)).save(path)
-        paths.append(path)
-
-    left = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=atlas_shape,
-        interpolation_axis=axis,
-        voxel=400.0,
-    )
-    right_base = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=atlas_shape,
-        interpolation_axis=axis,
-        voxel=50.0,
-    )
-    right = rotate_anchoring(right_base, math.radians(15))
-
-    sections = [
-        Section(
-            id="s001",
-            slice_index=1,
-            original_path=str(paths[0]),
-            thumbnail_path=str(paths[0]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(left),
-        ),
-        Section(
-            id="s002",
-            slice_index=2,
-            original_path=str(paths[1]),
-            thumbnail_path=str(paths[1]),
-            resolution_thumbnail_wh=(1000, 800),
-        ),
-        Section(
-            id="s003",
-            slice_index=3,
-            original_path=str(paths[2]),
-            thumbnail_path=str(paths[2]),
-            resolution_thumbnail_wh=(1000, 800),
-            alignment=Alignment.from_plane(right),
-        ),
-    ]
-
-    interpolate_anchorings(sections, atlas_shape=atlas_shape, interpolation_axis=axis)
-
-    mid_unpacked = unpack_series_anchoring(sections[1].alignment.current_anchoring, 1000, 800)
-    # The in-plane components in u and v that aren't the slicing axis must be
-    # zero (rotation around the slicing axis stripped); the slicing-axis
-    # components (the tilt) can be non-zero. For axis=0, in-plane axes are AP=1
-    # and DV=2 so we expect u_unit ∝ (0, 1, 0) and v_unit ∝ (0, 0, 1).
-    u_unit = mid_unpacked[3:6]
-    v_unit = mid_unpacked[6:9]
-    # rotate_anchoring around the section normal preserves the slicing-axis
-    # component (axis=0) at zero, so after stripping rotation we expect
-    # canonical units along axes 1 and 2.
-    np.testing.assert_allclose(u_unit, [0.0, 1.0, 0.0], atol=1e-9)
-    np.testing.assert_allclose(v_unit, [0.0, 0.0, 1.0], atol=1e-9)
-    assert sections[1].alignment.status == AlignmentStatus.IN_PROGRESS
+    # u = 456 over 10 columns → 45.6 per column; v = 320 over 8 rows → 40 per row.
+    np.testing.assert_allclose(grid[0, 0], [0.0, 160.0, 228.0], atol=1e-9)
+    np.testing.assert_allclose(grid[0, -1], [410.4, 160.0, 228.0], atol=1e-9)
+    np.testing.assert_allclose(grid[-1, 0], [0.0, 440.0, 228.0], atol=1e-9)
+    np.testing.assert_allclose(grid[-1, -1], [410.4, 440.0, 228.0], atol=1e-9)
 
 
 # ---------------------------------------------------------------------------
@@ -965,15 +634,7 @@ def test_interpolate_anchorings_sagittal_axis_strips_in_plane_rotation(tmp_path)
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
 def test_plane_tilt_deg_zero_for_axis_aligned_plane(axis):
-    atlas_shape = (528, 320, 456)
-    anchoring = series_default_anchoring(
-        image_width=1000,
-        image_height=800,
-        max_width=1000,
-        max_height=800,
-        atlas_shape=atlas_shape,
-        interpolation_axis=axis,
-    )
+    anchoring = series_default_anchoring(*SIZE, *SIZE, ATLAS_SHAPE, axis)
     assert plane_tilt_deg(anchoring, axis) == pytest.approx(0.0, abs=1e-9)
 
 
@@ -1011,11 +672,7 @@ def test_rotate_anchoring_is_in_plane_only():
 
 # Axis-aligned coronal plane: u along LR (axis 0), v along DV (axis 2), so the
 # plane normal is along AP (axis 1) → zero tilt relative to slicing axis 1.
-_CORONAL_ALIGNED = vectors_to_anchoring(
-    np.array([0.0, 264.0, 0.0]),
-    np.array([456.0, 0.0, 0.0]),
-    np.array([0.0, 0.0, 320.0]),
-)
+_CORONAL_ALIGNED = _coronal(264.0)
 
 
 def _spin_deg(anchoring, slicing_axis):
@@ -1030,13 +687,15 @@ def test_tilt_plane_zero_is_identity():
     np.testing.assert_allclose(result, _CORONAL_ALIGNED, atol=1e-9)
 
 
-def test_tilt_plane_preserves_center():
-    o, u, v = anchoring_to_vectors(_CORONAL_ALIGNED)
-    center_before = o + u / 2.0 + v / 2.0
-    o2, u2, v2 = anchoring_to_vectors(
-        tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=0, deg=27.0)
-    )
-    np.testing.assert_allclose(o2 + u2 / 2.0 + v2 / 2.0, center_before, atol=1e-9)
+def test_tilt_plane_is_a_right_handed_rotation_about_the_plane_centre():
+    # +90° about LR (x) takes DV (z) to -AP (-y): v = (0, 0, 320) → (0, -320, 0),
+    # u (along the axis) is unchanged, and the centre (228, 264, 160) stays put.
+    tilted = tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=0, deg=90.0)
+    np.testing.assert_allclose(tilted, [0, 424, 160, 456, 0, 0, 0, -320, 0], atol=1e-9)
+
+    # +90° about DV (z) takes LR (x) to AP (y): u = (456, 0, 0) → (0, 456, 0).
+    tilted = tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=2, deg=90.0)
+    np.testing.assert_allclose(tilted, [228, 36, 0, 0, 456, 0, 0, 0, 320], atol=1e-9)
 
 
 def test_tilt_plane_round_trip():
@@ -1064,14 +723,22 @@ def test_clamp_tilt_under_limit_unchanged():
     assert deg == pytest.approx(10.0)
 
 
-def test_clamp_tilt_shortens_overshoot_to_limit():
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_clamp_tilt_shortens_overshoot_to_limit(sign):
     deg = clamp_rotation_to_max_tilt(
-        _CORONAL_ALIGNED, axis=0, deg=80.0, slicing_axis=1, max_tilt_deg=44.0
+        _CORONAL_ALIGNED, axis=0, deg=sign * 80.0, slicing_axis=1, max_tilt_deg=44.0
     )
-    assert 0.0 < deg < 80.0
+    assert deg == pytest.approx(sign * 44.0, abs=1e-3)
     tilt = plane_tilt_deg(tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, 0, deg), 1)
-    assert tilt <= 44.0 + 1e-3
-    assert deg == pytest.approx(44.0, abs=1e-3)
+    assert tilt <= 44.0 + 1e-9  # never past the limit, only up to it
+
+
+def test_clamp_tilt_caps_a_request_to_a_quarter_turn():
+    # Tilt is only monotonic over 90°, so a larger request is cut to 90° first.
+    deg = clamp_rotation_to_max_tilt(
+        _CORONAL_ALIGNED, axis=0, deg=200.0, slicing_axis=1, max_tilt_deg=90.0
+    )
+    assert deg == pytest.approx(90.0)
 
 
 def test_clamp_tilt_no_op_about_slicing_axis():
@@ -1107,14 +774,22 @@ def test_clamp_inplane_under_limit_unchanged():
     assert result == pytest.approx(angle)
 
 
-def test_clamp_inplane_shortens_overshoot_to_limit():
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_clamp_inplane_shortens_overshoot_to_limit(sign):
     result = clamp_inplane_rotation(
-        SAMPLE_ANCHORING, math.radians(80.0), _INPLANE_SLICING_AXIS, max_inplane_deg=45.0
+        SAMPLE_ANCHORING, sign * math.radians(80.0), _INPLANE_SLICING_AXIS, max_inplane_deg=45.0
     )
-    assert 0.0 < result < math.radians(80.0)
+    assert result == pytest.approx(sign * math.radians(45.0), abs=1e-3)
     spun = rotate_anchoring(SAMPLE_ANCHORING, result)
-    assert _spin_deg(spun, _INPLANE_SLICING_AXIS) <= 45.0 + 1e-3
-    assert result == pytest.approx(math.radians(45.0), abs=1e-3)
+    assert _spin_deg(spun, _INPLANE_SLICING_AXIS) <= 45.0 + 1e-9
+
+
+def test_clamp_inplane_caps_a_request_to_a_quarter_turn():
+    # A fast flick must not leap across the ±180° branch cut.
+    result = clamp_inplane_rotation(
+        SAMPLE_ANCHORING, math.radians(200.0), _INPLANE_SLICING_AXIS, max_inplane_deg=180.0
+    )
+    assert result == pytest.approx(math.pi / 2.0)
 
 
 def test_clamp_inplane_already_over_limit_only_reduces():
