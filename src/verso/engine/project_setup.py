@@ -25,6 +25,7 @@ No Qt imports here, so this stays usable from scripts and tests.
 from __future__ import annotations
 
 import logging
+import shutil
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -249,22 +250,30 @@ def _finish(
     """Shared tail: seed channels, save, working copies, image sizes, save again.
 
     The project folder is created here, with the project file: everything
-    before this (including the atlas metadata) writes nothing.
+    before this (including the atlas metadata) writes nothing. If anything
+    below fails or is cancelled the folder is removed again, so a half-made
+    project is not left in the way of a second attempt.
     """
     if not seed_channels(project):
         project.channels = default_channel_specs(["Ch 0"], "")
     project.sort_sections()
     folder.mkdir(parents=True, exist_ok=True)
-    project.save(project_file)
-    generate_working_copies(project.sections, project.working_scale, on_progress=on_progress)
-    # Image sizes, with the atlas resolution and shape, make the saved project
-    # self-contained for pixel <-> atlas voxel mapping; fail loudly rather than
-    # write an unusable project.
-    failed = set(fill_section_dimensions(project.sections, folder, project.working_scale))
-    if failed:
-        names = ", ".join(Path(s.original_path).name for s in project.sections if s.id in failed)
-        raise FileNotFoundError(f"Cannot read the image size of: {names}")
-    project.save(project_file)
+    try:
+        project.save(project_file)
+        generate_working_copies(project.sections, project.working_scale, on_progress=on_progress)
+        # Image sizes, with the atlas resolution and shape, make the saved project
+        # self-contained for pixel <-> atlas voxel mapping; fail loudly rather than
+        # write an unusable project.
+        failed = set(fill_section_dimensions(project.sections, folder, project.working_scale))
+        if failed:
+            names = ", ".join(
+                Path(s.original_path).name for s in project.sections if s.id in failed
+            )
+            raise FileNotFoundError(f"Cannot read the image size of: {names}")
+        project.save(project_file)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
 
 
 def create_project(

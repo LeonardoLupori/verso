@@ -237,6 +237,7 @@ def test_create_project_fails_when_an_image_size_cannot_be_read(
             [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)],
             atlas_name="allen_mouse_25um",
         )
+    assert not (tmp_path / "p").exists()  # nothing left in the way of a retry
 
 
 def test_create_project_refuses_an_unsupported_atlas(tmp_path: Path, offline_atlas):
