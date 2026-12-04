@@ -19,12 +19,6 @@ from verso.gui.controllers import project_controller as pc
 from verso.gui.controllers.project_controller import ProjectController
 
 
-@pytest.fixture(autouse=True)
-def _config_dir(tmp_path, monkeypatch):
-    """Keep every test off the real per-user settings file."""
-    monkeypatch.setenv("VERSO_CONFIG_DIR", str(tmp_path / "config"))
-
-
 @pytest.fixture
 def controller(monkeypatch):
     """A ProjectController with just enough of a MainWindow to run these paths."""
@@ -109,6 +103,29 @@ def test_a_failed_load_records_nothing(controller, monkeypatch, tmp_path):
     assert len(shown) == 1
     assert get_last_project_dir() is None
     assert controller._state.loaded == []
+
+
+def test_a_failed_open_through_the_dialog_records_nothing(controller, monkeypatch, tmp_path):
+    """The Open dialog must not remember the folder of a project that did not load."""
+    broken = tmp_path / "broken" / "project-verso.json"
+    broken.parent.mkdir()
+    broken.write_text("{")
+    monkeypatch.setattr(
+        file_dialogs.QFileDialog,
+        "getOpenFileName",
+        staticmethod(lambda parent, title, directory, file_filter: (str(broken), "")),
+    )
+    shown = []
+    monkeypatch.setattr(
+        pc.QMessageBox,
+        "critical",
+        classmethod(lambda cls, *args, **kwargs: shown.append(args)),
+    )
+
+    controller.open_project()
+
+    assert len(shown) == 1
+    assert get_last_project_dir() is None
 
 
 def test_reopening_updates_the_remembered_folder(controller, monkeypatch, tmp_path):

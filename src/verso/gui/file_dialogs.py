@@ -55,10 +55,17 @@ def open_file(
     *,
     kind: str = DIR_PROJECT,
     fallback: str = "",
+    remember: bool = True,
 ) -> str:
-    """Ask for one existing file. Returns ``""`` if the user cancelled."""
+    """Ask for one existing file. Returns ``""`` if the user cancelled.
+
+    Args:
+        remember: False leaves the remembered folder alone, for a caller that
+            records it itself once the file has proved usable.
+    """
     path, _ = QFileDialog.getOpenFileName(parent, title, start_dir(kind, fallback), file_filter)
-    _remember(path, kind)
+    if remember:
+        _remember(path, kind)
     return path
 
 

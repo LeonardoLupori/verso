@@ -197,6 +197,7 @@ class ProjectController:
             "Open VERSO Project",
             "VERSO project (*.json);;JSON files (*.json);;All files (*)",
             kind=DIR_PROJECT,
+            remember=False,  # open_project_path records it, once the project loaded
         )
         if path:
             self.open_project_path(Path(path))
