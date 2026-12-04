@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from verso.engine.model.project import ChannelSpec, Preprocessing
 from verso.engine.preprocessing import (
@@ -40,12 +41,20 @@ def test_composite_channels_max_blends_visible_channels() -> None:
     rgb = composite_channels(image, channels)
 
     assert rgb.shape == (1, 3, 3)
-    # First pixel: channel 0 is bright → red contribution.
-    assert rgb[0, 0, 0] > 100 and rgb[0, 0, 1] == 0
-    # Second pixel: channel 1 is bright → green contribution.
-    assert rgb[0, 1, 1] > 100 and rgb[0, 1, 0] == 0
-    # Third pixel: nothing bright in either channel.
-    assert rgb[0, 2, 0] == 0 and rgb[0, 2, 1] == 0
+    # First pixel: channel 0 is bright → red. Second: channel 1 → green.
+    # Third: nothing in either channel.
+    assert rgb.tolist() == [[[200, 0, 0], [0, 200, 0], [0, 0, 0]]]
+
+
+def test_composite_channels_takes_the_maximum_where_channels_overlap() -> None:
+    image = np.zeros((1, 1, 2), dtype=np.uint8)
+    image[0, 0] = (100, 200)
+    channels = [
+        ChannelSpec(name="ch0", color=(255, 255, 0), scale=1.0),
+        ChannelSpec(name="ch1", color=(0, 255, 255), scale=1.0),
+    ]
+    # Red from ch0 only, green is max(100, 200) rather than their sum, blue from ch1.
+    assert composite_channels(image, channels)[0, 0].tolist() == [100, 200, 200]
 
 
 def test_composite_channels_invisible_channel_contributes_nothing() -> None:
@@ -55,15 +64,16 @@ def test_composite_channels_invisible_channel_contributes_nothing() -> None:
         ChannelSpec(name="ch1", color=(0, 255, 0), scale=1.0, visible=True),
     ]
     rgb = composite_channels(image, channels)
-    assert rgb[0, 0, 0] == 0
-    assert rgb[0, 0, 1] > 100
+    assert rgb[0, 0].tolist() == [0, 200, 0]
 
 
 def test_composite_channels_scale_brightens_channel() -> None:
     image = np.full((1, 1, 1), 50, dtype=np.uint8)
     full_scale = composite_channels(image, [ChannelSpec(name="x", color=(255, 0, 0), scale=1.0)])
     boosted = composite_channels(image, [ChannelSpec(name="x", color=(255, 0, 0), scale=0.5)])
-    assert boosted[0, 0, 0] > full_scale[0, 0, 0]
+    # scale is the input level that maps to full brightness: 0.5 doubles.
+    assert full_scale[0, 0].tolist() == [50, 0, 0]
+    assert boosted[0, 0].tolist() == [100, 0, 0]
 
 
 def test_composite_channels_handles_2d_input() -> None:
@@ -85,6 +95,11 @@ def test_mask_save_load_roundtrip_and_resize(tmp_path) -> None:
     path = tmp_path / "mask.png"
 
     save_mask(mask, path)
+    with Image.open(path) as on_disk:
+        assert on_disk.format == "PNG"
+        assert on_disk.mode == "1"  # 1-bit
+        assert on_disk.size == (2, 2)
+    np.testing.assert_array_equal(load_mask(path, shape=(2, 2)), mask)
     loaded = load_mask(path, shape=(4, 4))
 
     assert loaded.dtype == bool
@@ -139,6 +154,20 @@ def test_apply_brush_stroke_connects_sparse_points() -> None:
 
     # The midpoint between the two stamps must be filled (no gap).
     assert out[10, 30]
+
+
+def test_apply_brush_stroke_paints_the_straight_line_between_points() -> None:
+    mask = np.zeros((60, 60), dtype=bool)
+    out = apply_brush_stroke(mask, np.array([[10, 5], [40, 50]]), radius=2, add=True)
+
+    # Every point of the segment is painted, and nothing far from it is.
+    for t in np.linspace(0.0, 1.0, 16):
+        assert out[round(5 + 45 * t), round(10 + 30 * t)]
+    rows, cols = np.nonzero(out)
+    # Distance of each painted pixel from the line through (10, 5) and (40, 50).
+    distance = np.abs(45 * (cols - 10) - 30 * (rows - 5)) / np.hypot(45, 30)
+    assert distance.max() < 3.0
+    assert not out[5, 40] and not out[50, 10]
 
 
 def test_apply_brush_stroke_erases() -> None:
@@ -291,9 +320,7 @@ def test_composite_channels_more_specs_than_planes_ignores_excess() -> None:
         ChannelSpec(name="ch1", color=(0, 255, 0), scale=1.0, visible=True),
     ]
     rgb = composite_channels(image, channels)
-    assert rgb.shape == (1, 1, 3)
-    assert rgb[0, 0, 0] > 0
-    assert rgb[0, 0, 1] == 0
+    assert rgb.tolist() == [[[100, 0, 0]]]
 
 
 def test_composite_channels_invalid_ndim_raises() -> None:
@@ -328,16 +355,13 @@ def test_detect_foreground_uniform_image_returns_all_ones() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_apply_freehand_stroke_fewer_than_3_points_is_noop() -> None:
+@pytest.mark.parametrize("points", [np.empty((0, 2)), np.array([[2, 2], [7, 7]])])
+def test_apply_freehand_stroke_needs_three_points(points) -> None:
     mask = np.zeros((10, 10), dtype=bool)
-    out = apply_freehand_stroke(mask, np.array([[2, 2], [7, 7]]), add=True)
+    mask[0, 0] = True
+    out = apply_freehand_stroke(mask, points, add=True)
     np.testing.assert_array_equal(out, mask)
-
-
-def test_apply_freehand_stroke_empty_polygon_is_noop() -> None:
-    mask = np.zeros((10, 10), dtype=bool)
-    out = apply_freehand_stroke(mask, np.empty((0, 2)), add=True)
-    np.testing.assert_array_equal(out, mask)
+    assert out is not mask
 
 
 # ---------------------------------------------------------------------------
@@ -358,51 +382,49 @@ def test_apply_brush_stroke_zero_radius_clamped_to_1() -> None:
 
 
 # ---------------------------------------------------------------------------
-# morph_mask — erode and expand (completely untested previously)
+# morph_mask — erode and expand
 # ---------------------------------------------------------------------------
 
 
-def test_morph_mask_expand_grows_foreground() -> None:
+def test_morph_mask_expand_grows_foreground_by_the_radius() -> None:
     mask = np.zeros((30, 30), dtype=bool)
     mask[14:16, 14:16] = True
     expanded = morph_mask(mask, pixels=4, operation="expand")
     assert expanded.dtype == bool
-    assert expanded[10, 14]  # 4 px above seed, within radius
-    assert not expanded[0, 0]
+    # 4 px beyond the 2 x 2 seed along each axis, and no further.
+    assert expanded[10, 14] and expanded[19, 15] and expanded[14, 10] and expanded[15, 19]
+    assert not expanded[9, 14] and not expanded[20, 15]
+    assert not expanded[14, 9] and not expanded[15, 20]
+    assert not expanded[10, 10]  # a disk, not a square: the corner stays empty
 
 
-def test_morph_mask_erode_shrinks_foreground() -> None:
-    mask = np.ones((30, 30), dtype=bool)
-    mask[0, :] = False
-    mask[-1, :] = False
-    mask[:, 0] = False
-    mask[:, -1] = False
+def test_morph_mask_erode_shrinks_foreground_by_the_radius() -> None:
+    mask = np.zeros((30, 30), dtype=bool)
+    mask[1:29, 1:29] = True
     eroded = morph_mask(mask, pixels=3, operation="erode")
     assert eroded.dtype == bool
-    assert not eroded[1, 1]  # border area should be eroded away
-    assert eroded[15, 15]  # centre should survive
+    expected = np.zeros((30, 30), dtype=bool)
+    expected[4:26, 4:26] = True  # 3 px off every side of the square
+    np.testing.assert_array_equal(eroded, expected)
 
 
-def test_morph_mask_expand_then_erode_approximates_original() -> None:
+def test_morph_mask_expand_then_erode_restores_a_square() -> None:
     mask = np.zeros((60, 60), dtype=bool)
     mask[20:40, 20:40] = True
     expanded = morph_mask(mask, pixels=5, operation="expand")
-    restored = morph_mask(expanded, pixels=5, operation="erode")
-    # After expand+erode the original interior must still be foreground.
-    assert restored[25:35, 25:35].all()
+    assert expanded.sum() > mask.sum()
+    np.testing.assert_array_equal(morph_mask(expanded, pixels=5, operation="erode"), mask)
 
 
-def test_morph_mask_radius_1_is_minimum() -> None:
+def test_morph_mask_radius_below_1_is_raised_to_1() -> None:
     mask = np.zeros((10, 10), dtype=bool)
     mask[5, 5] = True
     out = morph_mask(mask, pixels=0, operation="expand")
-    assert out[5, 5]
-
-
-def test_morph_mask_returns_bool_array() -> None:
-    mask = np.zeros((10, 10), dtype=bool)
-    assert morph_mask(mask, pixels=2, operation="expand").dtype == bool
-    assert morph_mask(mask, pixels=2, operation="erode").dtype == bool
+    # Radius 1: the pixel and its four neighbours.
+    expected = np.zeros((10, 10), dtype=bool)
+    expected[5, 4:7] = True
+    expected[4:7, 5] = True
+    np.testing.assert_array_equal(out, expected)
 
 
 # ---------------------------------------------------------------------------
