@@ -16,7 +16,6 @@ import pytest
 from verso.gui.widgets.align_handle import (
     _HANDLE_GRIP_PX,
     _HANDLE_RING_PX,
-    _STRETCH_GAIN,
     AlignHandle,
 )
 
@@ -82,6 +81,9 @@ def test_set_hover_zone_normalizes_non_brightening_zones():
     h.set_hover_zone("translate")
     assert h._hover_zone is None
     h.set_hover_zone("rotate")
+    h.set_hover_zone("no-such-zone")
+    assert h._hover_zone is None
+    h.set_hover_zone("rotate")
     h.set_hover_zone(None)
     assert h._hover_zone is None
 
@@ -101,6 +103,15 @@ def test_rotate_delta_signed_angle_about_centre():
     assert h.rotate_delta(5.0, 5.0, 5.0, 5.0) == pytest.approx(0.0)
 
 
+def test_rotate_delta_is_a_small_step_across_the_atan2_branch_cut():
+    """Sweeping across the centre's -x axis is a ~1 degree step, not a ~359 degree jump."""
+    h = _handle(0.0, 0.0)
+    # Just below the -x axis to just above it (image coords: +y is down).
+    step = h.rotate_delta(-10.0, 0.1, -10.0, -0.1)
+    assert 1.0 < step < 1.3
+    assert h.rotate_delta(-10.0, -0.1, -10.0, 0.1) == pytest.approx(-step)
+
+
 def test_rotate_delta_uses_handle_centre():
     h = _handle(50.0, 50.0)
     # Points straddling the centre on the two axes → quarter turn.
@@ -112,16 +123,21 @@ def test_rotate_delta_uses_handle_centre():
 # ---------------------------------------------------------------------------
 
 
-def test_stretch_delta_inverse_ratio_and_axis():
+def test_stretch_delta_inverse_softened_and_on_one_axis():
     h = _handle(0.0, 0.0)
-    # Pull the x-grip outward (10 → 40): inverse ratio softened by the gain.
-    s, t = h.stretch_delta("stretch_x", 10.0, 0.0, 40.0, 0.0, 1.0)
-    assert s == pytest.approx((10.0 / 40.0) ** _STRETCH_GAIN)
+    # Pull the x-grip outward (10 -> 40): the factor shrinks, but less than the
+    # raw 1/4 distance ratio (the gain softens it), and stays above the clamp.
+    out, t = h.stretch_delta("stretch_x", 10.0, 0.0, 40.0, 0.0, 1.0)
+    assert 0.5 < out < 1.0
+    assert out > 10.0 / 40.0
     assert t == 1.0
-    # stretch_y drives the second factor instead.
-    s, t = h.stretch_delta("stretch_y", 0.0, 10.0, 0.0, 40.0, 1.0)
-    assert s == 1.0
-    assert t == pytest.approx((10.0 / 40.0) ** _STRETCH_GAIN)
+    # Pushing it back the same way undoes the pull.
+    back, _ = h.stretch_delta("stretch_x", 40.0, 0.0, 10.0, 0.0, 1.0)
+    assert out * back == pytest.approx(1.0)
+    # Only the distance along the grip's own axis counts.
+    assert h.stretch_delta("stretch_x", 10.0, 0.0, 40.0, 300.0, 1.0) == (out, 1.0)
+    # stretch_y drives the second factor instead, by the same amount.
+    assert h.stretch_delta("stretch_y", 0.0, 10.0, 0.0, 40.0, 1.0) == (1.0, out)
 
 
 def test_stretch_delta_clamped_to_half_two():

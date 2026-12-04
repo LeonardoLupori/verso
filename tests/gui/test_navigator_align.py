@@ -3,9 +3,9 @@
 Covers:
 - NavigatorPanel hides exactly the view parallel to the slices (the one whose
   axis is the project's slicing axis), for every axis.
-- ``_SliceView`` tilt rotations are clamped to ±45° from the slicing axis.
-- The on-canvas align handle classifies translate/rotate/none zones and is only
-  visible in Align mode with an overlay present.
+- ``_SliceView`` tilt rotations are clamped to ±44° from the slicing axis.
+- The canvas shows the align handle only in Align mode with an overlay present,
+  centred on the overlay. The handle's own zones are in ``test_align_handle.py``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from verso.engine.anchoring import plane_tilt_deg, series_default_anchoring
-from verso.gui.widgets.align_handle import _HANDLE_GRIP_PX, _HANDLE_RING_PX
+from verso.gui.widgets.align_handle import _HANDLE_GRIP_PX
 from verso.gui.widgets.canvas import ImageCanvas
 from verso.gui.widgets.navigator import NavigatorPanel, _SliceView
 
@@ -33,16 +33,18 @@ def _default_anchoring(axis: int) -> list[float]:
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
-def test_navigator_hides_only_parallel_view(axis):
+def test_navigator_hides_only_parallel_view(qtbot, axis):
     panel = NavigatorPanel()
+    qtbot.addWidget(panel)
     panel.set_interpolation_axis(axis)
     for ax in (0, 1, 2):
         assert panel._groups[ax].isHidden() == (ax == axis)
 
 
 @pytest.mark.parametrize("view_axis", [0, 2])  # the two tilt views for a coronal project
-def test_slice_view_tilt_clamped_to_44(view_axis):
+def test_slice_view_tilt_clamped_to_44(qtbot, view_axis):
     view = _SliceView(view_axis, _DIMS)
+    qtbot.addWidget(view)
     view.set_interpolation_axis(1)  # coronal project
     view._anchoring = _default_anchoring(1)
     view.anchoring_changed.connect(lambda a: setattr(view, "_anchoring", list(a)))
@@ -59,26 +61,22 @@ def test_slice_view_tilt_clamped_to_44(view_axis):
     assert plane_tilt_deg(view._anchoring, 1) == pytest.approx(34.0, abs=1e-3)
 
 
-def test_align_handle_zones_and_visibility():
+def test_canvas_shows_the_handle_in_align_mode_centred_on_the_overlay(qtbot):
     canvas = ImageCanvas()
+    qtbot.addWidget(canvas)
     canvas.set_interaction_mode("align")
-    # No overlay yet → hidden.
-    assert not canvas._align_handle.isVisible()
+    handle = canvas._align_handle
+    assert not handle.isVisible()  # no overlay yet
 
     canvas.set_overlay(np.zeros((40, 50, 4), dtype=np.uint8), 50, 40)
-    handle = canvas._align_handle
     assert handle.isVisible()  # align + overlay
+    # The overlay is 50 x 40, so its centre is (25, 20): the grips sit around it.
+    assert handle.zone_at(25.0 + _HANDLE_GRIP_PX, 20.0, 1.0) == "stretch_x"
+    assert handle.zone_at(25.0, 20.0 + _HANDLE_GRIP_PX, 1.0) == "stretch_y"
 
-    # Centre is the overlay centre; classify at 1 view-unit per pixel. Offsets
-    # use the handle's own geometry constants so they track tuning changes.
-    assert handle.zone_at(25.0, 20.0, 1.0) == "translate"  # inert centre → default
-    assert handle.zone_at(25.0 + _HANDLE_GRIP_PX, 20.0, 1.0) == "stretch_x"  # E grip
-    assert handle.zone_at(25.0, 20.0 + _HANDLE_GRIP_PX, 1.0) == "stretch_y"  # S grip
-    assert handle.zone_at(25.0 + _HANDLE_RING_PX, 20.0, 1.0) == "rotate"  # on the ring line
-    assert handle.zone_at(25.0 + 20.0, 20.0, 1.0) == "translate"  # ring interior
-    assert handle.zone_at(25.0 + 500.0, 20.0, 1.0) == "translate"  # far field
+    canvas.set_overlay(None)
+    assert not handle.isVisible()  # overlay gone
 
-    # Hidden handle classifies nothing.
+    canvas.set_overlay(np.zeros((40, 50, 4), dtype=np.uint8), 50, 40)
     canvas.set_interaction_mode("warp")
-    assert not canvas._align_handle.isVisible()
-    assert handle.zone_at(25.0, 20.0, 1.0) is None
+    assert not handle.isVisible()  # other modes never show it

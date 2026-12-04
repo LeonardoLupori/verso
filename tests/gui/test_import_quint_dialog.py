@@ -2,7 +2,8 @@
 
 The end-to-end project build is covered by ``tests/engine/test_quint_import.py``;
 these tests exercise the dialog's own wiring without touching the atlas download
-or thumbnail generation (``_on_accept``).
+or thumbnail generation: the OK tests at the end stop at the call that would
+start the build and check what it is given.
 """
 
 from __future__ import annotations
@@ -12,8 +13,10 @@ from pathlib import Path
 
 from PIL import Image
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QDialogButtonBox, QFileDialog
+from PyQt6.QtWidgets import QDialogButtonBox, QFileDialog, QMessageBox
 
+from verso.engine.project_setup import project_paths
+from verso.gui.dialogs import import_quint
 from verso.gui.dialogs.import_quint import ImportQuintDialog
 
 
@@ -61,8 +64,14 @@ def test_load_json_populates_table_and_shows_the_atlas(tmp_path: Path):
     dlg._load_json(_write_json(tmp_path, target="ABA_Mouse_CCFv3_2017_10um.cutlas"))
 
     assert dlg._table.rowCount() == 2
+    assert [dlg._table.item(row, 0).text() for row in range(2)] == ["1", "2"]
+    assert [dlg._table.item(row, 1).text() for row in range(2)] == ["IMG_0001.png", "IMG_0002.png"]
     assert dlg._atlas_label.text() == "Allen mouse CCFv3 · 10 µm"
-    assert not _ok_enabled(dlg)  # images not matched yet
+    # Name and location alone do not enable OK: the images are not matched yet.
+    dlg._name_edit.setText("Proj")
+    dlg._location_edit.setText(str(tmp_path))
+    assert not _ok_enabled(dlg)
+    assert "2 registration image(s) not found" in dlg._status_label.text()
 
 
 def _thumbnail_json(tmp_path: Path) -> Path:
@@ -185,10 +194,13 @@ def test_load_quicknii_xml_alignment(tmp_path: Path):
     )
 
     dlg = ImportQuintDialog()
+    # Not the default, so the assertion below is about what the file says.
+    dlg._orientation_combo.setCurrentIndex(dlg._orientation_combo.findData("sagittal"))
     dlg._load_json(xml)
 
     assert dlg._table.rowCount() == 2  # both slices parsed from XML
     assert dlg._name_edit.text() == "AL1A"
+    assert dlg._atlas_label.text() == "Allen mouse CCFv3 · 25 µm"
     assert dlg._orientation_combo.currentData() == "coronal"  # inferred from anchoring
 
 
@@ -279,3 +291,142 @@ def test_reuse_toggle_reveals_originals_row(tmp_path: Path):
     assert not dlg._orig_row.isVisibleTo(dlg)  # hidden while reusing registration images
     dlg._reuse_check.setChecked(False)
     assert dlg._orig_row.isVisibleTo(dlg)
+
+
+# ----------------------------------------------------------------------
+# OK: what the import is started with, and when it is refused
+# ----------------------------------------------------------------------
+
+
+def _sagittal_json(tmp_path: Path) -> Path:
+    """A one-section sagittal alignment with its registration image beside it."""
+    align = tmp_path / "align"
+    align.mkdir()
+    data = {
+        "name": "s",
+        "target": "allen_mouse_25um",
+        "slices": [
+            {
+                "filename": "IMG_0001.png",
+                "nr": 1,
+                "width": 1000,
+                "height": 800,
+                "anchoring": [0.0, 100.0, 100.0, 0.0, 300.0, 0.0, 0.0, 0.0, 300.0],
+            },
+        ],
+    }
+    json_path = align / "sag.json"
+    json_path.write_text(json.dumps(data))
+    _png(align / "IMG_0001.png", (1000, 800))
+    return json_path
+
+
+def _started_imports(dlg: ImportQuintDialog, monkeypatch) -> list[dict]:
+    """Stop at the import itself: returns the arguments of each one OK would run."""
+    started: list[dict] = []
+
+    def create_project_from_quint(json_path, name, location, **kwargs):
+        started.append({"json_path": json_path, "name": name, "location": location, **kwargs})
+
+    monkeypatch.setattr(import_quint, "create_project_from_quint", create_project_from_quint)
+    # Run the build inline instead of on the worker thread.
+    monkeypatch.setattr(dlg, "_create", lambda create, **_titles: create(lambda *_: None))
+    return started
+
+
+def _click_ok(dlg: ImportQuintDialog) -> None:
+    assert _ok_enabled(dlg)
+    dlg._buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+
+
+def _answer_warnings(monkeypatch, reply=QMessageBox.StandardButton.Yes) -> list[str]:
+    titles: list[str] = []
+
+    def warning(_parent, title, _text, *_buttons):
+        titles.append(title)
+        return reply
+
+    monkeypatch.setattr(import_quint.QMessageBox, "warning", warning)
+    return titles
+
+
+def test_ok_imports_with_the_matched_images_and_the_chosen_orientation(tmp_path, monkeypatch):
+    json_path = _sagittal_json(tmp_path)
+    dlg = ImportQuintDialog()
+    dlg._load_json(json_path)
+    dlg._name_edit.setText(" Proj ")
+    dlg._location_edit.setText(str(tmp_path))
+    started = _started_imports(dlg, monkeypatch)
+
+    _click_ok(dlg)  # the orientation inferred from the file: sagittal
+    dlg._orientation_combo.setCurrentIndex(dlg._orientation_combo.findData("horizontal"))
+    _click_ok(dlg)  # the user's correction wins
+
+    assert [run["interpolation_axis"] for run in started] == ["ML", "DV"]
+    first = started[0]
+    assert (first["json_path"], first["name"], first["location"]) == (
+        json_path,
+        "Proj",
+        str(tmp_path),
+    )
+    assert first["registration_paths"] == {0: json_path.parent / "IMG_0001.png"}
+    assert first["original_paths"] is None  # reuse: the registration images are the originals
+
+
+def test_ok_refuses_a_project_folder_that_already_holds_files(tmp_path, monkeypatch):
+    dlg = ImportQuintDialog()
+    dlg._load_json(_sagittal_json(tmp_path))
+    dlg._name_edit.setText("Proj")
+    dlg._location_edit.setText(str(tmp_path))
+    folder, _project_file = project_paths(str(tmp_path), "Proj")
+    folder.mkdir()
+    (folder / "notes.txt").write_text("mine")
+    started = _started_imports(dlg, monkeypatch)
+    warnings = _answer_warnings(monkeypatch)
+
+    _click_ok(dlg)
+
+    assert warnings == ["Folder already exists"]
+    assert started == []
+
+
+def _dialog_with_originals(tmp_path: Path, monkeypatch, size: tuple[int, int]):
+    """The thumbnail alignment (1000 x 800 sections) with originals of ``size`` assigned."""
+    dlg = ImportQuintDialog()
+    dlg._load_json(_thumbnail_json(tmp_path))
+    dlg._name_edit.setText("Proj")
+    dlg._location_edit.setText(str(tmp_path))
+    originals = [tmp_path / "IMG_0001.tif", tmp_path / "IMG_0002.tif"]
+    for original in originals:
+        _png(original, size)
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileNames", lambda *a, **k: ([str(o) for o in originals], "")
+    )
+    dlg._add_originals()
+    return dlg, originals
+
+
+def test_ok_with_originals_of_the_same_shape_imports_them_unasked(tmp_path, monkeypatch):
+    dlg, originals = _dialog_with_originals(tmp_path, monkeypatch, (4000, 3200))
+    started = _started_imports(dlg, monkeypatch)
+    warnings = _answer_warnings(monkeypatch)
+
+    _click_ok(dlg)
+
+    assert warnings == []
+    assert [run["original_paths"] for run in started] == [{0: originals[0], 1: originals[1]}]
+
+
+def test_originals_of_another_shape_are_imported_only_if_the_user_insists(tmp_path, monkeypatch):
+    dlg, originals = _dialog_with_originals(tmp_path, monkeypatch, (4000, 1000))
+    started = _started_imports(dlg, monkeypatch)
+
+    warnings = _answer_warnings(monkeypatch, QMessageBox.StandardButton.No)
+    _click_ok(dlg)
+    assert warnings == ["Aspect ratio mismatch"]
+    assert started == []
+
+    warnings = _answer_warnings(monkeypatch, QMessageBox.StandardButton.Yes)
+    _click_ok(dlg)
+    assert warnings == ["Aspect ratio mismatch"]
+    assert [run["original_paths"] for run in started] == [{0: originals[0], 1: originals[1]}]

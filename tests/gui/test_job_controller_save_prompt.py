@@ -5,8 +5,13 @@ anything a batch action changes is read after the Save/Discard prompt, from the
 current project. Save can turn edited sections into saved alignments, so the
 batch automatic control points also list their sections only afterwards; the
 single-section button stops instead when Discard replaced its section.
+
+The save prompt itself is answered by a stand-in here (the real one is covered
+on a real window in ``test_save_policy.py``). Answering No to an action's own
+question, or Cancel at the save prompt, must leave everything as it was.
 """
 
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -47,8 +52,20 @@ def _discard_to(reloaded: Project):
     return discard
 
 
-def _controller(monkeypatch, project, *, current_section=None, on_prompt=None):
-    """A JobController on a fake window. ``on_prompt(state)`` runs at the save prompt."""
+def _controller(
+    monkeypatch,
+    project,
+    *,
+    current_section=None,
+    on_prompt=None,
+    answer=QMessageBox.StandardButton.Yes,
+    proceed=True,
+):
+    """A JobController on a fake window. ``on_prompt(state)`` runs at the save prompt.
+
+    ``answer`` is the reply to the action's own question; ``proceed`` is what the
+    save prompt returns (False: the user cancelled it).
+    """
     monkeypatch.setattr(job_controller, "ElastixWorker", lambda: None)
     state = SimpleNamespace(
         project=project,
@@ -57,7 +74,7 @@ def _controller(monkeypatch, project, *, current_section=None, on_prompt=None):
         notify_sections_changed=lambda: None,
         show_status=lambda _message: None,
     )
-    messages = SimpleNamespace(questions=[], infos=[])
+    messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, writes=0)
 
     class _Box:
         StandardButton = QMessageBox.StandardButton
@@ -65,7 +82,7 @@ def _controller(monkeypatch, project, *, current_section=None, on_prompt=None):
         @staticmethod
         def question(_parent, _title, text, *_args):
             messages.questions.append(text)
-            return QMessageBox.StandardButton.Yes
+            return answer
 
         @staticmethod
         def information(_parent, title, _text):
@@ -74,14 +91,18 @@ def _controller(monkeypatch, project, *, current_section=None, on_prompt=None):
     monkeypatch.setattr(job_controller, "QMessageBox", _Box)
 
     def confirm_discard_active_draft():
+        messages.save_prompts += 1
         if on_prompt is not None:
             on_prompt(state)
-        return True
+        return proceed
+
+    def write_project():
+        messages.writes += 1
 
     project_controller = SimpleNamespace(
         interpolation_axis=1,
         sync_position_mm=lambda _sections: None,
-        write_project=lambda: None,
+        write_project=write_project,
     )
     window = SimpleNamespace(
         _state=state,
@@ -245,3 +266,66 @@ def test_single_section_refuses_a_proposal(monkeypatch):
 
     assert runs == []
     assert messages.infos == ["No saved alignment"]
+
+
+# ----------------------------------------------------------------------
+# Backing out: No at the action's question, Cancel at the save prompt
+# ----------------------------------------------------------------------
+
+_ACTIONS = [
+    "clear_all_slice_masks",
+    "clear_all_alignments",
+    "clear_all_manual_cps",
+    "clear_all_auto_cps",
+    "batch_autodetect_masks",
+    "batch_auto_generate_warps",
+    "auto_generate_warp_cps",
+]
+
+
+def _backed_out_of(monkeypatch, tmp_path, action, **controller_kwargs):
+    """Run ``action`` on a fully worked section; returns what could have changed."""
+    mask = tmp_path / "s1-slice-mask.png"
+    mask.write_bytes(b"png")
+    cps = [ControlPoint(1, 2, 3, 4, auto=False), ControlPoint(5, 6, 7, 8, auto=True)]
+    section = _section("s1", saved=True, mask_path=str(mask), cps=cps)
+    before = copy.deepcopy(section)
+    mask_jobs: list = []
+    monkeypatch.setattr(job_controller, "BatchMaskWorker", lambda *args: mask_jobs.append(args))
+    monkeypatch.setattr(
+        job_controller,
+        "BackgroundJob",
+        lambda *_args, **_kw: SimpleNamespace(start=lambda *_callbacks: None),
+    )
+    controller, messages, runs = _controller(
+        monkeypatch, _project(section), current_section=section, **controller_kwargs
+    )
+
+    getattr(controller, action)()
+
+    unchanged = section == before and mask.exists()
+    return SimpleNamespace(unchanged=unchanged, messages=messages, started=bool(runs or mask_jobs))
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_cancel_at_the_save_prompt_changes_nothing(monkeypatch, tmp_path, action):
+    result = _backed_out_of(monkeypatch, tmp_path, action, proceed=False)
+
+    assert result.messages.save_prompts == 1
+    assert result.unchanged
+    assert not result.started
+    assert result.messages.writes == 0
+
+
+@pytest.mark.parametrize("action", [a for a in _ACTIONS if a != "auto_generate_warp_cps"])
+def test_no_at_the_question_changes_nothing(monkeypatch, tmp_path, action):
+    result = _backed_out_of(monkeypatch, tmp_path, action, answer=QMessageBox.StandardButton.No)
+
+    assert len(result.messages.questions) == 1
+    assert result.unchanged
+    assert not result.started
+    assert result.messages.writes == 0
+    # The batch run lists its sections after the save prompt, so it has asked by
+    # then; the others ask their own question first and never reach the prompt.
+    expected_prompts = 1 if action == "batch_auto_generate_warps" else 0
+    assert result.messages.save_prompts == expected_prompts
