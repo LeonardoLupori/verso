@@ -23,12 +23,6 @@ from verso.engine.settings import (
 from verso.gui import file_dialogs
 
 
-@pytest.fixture(autouse=True)
-def _config_dir(tmp_path, monkeypatch):
-    """Keep every test off the real per-user settings file."""
-    monkeypatch.setenv("VERSO_CONFIG_DIR", str(tmp_path / "config"))
-
-
 @pytest.fixture
 def folder(tmp_path):
     path = tmp_path / "data"

@@ -27,7 +27,10 @@ def test_all_and_exports_are_in_sync():
     assert set(engine.__all__) == set(engine._EXPORTS)
 
 
-def test_dir_lists_public_api():
+def test_dir_lists_public_api(monkeypatch):
+    # Names already resolved are cached in the module and would be listed anyway.
+    for name in engine._EXPORTS:
+        monkeypatch.delitem(vars(engine), name, raising=False)
     assert set(dir(engine)) >= set(engine.__all__)
 
 
