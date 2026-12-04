@@ -1,12 +1,10 @@
 """Tests for engine/warping.py."""
 
-import cv2
 import numpy as np
 import pytest
 from scipy.spatial import Delaunay
 
 from verso.engine.warping import (
-    _CORNERS,
     build_backward_remap,
     find_atlas_position,
     warp_overlay,
@@ -97,92 +95,96 @@ def test_build_backward_remap_matches_visualign_when_aspect_set():
     assert max_err < 1e-5, f"backward remap must match VisuAlign (got {max_err})"
 
 
-def test_corner_anchors_match_visualign_convention():
-    """Corner anchors must sit 10% outside the image, as VisuAlign does.
+# --- warp_overlay ------------------------------------------------------------
 
-    VisuAlign's ``data/Slice.java`` seeds its triangulation with identity
-    markers at (-0.1W, -0.1H), (1.1W, -0.1H), (-0.1W, 1.1H), (1.1W, 1.1H).
-    verso uses the same anchors (in normalised space) so warped exports
-    reproduce VisuAlign's deformation exactly inside the frame. Reverting to
-    image-corner anchors (0,0)…(1,1) reintroduces the border mismatch.
-    """
-    expected = np.array([[-0.1, -0.1], [1.1, -0.1], [-0.1, 1.1], [1.1, 1.1]])
-    np.testing.assert_allclose(_CORNERS, expected)
+# Four control points on a rectangle, each moved 5 px to the right on an 80x60
+# working image. Inside the moved rectangle (x 15..75, y 10..50) the warp is
+# that pure translation, so the warped overlay shows the atlas content of 5
+# columns to the left.
+_SHIFT_SRC = np.array([[10.0, 10.0], [70.0, 10.0], [10.0, 50.0], [70.0, 50.0]])
+_SHIFT_DST = _SHIFT_SRC + np.array([5.0, 0.0])
+_SHIFT_INSIDE = (slice(15, 45), slice(20, 70))  # rows, cols well inside the rectangle
 
 
-def test_warp_overlay_identity_preserves_image():
-    """With src == dst the overlay must come back unchanged."""
-    h, w = 60, 80
-    overlay = np.zeros((h, w, 3), dtype=np.uint8)
-    overlay[:, :, 0] = np.tile(np.linspace(0, 255, w, dtype=np.uint8), (h, 1))
-    overlay[:, :, 1] = np.tile(np.linspace(0, 255, h, dtype=np.uint8)[:, None], (1, w))
-
-    src = np.array([[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]])
-    dst = src.copy()
-
-    warped = warp_overlay(overlay, src, dst, 1, 1)
-
-    assert warped.shape == overlay.shape
-    assert warped.dtype == overlay.dtype
-    np.testing.assert_array_equal(warped, overlay)
+def _bar_overlay(kind: str) -> np.ndarray:
+    """60x80 overlay: a vertical bar at columns 35..44 and a dimmer row band."""
+    gray = np.zeros((60, 80), dtype=np.uint8)
+    gray[20:25, :] = 100
+    gray[:, 35:45] = 255
+    if kind == "gray":
+        return gray
+    if kind == "rgb":
+        return np.dstack([gray, gray // 2, 255 - gray])
+    if kind == "rgba":
+        return np.dstack([gray, gray // 2, 255 - gray, gray])
+    assert kind == "float32"
+    return np.dstack([gray, gray // 2, 255 - gray]).astype(np.float32) / 255.0
 
 
-def test_warp_overlay_shift():
-    """Shifting dst right of src should shift the sampled content left."""
-    h, w = 60, 80
-    overlay = np.zeros((h, w, 3), dtype=np.uint8)
-    overlay[:, 35:45] = 255
+@pytest.mark.parametrize("kind", ["gray", "rgb", "rgba", "float32"])
+def test_warp_overlay_moves_content_with_the_control_points(kind):
+    overlay = _bar_overlay(kind)
 
-    src = np.array([[0.125, 0.16], [0.875, 0.16], [0.125, 0.83], [0.875, 0.83]])
-    dst = src + np.array([5.0 / w, 0.0])
-
-    warped = warp_overlay(overlay, src, dst, 1, 1)
+    warped = warp_overlay(overlay, _SHIFT_SRC, _SHIFT_DST, 80, 60)
 
     assert warped.shape == overlay.shape
     assert warped.dtype == overlay.dtype
+    expected = np.roll(overlay, 5, axis=1)  # every column 5 px to the right
+    np.testing.assert_allclose(warped[_SHIFT_INSIDE], expected[_SHIFT_INSIDE], atol=1e-4)
+    # The bar really moved: it now starts at column 40, not 35.
+    assert not np.array_equal(warped[_SHIFT_INSIDE], overlay[_SHIFT_INSIDE])
 
 
-def test_warp_overlay_grayscale():
-    overlay = np.full((40, 60), 128, dtype=np.uint8)
-    src = np.array([[0.2, 0.25], [0.8, 0.25]])
-    dst = src.copy()
-    warped = warp_overlay(overlay, src, dst, 1, 1)
-    assert warped.shape == (40, 60)
+def test_warp_overlay_interpolates_linearly_except_rgba():
+    # A half-pixel shift samples midway between the bar's edge pixels (0 and
+    # 255). Gray and RGB overlays blend them; an RGBA atlas overlay must not,
+    # or region colours and outline opacity would fade at every edge.
+    dst = _SHIFT_SRC + np.array([0.5, 0.0])
+
+    gray = warp_overlay(_bar_overlay("gray"), _SHIFT_SRC, dst, 80, 60)
+    assert gray[30, 35] in (127, 128)
+    assert gray[30, 40] == 255
+
+    rgba = warp_overlay(_bar_overlay("rgba"), _SHIFT_SRC, dst, 80, 60)
+    assert set(np.unique(rgba[30, 25:55, 0])) == {0, 255}  # colour
+    assert set(np.unique(rgba[30, 25:55, 3])) == {0, 255}  # opacity
 
 
-def test_warp_overlay_rgba_preserves_discrete_opacity_and_brightness():
-    """Atlas RGBA overlays should not fade when remapped by control points."""
-    h, w = 40, 60
-    overlay = np.zeros((h, w, 4), dtype=np.uint8)
-    overlay[8:32, 30] = [255, 255, 255, 220]
+@pytest.mark.parametrize("cps", ["none", "src_equals_dst"])
+def test_warp_overlay_without_displacement_returns_an_equal_copy(cps):
+    overlay = _bar_overlay("rgb")
+    src = np.zeros((0, 2)) if cps == "none" else _SHIFT_SRC
 
-    src = np.array([[0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]])
-    dst = src + np.array([0.5 / w, 0.0])
+    warped = warp_overlay(overlay, src, src.copy(), 80, 60)
 
-    warped = warp_overlay(overlay, src, dst, 1, 1)
-    visible = warped[..., 3] > 0
-
-    assert visible.any()
-    assert set(np.unique(warped[..., 3])) <= {0, 220}
-    np.testing.assert_array_equal(warped[visible, :3], np.full((visible.sum(), 3), 255))
-
-
-def test_warp_overlay_no_control_points():
-    """With no user control points the image is unchanged."""
-    h, w = 40, 60
-    overlay = np.zeros((h, w, 3), dtype=np.uint8)
-    overlay[:, :, 0] = np.tile(np.linspace(0, 255, w, dtype=np.uint8), (h, 1))
-    warped = warp_overlay(overlay, np.zeros((0, 2)), np.zeros((0, 2)), 1, 1)
     np.testing.assert_array_equal(warped, overlay)
+    assert warped is not overlay
 
 
-def test_warp_points_atlas_to_section_identity():
-    """With src == dst the forward warp is the identity."""
-    src = np.array([[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]])
-    dst = src.copy()
-    pts = np.array([[0.1, 0.2], [0.5, 0.5], [0.9, 0.8]])
-    out = warp_points_atlas_to_section(pts, src, dst, 1, 1)
-    np.testing.assert_allclose(out, pts, atol=1e-9)
+# --- point warps -------------------------------------------------------------
+
+_POINT_WARPS = [warp_points_atlas_to_section, warp_points_section_to_atlas]
+
+# Three control points in working pixels of a 48x32 image.
+_CP_SRC = np.array([[10.0, 8.0], [30.0, 20.0], [40.0, 12.0]])
+_CP_DST = np.array([[14.0, 6.0], [26.0, 24.0], [38.0, 16.0]])
+
+
+@pytest.mark.parametrize("warp", _POINT_WARPS)
+@pytest.mark.parametrize("cps", ["none", "src_equals_dst"])
+def test_point_warps_are_the_identity_without_displacement(warp, cps):
+    """Also outside the frame: nothing is clipped (#88)."""
+    src = np.empty((0, 2)) if cps == "none" else _CP_SRC
+    pts = np.array([[0.25, 0.75], [0.5, 0.5], [1.05, -0.02]])
+    np.testing.assert_array_equal(warp(pts, src, src.copy(), 48, 32), pts)
+
+
+@pytest.mark.parametrize("warp", _POINT_WARPS)
+def test_point_warps_pass_points_outside_the_convex_hull_through(warp):
+    # The corner anchors sit 10% outside the frame; beyond them there is no
+    # triangle, and the point is returned as it came.
+    pts = np.array([[-0.4, 0.5], [1.5, 0.5], [0.5, 1.2]])
+    np.testing.assert_array_equal(warp(pts, _CP_SRC, _CP_DST, 48, 32), pts)
 
 
 def test_warp_points_atlas_to_section_translation():
@@ -194,121 +196,22 @@ def test_warp_points_atlas_to_section_translation():
     np.testing.assert_allclose(out, pts + np.array([0.1, 0.0]), atol=1e-9)
 
 
-def test_warp_points_atlas_to_section_no_control_points():
-    pts = np.array([[0.1, 0.2], [0.9, 0.4]])
-    out = warp_points_atlas_to_section(pts, np.zeros((0, 2)), np.zeros((0, 2)), 1, 1)
-    np.testing.assert_array_equal(out, pts)
+def test_warp_points_section_to_atlas_translation():
+    """The other direction moves section points back by the same amount."""
+    src = np.array([[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]])
+    dst = src + np.array([0.1, 0.0])
+    pts = np.array([[0.5, 0.5], [0.4, 0.4]])
+    out = warp_points_section_to_atlas(pts, src, dst, 1, 1)
+    np.testing.assert_allclose(out, pts - np.array([0.1, 0.0]), atol=1e-9)
 
 
-def test_warp_overlay_moves_rgba_like_a_label_remap():
-    """warp_overlay on an RGBA overlay moves whole pixels, like a nearest label remap.
-
-    The display warps the coloured atlas overlay, not labels: RGBA uses
-    INTER_NEAREST so region colours and alpha are never blended, and the warped
-    overlay is exactly the labels remapped through build_backward_remap. (The
-    image export no longer remaps labels; it samples the atlas through the warp
-    directly, see ``export_images._overlay_labels``.)
-    """
-    h, w = 100, 150
-    # Four quadrant label regions.
-    labels = np.zeros((h, w), dtype=np.int32)
-    labels[:50, :75] = 1
-    labels[:50, 75:] = 2
-    labels[50:, :75] = 3
-    labels[50:, 75:] = 4
-
-    # Build RGBA from labels the same way slice_annotation does.
-    palette: dict[int, tuple[int, int, int, int]] = {
-        0: (0, 0, 0, 0),
-        1: (255, 0, 0, 255),
-        2: (0, 255, 0, 255),
-        3: (0, 0, 255, 255),
-        4: (255, 255, 0, 255),
-    }
-    rgba = np.zeros((h, w, 4), dtype=np.uint8)
-    for lbl, color in palette.items():
-        rgba[labels == lbl] = color
-
-    # Control point: nudge atlas (0.25, 0.25) to section (0.40, 0.40).
-    src = np.array([[0.25, 0.25]])
-    dst = np.array([[0.40, 0.40]])
-
-    # Reference: build_backward_remap + NEAREST directly on the label array.
-    map_x, map_y = build_backward_remap(h, w, src, dst, 1, 1)
-    labels_remapped = cv2.remap(
-        labels.astype(np.float32),
-        map_x,
-        map_y,
-        cv2.INTER_NEAREST,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=0,
-    ).astype(np.int32)
-
-    # Display path: warp_overlay on RGBA (also uses NEAREST for 4-channel).
-    rgba_display = warp_overlay(rgba, src, dst, 1, 1)
-
-    # Reconstruct integer labels from the warped RGBA.
-    labels_display = np.zeros((h, w), dtype=np.int32)
-    for lbl, color in palette.items():
-        if lbl == 0:
-            continue
-        mask = np.all(rgba_display[:, :, :3] == np.array(color[:3]), axis=2)
-        labels_display[mask] = lbl
-
-    np.testing.assert_array_equal(labels_remapped, labels_display)
-
-
-def test_warp_overlay_output_shape_preserved():
-    """warp_overlay must return the same shape and dtype as the input."""
-    for dtype in (np.uint8, np.float32):
-        overlay = np.random.rand(50, 70, 3).astype(dtype)
-        if dtype == np.uint8:
-            overlay = (overlay * 255).astype(np.uint8)
-
-        src = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
-        dst = src.copy()
-        warped = warp_overlay(overlay, src, dst, 1, 1)
-
-        assert warped.shape == overlay.shape, f"shape mismatch for dtype={dtype}"
-        assert warped.dtype == overlay.dtype, f"dtype mismatch for dtype={dtype}"
-
-
-# --- warp_points_section_to_atlas (vectorised forward warp) ------------------
-
-
-def test_warp_points_section_to_atlas_matches_scalar():
-    """Batch section→atlas equals the scalar find_atlas_position per point."""
-    src = np.array([[10.0, 8.0], [30.0, 20.0], [40.0, 12.0]])
-    dst = np.array([[14.0, 6.0], [26.0, 24.0], [38.0, 16.0]])
-    work_w, work_h = 48, 32
-    pts = np.array([[0.2, 0.3], [0.5, 0.5], [0.8, 0.6], [0.1, 0.9]])
-
-    batch = warp_points_section_to_atlas(pts, src, dst, work_w, work_h)
-    for i, (s, t) in enumerate(pts):
-        u, v = find_atlas_position(s, t, src, dst, work_w, work_h)
-        np.testing.assert_allclose(batch[i], [u, v], atol=1e-12)
-
-
-def test_warp_points_section_to_atlas_roundtrip_at_control_points():
-    """At control-point locations the forward/backward warps invert exactly."""
-    src = np.array([[10.0, 8.0], [30.0, 20.0], [40.0, 12.0]])
-    dst = np.array([[14.0, 6.0], [26.0, 24.0], [38.0, 16.0]])
-    work_w, work_h = 48, 32
-    wh = np.array([work_w, work_h], dtype=np.float64)
-
-    dst_norm = dst / wh
-    fwd = warp_points_section_to_atlas(dst_norm, src, dst, work_w, work_h)
-    np.testing.assert_allclose(fwd, src / wh, atol=1e-9)
-    back = warp_points_atlas_to_section(fwd, src, dst, work_w, work_h)
-    np.testing.assert_allclose(back, dst_norm, atol=1e-9)
-
-
-def test_warp_points_section_to_atlas_identity_without_cps():
-    """No control points → identity, also outside the frame (no clipping, #88)."""
-    empty = np.empty((0, 2))
-    pts = np.array([[0.25, 0.75], [1.05, -0.02]])
-    out = warp_points_section_to_atlas(pts, empty, empty, 40, 30)
-    np.testing.assert_allclose(out, pts)
+def test_point_warps_invert_each_other_at_control_points():
+    """A control point's section position maps to its atlas position, and back."""
+    wh = np.array([48.0, 32.0])
+    fwd = warp_points_section_to_atlas(_CP_DST / wh, _CP_SRC, _CP_DST, 48, 32)
+    np.testing.assert_allclose(fwd, _CP_SRC / wh, atol=1e-9)
+    back = warp_points_atlas_to_section(fwd, _CP_SRC, _CP_DST, 48, 32)
+    np.testing.assert_allclose(back, _CP_DST / wh, atol=1e-9)
 
 
 def test_point_warp_extrapolates_past_the_frame_like_the_overlay():

@@ -83,21 +83,39 @@ def test_roundtrip_no_cps():
     assert res.valid.all()
 
 
-def test_roundtrip_with_flips():
-    reg = _reg([_section("s1", 10.0, flip_h=True, flip_v=True)])
-    p = np.array([[30.0, 20.0]])
-    xyz = reg.coord_image_to_atlas("s1", p)
+@pytest.mark.parametrize(
+    "flip_h, flip_v, expected_lr_dv",
+    [
+        (False, False, (7.5, 5.0)),
+        (True, False, (16.5, 5.0)),
+        (False, True, (7.5, 11.0)),
+        (True, True, (16.5, 11.0)),
+    ],
+)
+def test_on_disk_pixel_maps_through_the_sections_flips(flip_h, flip_v, expected_lr_dv):
+    # Full-res pixel (30, 20) of a 96x64 image is (s, t) = (0.3125, 0.3125) on
+    # disk. The plane spans 24 voxels LR and 16 DV at AP 10, so unflipped it is
+    # LR 7.5, DV 5; a flip mirrors the fraction first (1 - 0.3125 = 0.6875).
+    reg = _reg([_section("s1", 10.0, flip_h=flip_h, flip_v=flip_v)])
+    lr, dv = expected_lr_dv
+
+    xyz = reg.coord_image_to_atlas("s1", [[30.0, 20.0]])
+    np.testing.assert_allclose(xyz, [[lr, 10.0, dv]])
+
     res = reg.coord_atlas_to_image(xyz)
-    assert res.section_id[0] == "s1"
-    np.testing.assert_allclose(res.xy, p, atol=1e-6)
+    np.testing.assert_allclose(res.xy, [[30.0, 20.0]], atol=1e-9)
 
 
-def test_roundtrip_working_space():
+def test_working_space_uses_working_pixels():
+    # The same atlas point (LR 6, AP 10, DV 4) is working pixel (12, 8) of the
+    # 48x32 working image and full-res pixel (24, 16) of the 96x64 original.
     reg = _reg([_section("s1", 10.0)])
-    p = np.array([[12.0, 8.0]])
-    xyz = reg.coord_image_to_atlas("s1", p, space="working")
-    res = reg.coord_atlas_to_image(xyz, space="working")
-    np.testing.assert_allclose(res.xy, p, atol=1e-6)
+    xyz = [[6.0, 10.0, 4.0]]
+
+    np.testing.assert_allclose(reg.coord_image_to_atlas("s1", [[12.0, 8.0]], space="working"), xyz)
+    np.testing.assert_allclose(reg.coord_image_to_atlas("s1", [[24.0, 16.0]]), xyz)
+    np.testing.assert_allclose(reg.coord_atlas_to_image(xyz, space="working").xy, [[12.0, 8.0]])
+    np.testing.assert_allclose(reg.coord_atlas_to_image(xyz).xy, [[24.0, 16.0]])
 
 
 def test_roundtrip_with_control_points():
@@ -234,13 +252,18 @@ def test_slice_resolver_by_id_stem_and_basename():
             _section("s2", 14.0, original_path="/data/IMG_2.tif"),
         ]
     )
-    assert reg._resolve_slice("s1") == "s1"
-    assert reg._resolve_slice("IMG_1") == "s1"  # file stem
-    assert reg._resolve_slice("IMG_2.tif") == "s2"  # basename
+
+    def ap_of(key: str) -> float:
+        """AP voxel of the section ``key`` resolves to (s1 is at 8, s2 at 14)."""
+        return float(reg.coord_image_to_atlas(key, [[10.0, 10.0]])[0, 1])
+
+    assert ap_of("s1") == 8.0
+    assert ap_of("IMG_1") == 8.0  # file stem
+    assert ap_of("IMG_2.tif") == 14.0  # basename
     assert "IMG_1" in reg
     assert "nope" not in reg
-    with pytest.raises(KeyError):
-        reg._resolve_slice("missing")
+    with pytest.raises(KeyError, match="No section matches 'missing'"):
+        reg.coord_image_to_atlas("missing", [[10.0, 10.0]])
 
 
 def test_slice_resolver_ambiguous_raises():
@@ -250,8 +273,9 @@ def test_slice_resolver_ambiguous_raises():
             _section("s2", 14.0, original_path="/b/IMG.tif"),
         ]
     )
-    with pytest.raises(KeyError):
-        reg._resolve_slice("IMG")
+    assert "IMG" not in reg
+    with pytest.raises(KeyError, match="ambiguous"):
+        reg.coord_image_to_atlas("IMG", [[10.0, 10.0]])
 
 
 def test_ids_and_len():
@@ -264,8 +288,12 @@ def test_unaligned_section_raises():
     sec = _section("s1", 10.0)
     sec.alignment = Alignment()  # zero anchoring → degenerate plane
     reg = VersoRegistration.from_project(_project([sec]))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="no saved alignment"):
         reg.coord_image_to_atlas("s1", [[10.0, 10.0]])
+    with pytest.raises(ValueError, match="no saved alignment"):
+        reg.image_to_atlas("s1")
+    # The reverse search skips it instead: nothing covers the voxel.
+    assert not reg.coord_atlas_to_image([[12.0, 10.0, 8.0]]).valid[0]
 
 
 def test_unsaved_plane_is_not_used():
@@ -296,26 +324,36 @@ def test_incomplete_dimensions_raise():
 
 def test_bad_space_and_units_raise():
     reg = _reg([_section("s1", 10.0)])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="space must be"):
         reg.coord_image_to_atlas("s1", [[1.0, 1.0]], space="nope")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="units must be"):
         reg.coord_image_to_atlas("s1", [[1.0, 1.0]], units="parsecs")
+    with pytest.raises(ValueError, match="space must be"):
+        reg.coord_atlas_to_image([[1.0, 1.0, 1.0]], space="nope")
+    with pytest.raises(ValueError, match="units must be"):
+        reg.coord_atlas_to_image([[1.0, 1.0, 1.0]], units="parsecs")
+    with pytest.raises(ValueError, match="space must be"):
+        reg.image_to_atlas("s1", space="nope")
 
 
 # --- whole-image atlas resampling (image_to_atlas) ----------------------------
 
 
 def _fake_atlas_full() -> AtlasVolume:
-    """Fake atlas with annotation, reference, and color dict populated.
+    """Fake atlas with annotation, reference, hemispheres and colours.
 
-    Two regions split along the LR (x) axis at the midpoint, so warping and
-    flipping visibly change which region a given pixel samples.
+    Two regions (1, 2) split along the LR (x) axis at voxel 12, so warping and
+    flipping visibly change which region a given pixel samples. The reference
+    value of voxel ``(ap, dv, lr)`` is its flat index ``384 ap + 24 dv + lr``
+    (maximum 7679, which maps to gray 255). BrainGlobe's hemisphere volume
+    marks the low-LR half with its *right* value, 2.
     """
     ann = np.ones((_AP, _DV, _LR), dtype=np.int32)
     ann[:, :, _LR // 2 :] = 2
     return fake_atlas(
         ann,
         reference=np.arange(_AP * _DV * _LR, dtype=np.float64).reshape(_AP, _DV, _LR),
+        hemispheres=np.where(ann == 1, 2, 1).astype(np.uint8),
         color_dict={0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0)},
     )
 
@@ -326,52 +364,55 @@ def _reg_with_fake_volume(sections: list[Section]) -> VersoRegistration:
     return reg
 
 
-def test_image_to_atlas_annotation_matches_pointwise_lookup():
-    sec = _section("s1", 10.0, full=(96, 64), work=(48, 32))
-    reg = _reg_with_fake_volume([sec])
+# The tests below use one plain section at AP 10: its 96x64 image covers LR
+# 0..24 (4 px per voxel) and DV 0..16 (4 px per voxel). Sampling floors LR and
+# ceils DV, so column c reads LR voxel c // 4 and row r reads DV voxel
+# ceil(r / 4): region 2 starts at column 48, and rows 61..63 read DV 16, which
+# is outside the 16-voxel atlas.
 
-    labels = reg.image_to_atlas("s1", kind="annotation")
-    assert labels.shape == (64, 96)
+
+def _plain_reg() -> VersoRegistration:
+    return _reg_with_fake_volume([_section("s1", 10.0, full=(96, 64), work=(48, 32))])
+
+
+def test_image_to_atlas_annotation():
+    labels, in_bounds = _plain_reg().image_to_atlas("s1", kind="annotation", return_valid=True)
+
+    expected_inside = np.zeros((64, 96), dtype=bool)
+    expected_inside[:61] = True
+    expected = np.zeros((64, 96), dtype=np.int32)
+    expected[:61, :48] = 1
+    expected[:61, 48:] = 2
     assert labels.dtype == np.int32
+    np.testing.assert_array_equal(in_bounds, expected_inside)
+    np.testing.assert_array_equal(labels, expected)
 
-    # Spot-check a handful of full-res pixels (queried at their pixel *left/top
-    # edge*, i/N, matching image_to_atlas's own sampling convention) against the
-    # pointwise coordinate mapping + the same nearest-voxel (floor/ceil) convention.
-    from verso.engine.atlas import _sample_voxel_indices
 
-    cols = np.array([5, 50, 90])
-    rows = np.array([5, 10, 60])
-    pts = np.column_stack([cols, rows])
-    xyz = reg.coord_image_to_atlas("s1", pts)
-    lr_f, ap_f, dv_f = _sample_voxel_indices(xyz[:, 0], xyz[:, 1], xyz[:, 2])
-    ap_max, dv_max, lr_max = (_AP, _DV, _LR)
-    inside = (
-        (ap_f >= 0)
-        & (ap_f < ap_max)
-        & (dv_f >= 0)
-        & (dv_f < dv_max)
-        & (lr_f >= 0)
-        & (lr_f < lr_max)
-    )
-    expected = np.where(inside, np.where(np.clip(lr_f, 0, lr_max - 1) >= _LR // 2, 2, 1), 0)
-    np.testing.assert_array_equal(labels[rows, cols], expected)
+def test_image_to_atlas_matches_pointwise_lookup_at_pixel_indices():
+    # A whole-image pixel (col, row) and the point (col, row) given to
+    # coord_image_to_atlas are the same place: both use the pixel's left/top
+    # edge (i / N).
+    reg = _plain_reg()
+    labels = reg.image_to_atlas("s1", kind="annotation")
+
+    pts = np.array([[5, 5], [47, 10], [48, 10], [90, 60]])  # (col, row)
+    lr = reg.coord_image_to_atlas("s1", pts)[:, 0]
+    np.testing.assert_allclose(lr, [1.25, 11.75, 12.0, 22.5])
+    np.testing.assert_array_equal(labels[pts[:, 1], pts[:, 0]], [1, 1, 2, 2])
 
 
 def test_image_to_atlas_annotation_with_warp():
-    cps = [
-        ControlPoint(src_x=10.0, src_y=8.0, dst_x=20.0, dst_y=8.0),
-        ControlPoint(src_x=30.0, src_y=20.0, dst_x=20.0, dst_y=20.0),
-        ControlPoint(src_x=10.0, src_y=25.0, dst_x=20.0, dst_y=25.0),
-    ]
-    sec = _section("s1", 10.0, cps=cps, work=(48, 32), full=(48, 32))
-    reg = _reg_with_fake_volume([sec])
+    # Four control points on a rectangle, each moved 6 working px to the right:
+    # inside the moved rectangle (x 14..46, y 6..26) every pixel shows the atlas
+    # of 6 px to its left, so the region boundary moves from column 24 to 30.
+    corners = [(8.0, 6.0), (40.0, 6.0), (8.0, 26.0), (40.0, 26.0)]
+    cps = [ControlPoint(src_x=x, src_y=y, dst_x=x + 6.0, dst_y=y) for x, y in corners]
+    reg = _reg_with_fake_volume([_section("s1", 10.0, cps=cps, work=(48, 32), full=(48, 32))])
 
-    labels_warped = reg.image_to_atlas("s1", kind="annotation")
-    reg_flat = _reg_with_fake_volume([_section("s1", 10.0, work=(48, 32), full=(48, 32))])
-    labels_unwarped = reg_flat.image_to_atlas("s1", kind="annotation")
+    labels = reg.image_to_atlas("s1", kind="annotation")
 
-    assert labels_warped.shape == labels_unwarped.shape
-    assert not np.array_equal(labels_warped, labels_unwarped)
+    np.testing.assert_array_equal(labels[8:25, 15:30], 1)
+    np.testing.assert_array_equal(labels[8:25, 30:46], 2)
 
 
 @pytest.mark.parametrize(("flip_h", "flip_v"), [(True, False), (False, True), (True, True)])
@@ -380,7 +421,7 @@ def test_image_to_atlas_flips_mirror_pixels_exactly(kind, flip_h, flip_v):
     # A flipped section is displayed as np.fliplr/flipud of the on-disk image,
     # so its per-pixel atlas map must be the exact pixel mirror of the
     # unflipped one -- not shifted by a pixel, with no edge row/column lost.
-    flat = _reg_with_fake_volume([_section("s1", 10.0, full=(96, 64), work=(48, 32))])
+    flat = _plain_reg()
     flip = _reg_with_fake_volume(
         [_section("s1", 10.0, full=(96, 64), work=(48, 32), flip_h=flip_h, flip_v=flip_v)]
     )
@@ -397,42 +438,53 @@ def test_image_to_atlas_flips_mirror_pixels_exactly(kind, flip_h, flip_v):
 
 
 def test_image_to_atlas_template():
-    sec = _section("s1", 10.0, full=(96, 64), work=(48, 32))
-    reg = _reg_with_fake_volume([sec])
+    gray, in_bounds = _plain_reg().image_to_atlas("s1", kind="template", return_valid=True)
 
-    gray, in_bounds = reg.image_to_atlas("s1", kind="template", return_valid=True)
     assert gray.shape == (64, 96)
     assert gray.dtype == np.uint8
-    assert in_bounds.shape == (64, 96)
-    assert np.all(gray[~in_bounds] == 0)
+    # Voxel value 3840 + 24 dv + lr, scaled by 255 / 7679 and truncated.
+    assert gray[0, 0] == 127  # dv 0, lr 0: 3840 -> 127.52
+    assert gray[8, 40] == 129  # dv 2, lr 10: 3898 -> 129.44
+    assert gray[5, 95] == 129  # dv 2, lr 23: 3911 -> 129.87
+    assert gray[60, 95] == 140  # dv 15, lr 23: 4223 -> 140.24
+    assert in_bounds[:61].all()
+    assert not in_bounds[61:].any()
+    np.testing.assert_array_equal(gray[61:], 0)
 
 
 def test_image_to_atlas_boundary():
-    sec = _section("s1", 10.0, full=(96, 64), work=(48, 32))
-    reg = _reg_with_fake_volume([sec])
+    boundary = _plain_reg().image_to_atlas("s1", kind="boundary")
 
-    boundary = reg.image_to_atlas("s1", kind="boundary")
-    labels = reg.image_to_atlas("s1", kind="annotation")
-
+    # One-pixel edges, on the left/top pixel of each differing pair: column 47
+    # (region 1 | 2) and row 60 (brain above the out-of-atlas rows).
+    expected = np.zeros((64, 96), dtype=bool)
+    expected[:61, 47] = True
+    expected[60, :] = True
     assert boundary.dtype == np.bool_
-    assert boundary.shape == labels.shape
-    assert boundary.any()  # the two-region fake atlas has a real boundary
-
-    from verso.engine.atlas import boundary_mask
-
-    expected = boundary_mask(labels, np.ones_like(labels, dtype=bool))
     np.testing.assert_array_equal(boundary, expected)
 
 
-def test_image_to_atlas_working_space():
-    sec = _section("s1", 10.0, full=(96, 64), work=(48, 32))
-    reg = _reg_with_fake_volume([sec])
+def test_image_to_atlas_hemisphere():
+    hemi = _plain_reg().image_to_atlas("s1", kind="hemisphere")
 
+    expected = np.zeros((64, 96), dtype=np.uint8)
+    expected[:61, :48] = 2
+    expected[:61, 48:] = 1
+    assert hemi.dtype == np.uint8
+    np.testing.assert_array_equal(hemi, expected)
+
+
+def test_image_to_atlas_working_space():
+    # The 48x32 working image has half the pixels: its pixel (c, r) is the
+    # left/top edge of full-res pixel (2c, 2r).
+    reg = _plain_reg()
     labels = reg.image_to_atlas("s1", kind="annotation", space="working")
+
     assert labels.shape == (32, 48)
+    np.testing.assert_array_equal(labels, reg.image_to_atlas("s1", kind="annotation")[::2, ::2])
+    np.testing.assert_array_equal(labels[10], [1] * 24 + [2] * 24)
 
 
 def test_image_to_atlas_bad_kind_raises():
-    reg = _reg_with_fake_volume([_section("s1", 10.0)])
-    with pytest.raises(ValueError):
-        reg.image_to_atlas("s1", kind="nope")
+    with pytest.raises(ValueError, match="kind must be"):
+        _plain_reg().image_to_atlas("s1", kind="nope")
