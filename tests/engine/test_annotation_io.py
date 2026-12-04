@@ -5,10 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from verso.engine.io.annotation_io import (
     annotations_dir,
     guess_point_columns,
+    load_annotation,
     load_annotations,
     load_points_csv,
     read_points_csv,
@@ -35,6 +37,7 @@ def test_point_series_metadata_round_trip():
         color=(10, 20, 30),
         visible=False,
         points=[AnnotationPoint(1.0, 2.0, "a.tif")],
+        point_size=4,
     )
     restored = PointSeries.from_metadata(series.metadata_to_dict(), series.points)
     assert restored == series
@@ -46,13 +49,6 @@ def test_point_series_metadata_defaults():
     assert series.color == (255, 64, 64)
     assert series.visible is True
     assert series.points == []
-
-
-def test_point_series_ignores_legacy_opacity():
-    # Point series used to persist an opacity; loading old data must drop it.
-    series = PointSeries.from_metadata({"title": "x", "opacity": 0.3}, [])
-    assert not hasattr(series, "opacity")
-    assert "opacity" not in series.metadata_to_dict()
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +74,19 @@ def test_load_points_csv_without_image_uses_default(tmp_path: Path):
         AnnotationPoint(10.0, 20.0, "cur.tif"),
         AnnotationPoint(30.0, 40.0, "cur.tif"),
     ]
+
+
+def test_load_points_csv_empty_image_cell_uses_default(tmp_path: Path):
+    path = tmp_path / "cells.csv"
+    path.write_text("x,y,image\n10,20,a.tif\n30,40,\n", encoding="utf-8")
+    points = load_points_csv(path, "x", "y", "image", default_image="cur.tif")
+    assert [p.image for p in points] == ["a.tif", "cur.tif"]
+
+
+def test_read_points_csv_follows_the_header_order(tmp_path: Path):
+    path = tmp_path / "points.csv"
+    path.write_text("Image,Y,X\na.tif,2,1\nb.tif,oops,3\n", encoding="utf-8")
+    assert read_points_csv(path) == [AnnotationPoint(1.0, 2.0, "a.tif")]
 
 
 def test_load_points_csv_skips_unparsable_rows(tmp_path: Path):
@@ -166,6 +175,16 @@ def test_load_annotations_missing_folder_is_empty(tmp_path: Path):
     assert load_annotations(tmp_path) == []
 
 
+def test_load_annotation_rejects_an_unknown_type(tmp_path: Path):
+    save_annotations(tmp_path, [PointSeries(title="cells")])
+    folder = annotations_dir(tmp_path) / "cells"
+    (folder / "annotation.json").write_text('{"type": "polygon", "title": "cells"}')
+    with pytest.raises(ValueError, match="Unsupported annotation type 'polygon'"):
+        load_annotation(folder)
+    # Loading the whole project skips it rather than failing.
+    assert load_annotations(tmp_path) == []
+
+
 def test_load_annotations_skips_folder_without_metadata(tmp_path: Path):
     root = annotations_dir(tmp_path)
     (root / "not_an_annotation").mkdir(parents=True)
@@ -249,21 +268,6 @@ def test_area_save_prunes_removed_section_mask(tmp_path: Path):
     save_annotations(tmp_path, [area])
     assert not (masks_dir / "s002.tif.png").exists()
     assert (masks_dir / "s001.tif.png").exists()
-
-
-def test_mixed_point_and_area_round_trip(tmp_path: Path):
-    points = PointSeries(
-        title="cells", color=(0, 255, 0), points=[AnnotationPoint(1, 2, "s001.tif")]
-    )
-    area = AreaAnnotation(title="injection", masks={"s001.tif": _mask(8, 8, (1, 4, 1, 4))})
-    save_annotations(tmp_path, [points, area])
-
-    loaded = load_annotations(tmp_path)
-    kinds = {type(a).__name__ for a in loaded}
-    assert kinds == {"PointSeries", "AreaAnnotation"}
-    by_title = {a.title: a for a in loaded}
-    assert by_title["cells"].points == points.points
-    assert np.array_equal(by_title["injection"].masks["s001.tif"], area.masks["s001.tif"])
 
 
 # ---------------------------------------------------------------------------

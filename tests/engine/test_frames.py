@@ -24,11 +24,20 @@ def test_flip_array_matches_numpy_and_is_involution(flip_h, flip_v):
     np.testing.assert_array_equal(flip_array(out, flip_h, flip_v), img)
 
 
-def test_flip_points_is_continuous_and_involution():
+@pytest.mark.parametrize(
+    ("flip_h", "flip_v", "expected"),
+    [
+        (False, False, [[0.0, 0.0], [2.5, 1.0], [10.0, 4.0]]),
+        (True, False, [[10.0, 0.0], [7.5, 1.0], [0.0, 4.0]]),  # x -> 10 - x
+        (False, True, [[0.0, 4.0], [2.5, 3.0], [10.0, 0.0]]),  # y -> 4 - y
+        (True, True, [[10.0, 4.0], [7.5, 3.0], [0.0, 0.0]]),
+    ],
+)
+def test_flip_points_is_continuous_and_involution(flip_h, flip_v, expected):
     xy = np.array([[0.0, 0.0], [2.5, 1.0], [10.0, 4.0]])
-    out = flip_points(xy, 10, 4, True, True)
-    np.testing.assert_allclose(out, [[10.0, 4.0], [7.5, 3.0], [0.0, 0.0]])
-    np.testing.assert_allclose(flip_points(out, 10, 4, True, True), xy)
+    out = flip_points(xy, 10, 4, flip_h, flip_v)
+    np.testing.assert_allclose(out, expected)
+    np.testing.assert_allclose(flip_points(out, 10, 4, flip_h, flip_v), xy)
     # The input is never modified.
     np.testing.assert_allclose(xy, [[0.0, 0.0], [2.5, 1.0], [10.0, 4.0]])
 
@@ -45,12 +54,21 @@ def test_flip_points_keeps_content_under_the_point():
     assert disp_img[row, col] == 1
 
 
-def test_flip_pixel_indices_matches_array_flip():
+@pytest.mark.parametrize(
+    ("flip_h", "flip_v", "expected"),
+    [
+        (True, False, [[6, 0], [0, 2], [3, 1]]),  # col -> 6 - col
+        (False, True, [[0, 2], [6, 0], [3, 1]]),  # row -> 2 - row
+        (True, True, [[6, 2], [0, 0], [3, 1]]),
+    ],
+)
+def test_flip_pixel_indices_matches_array_flip(flip_h, flip_v, expected):
     w, h = 7, 3
     img = np.arange(w * h).reshape(h, w)
-    disp = flip_array(img, True, True)
+    disp = flip_array(img, flip_h, flip_v)
     idx = np.array([[0, 0], [6, 2], [3, 1]], dtype=float)
-    flipped = flip_pixel_indices(idx, w, h, True, True).astype(int)
+    flipped = flip_pixel_indices(idx, w, h, flip_h, flip_v).astype(int)
+    assert flipped.tolist() == expected
     for (c, r), (fc, fr) in zip(idx.astype(int), flipped, strict=True):
         assert img[r, c] == disp[fr, fc]
 
