@@ -165,5 +165,8 @@ class BadSectionsDialog(QDialog):
         return [sid for sid, cb in self._checkboxes if cb.isChecked()]
 
     def reverse_section_order(self) -> bool:
-        """Return True if sections are ordered posterior → anterior."""
+        """Return True if the user ticked "ordered anterior → posterior".
+
+        That is the reverse of VERSO's default direction (posterior → anterior).
+        """
         return self._reverse_cb.isChecked()
