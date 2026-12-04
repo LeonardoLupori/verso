@@ -285,7 +285,6 @@ class ProjectController:
                 mask = cast("np.ndarray | None", self._state.pop_working(section.id, "prep"))
                 commit_prep_draft(section, mask)
                 self._state.clear_dirty(section.id, "prep")
-            # Commit align before warp so warp can reach COMPLETE.
             if "align" in steps and self._state.is_dirty(section.id, "align"):
                 commit_alignment(section)
                 self._state.clear_dirty(section.id, "align")
