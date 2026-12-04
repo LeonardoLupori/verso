@@ -86,7 +86,11 @@ def test_default_channel_specs_palettes():
     rgb = default_channel_specs(["r", "g", "b"], ".PNG")
     assert [c.color for c in rgb] == [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
     fluo = default_channel_specs(["a", "b", "c"], ".tif")
-    assert fluo[2].color == (0, 100, 255)
+    assert [c.color for c in fluo] == [(255, 0, 0), (0, 255, 0), (0, 100, 255)]
+    assert [c.name for c in fluo] == ["a", "b", "c"]
+    # More channels than the palette has colors: the rest are white.
+    many = default_channel_specs([str(i) for i in range(9)], "tif")
+    assert [c.color for c in many[6:]] == [(0, 255, 255), (255, 255, 255), (255, 255, 255)]
     assert default_channel_specs([], ".tif") == []
 
 
@@ -112,7 +116,10 @@ def test_seed_channels_skips_missing_images(tmp_path: Path):
         }
     )
     assert seed_channels(project)
-    assert len(project.channels) == 2
+    assert [(c.name, c.color) for c in project.channels] == [
+        ("Ch 0", (255, 0, 0)),
+        ("Ch 1", (0, 255, 0)),
+    ]
 
 
 def test_seed_channels_without_images_leaves_channels(tmp_path: Path):
@@ -169,7 +176,7 @@ def test_generate_working_copies_reports_progress_failures_and_cancel(tmp_path: 
 def test_create_project_writes_a_complete_project(tmp_path: Path, stub_atlas):
     raw = tmp_path / "raw"
     b = _tiff(raw / "img_10.tif", 200, 100)
-    a = _tiff(raw / "img_2.tif", 400, 300)
+    a = _tiff(raw / "img_2.tif", 2500, 500)  # the largest image sets the scale: 2000 / 2500
     ticks: list[tuple[int, int, str]] = []
 
     project, path = create_project(
@@ -188,18 +195,43 @@ def test_create_project_writes_a_complete_project(tmp_path: Path, stub_atlas):
         ("s002", "img_10.tif"),
     ]
     assert project.interpolation_axis == "DV"
-    assert len(project.channels) == 3
-    assert len(ticks) == 2
-    for s in project.sections:
-        assert Path(s.thumbnail_path).exists()
-        assert Path(s.thumbnail_path).parent == path.parent / "thumbnails"
-        assert s.resolution_original_wh != (0, 0)
+    assert project.working_scale == 0.8
+    assert [c.color for c in project.channels] == [(255, 0, 0), (0, 255, 0), (0, 100, 255)]
+    assert ticks == [(0, 2, "img_2.tif"), (1, 2, "img_10.tif")]
+    thumbnails = path.parent / "thumbnails"
+    assert [
+        (Path(s.thumbnail_path), s.resolution_original_wh, s.resolution_thumbnail_wh)
+        for s in project.sections
+    ] == [
+        (thumbnails / "img_2-thumb.ome.tif", (2500, 500), (2000, 400)),
+        (thumbnails / "img_10-thumb.ome.tif", (200, 100), (160, 80)),
+    ]
+    assert all(Path(s.thumbnail_path).exists() for s in project.sections)
+    assert not any(s.alignment.is_registered for s in project.sections)
 
-    saved = Project.from_dict(json.loads(path.read_text(encoding="utf-8")))
-    assert saved.atlas.shape == (528, 320, 456)
-    assert saved.working_scale == project.working_scale > 0
+    # The file holds the finished project, atlas metadata and image sizes included.
+    assert Project.load(path) == project
+    assert (project.atlas.resolution_um, project.atlas.shape) == (25.0, (528, 320, 456))
     # Only the folders something was written into exist.
     assert sorted(p.name for p in path.parent.iterdir()) == ["My_brain_verso.json", "thumbnails"]
+
+
+def test_create_project_orders_equal_slice_indices_by_natural_name_then_scene(
+    tmp_path: Path, stub_atlas
+):
+    raw = tmp_path / "raw"
+    ten = _tiff(raw / "img_10.tif", 20, 10)
+    nine = _tiff(raw / "img_9.tif", 20, 10)
+
+    project, _ = create_project(
+        "p", tmp_path, [(ten, 0, 4), (nine, 0, 4)], atlas_name="allen_mouse_25um"
+    )
+
+    # img_9 before img_10: natural order, which plain string order would reverse.
+    assert [(s.id, Path(s.original_path).name, s.slice_index) for s in project.sections] == [
+        ("s001", "img_9.tif", 4),
+        ("s002", "img_10.tif", 4),
+    ]
 
 
 def test_create_project_refuses_a_non_empty_folder(tmp_path: Path, offline_atlas):
@@ -216,27 +248,20 @@ def test_create_project_refuses_a_non_empty_folder(tmp_path: Path, offline_atlas
     assert (tmp_path / "p" / "keep.txt").read_text() == "x"
 
 
-def test_create_project_needs_images(tmp_path: Path):
-    with pytest.raises(ValueError):
+def test_create_project_needs_images(tmp_path: Path, offline_atlas):
+    with pytest.raises(ValueError, match="at least one section image"):
         create_project("p", tmp_path, [], atlas_name="allen_mouse_25um")
     assert not (tmp_path / "p").exists()
 
 
-def test_create_project_fails_when_an_image_size_cannot_be_read(
-    tmp_path: Path, stub_atlas, monkeypatch
-):
+def test_create_project_fails_when_an_image_size_cannot_be_read(tmp_path: Path, stub_atlas):
     """A project without image sizes can't map pixels to the atlas: fail loudly."""
-    monkeypatch.setattr(
-        "verso.engine.project_setup.fill_section_dimensions",
-        lambda sections, folder, scale: [sections[0].id],
-    )
-    with pytest.raises(FileNotFoundError, match=r"a\.tif"):
-        create_project(
-            "p",
-            tmp_path,
-            [(_tiff(tmp_path / "a.tif", 10, 10), 0, 1)],
-            atlas_name="allen_mouse_25um",
-        )
+    good = _tiff(tmp_path / "raw" / "a.tif", 10, 10)
+    broken = tmp_path / "raw" / "broken.tif"
+    broken.write_text("not an image")
+
+    with pytest.raises(FileNotFoundError, match=r"image size of: broken\.tif$"):
+        create_project("p", tmp_path, [(good, 0, 1), (broken, 0, 2)], atlas_name="allen_mouse_25um")
     assert not (tmp_path / "p").exists()  # nothing left in the way of a retry
 
 
@@ -302,9 +327,23 @@ def test_create_project_from_quint(tmp_path: Path, stub_atlas):
 
     assert path == tmp_path / "out" / "Imported" / "Imported_verso.json"
     assert project.name == "Imported"
-    assert [s.id for s in project.sections] == ["s001", "s002"]
     assert [c.color for c in project.channels] == [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
-    assert all(Path(s.thumbnail_path).exists() for s in project.sections)
+    assert project.working_scale == 1.0  # 100 px is within the working size
+    thumbnails = path.parent / "thumbnails"
+    assert [
+        (s.id, s.slice_index, Path(s.original_path).name, Path(s.thumbnail_path))
+        for s in project.sections
+    ] == [
+        ("s001", 1, "IMG_0001.png", thumbnails / "IMG_0001-thumb.ome.tif"),
+        ("s002", 2, "IMG_0002.png", thumbnails / "IMG_0002-thumb.ome.tif"),
+    ]
+    for s in project.sections:
+        assert Path(s.thumbnail_path).exists()
+        assert (s.resolution_original_wh, s.resolution_thumbnail_wh) == ((100, 80), (100, 80))
+        # The file's QuickNII-convention plane, as a saved alignment in VERSO's:
+        # AP 527 - 160, DV 319 - 228, the AP/DV vector components negated.
+        assert s.alignment.registered_anchoring == [0, 367, 91, 456, 0, 0, 0, -320, 0]
+    assert Project.load(path) == project
     assert Project.from_dict(json.loads(path.read_text(encoding="utf-8"))).atlas.shape == (
         528,
         320,
