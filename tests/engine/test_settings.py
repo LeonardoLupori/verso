@@ -114,9 +114,27 @@ def test_a_junk_value_is_ignored():
         assert get_last_project_dir() is None
 
 
-def test_remembering_a_folder_keeps_unrelated_settings():
+def test_remembering_a_folder_keeps_unrelated_settings(tmp_path):
     save_settings({"other": "value"})
-    set_last_project_dir(default_config_dir())
-    stored = load_settings()
-    assert stored["other"] == "value"
-    assert LAST_PROJECT_DIR in stored
+    set_last_project_dir(tmp_path)
+    assert load_settings() == {"other": "value", LAST_PROJECT_DIR: str(tmp_path.resolve())}
+
+
+# ----------------------------------------------------------------------
+# Best effort: settings can never stop VERSO
+# ----------------------------------------------------------------------
+
+
+def test_an_unreadable_file_reads_as_empty():
+    settings_path().mkdir()  # reading a directory fails with an OSError
+
+    assert load_settings() == {}
+
+
+def test_a_failed_write_is_swallowed_and_cleans_up(_config_dir):
+    settings_path().mkdir()  # the settings file cannot replace a directory
+
+    save_settings({"a": 1})
+
+    assert [p.name for p in _config_dir.iterdir()] == [SETTINGS_FILENAME]
+    assert settings_path().is_dir()
