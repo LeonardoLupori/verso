@@ -442,7 +442,9 @@ def initialize_default_anchorings(
     ``"series_interpolation"`` proposal or has no plane at all. A section that
     was saved or hand-edited is never overwritten — including a same-index
     sibling of a stored section, whose own manual plane would otherwise be
-    silently reset to mirror the sibling.
+    silently reset to mirror the sibling. A proposal that carries control points
+    is kept too: the points were placed on that plane, so re-guessing it would
+    leave the warp on a different one (see ``drafts.commit_warp``).
 
     Args:
         sections: The project's sections (in series order).
@@ -477,6 +479,8 @@ def initialize_default_anchorings(
             and section.alignment.status != AlignmentStatus.NOT_STARTED
             and section.alignment.source != "series_interpolation"
         ):
+            continue
+        if section.alignment.has_current_anchoring and section.warp.control_points:
             continue
         section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
 
