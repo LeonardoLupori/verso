@@ -42,6 +42,7 @@ deepslice = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
+    "pytest-cov>=7.1.0",
     "pytest-qt>=4.5.0",
     "ruff>=0.15.11",
 ]
@@ -50,6 +51,17 @@ dev = [
 testpaths = ["tests"]
 # Shared test builders live in tests/fakes.py (`from fakes import ...`).
 pythonpath = ["tests"]
+
+# Run with `uv run pytest --cov`.
+[tool.coverage.run]
+source = ["verso"]
+branch = true
+# Application startup (QApplication, palette, icon): not worth a test.
+omit = ["*/verso/__main__.py", "*/verso/gui/app.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.ruff]
 line-length = 100

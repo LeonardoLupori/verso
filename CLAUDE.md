@@ -12,6 +12,7 @@ uv run python -m verso               # launch GUI
 uv run pytest                        # run all tests
 uv run pytest tests/engine/          # engine tests only (no display needed)
 uv run pytest tests/test_file.py::test_name  # single test
+uv run pytest --cov                  # tests with coverage report
 uv run ruff check src/ tests/        # lint
 uv run ruff format src/ tests/       # format
 ```
