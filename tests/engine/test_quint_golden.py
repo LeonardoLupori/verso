@@ -52,9 +52,10 @@ def _project(atlas_name: str, shape: tuple[int, int, int]) -> Project:
 
 
 def _normalised(path: Path) -> bytes:
-    # Line endings differ by platform (text-mode writes; the XML writer joins
-    # with "\r\n"); the content is what is pinned.
-    return path.read_bytes().replace(b"\r", b"")
+    # Line endings differ by platform for the JSON writers (text-mode writes) and
+    # by checkout for the golden files; the XML writer always writes CRLF. Only
+    # whole CRLFs are folded, so a stray or doubled CR still fails.
+    return path.read_bytes().replace(b"\r\n", b"\n")
 
 
 @pytest.mark.parametrize("atlas", SUPPORTED_ATLASES, ids=lambda a: a.name)

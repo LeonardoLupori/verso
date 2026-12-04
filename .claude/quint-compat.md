@@ -190,8 +190,12 @@ Checked against files saved by QuickNII and VisuAlign on Windows:
 - Both tools write strings as they are, so a Windows path in their JSON keeps
   single backslashes (`"thumbnails\HL_s001.jpg"`). That is **not valid JSON**: a
   strict parser refuses `\H` and reads `\t` as a tab. `read_quint_document`
-  repairs this before parsing (`_escape_bare_backslashes`). VERSO itself writes
-  forward slashes, which both tools read, so its exports are valid JSON.
+  parses strictly first and reads the text again with every backslash taken
+  literally when that fails or leaves a control character in a filename
+  (`_loads_native_json`). VERSO itself writes forward slashes, so its exports are
+  valid JSON.
+- QuickNII XML attribute values are single-quoted; VERSO escapes `'`, `&` and `<`
+  in the project name and filenames, and writes CRLF line endings.
 
 ## DeepSlice output
 
