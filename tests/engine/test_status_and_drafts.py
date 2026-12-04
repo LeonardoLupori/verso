@@ -144,7 +144,13 @@ def test_commit_warp_empty_resets_to_not_started():
 def test_commit_warp_requires_usable_plane():
     section = _section(warp=WarpState(control_points=[ControlPoint(0, 0, 0, 0)]))
     assert commit_warp(section) is False
+    assert section.warp.status != AlignmentStatus.COMPLETE
+
+    # A status flag is not a plane: only a saved, valid one counts.
     section.alignment.status = AlignmentStatus.COMPLETE
+    assert commit_warp(section) is False
+
+    section.alignment = Alignment.from_plane([1.0, 2.0, 3.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0])
     assert commit_warp(section) is True
     assert section.warp.status == AlignmentStatus.COMPLETE
 
