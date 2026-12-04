@@ -251,12 +251,15 @@ def _finish(
 
     The project folder is created here, with the project file: everything
     before this (including the atlas metadata) writes nothing. If anything
-    below fails or is cancelled the folder is removed again, so a half-made
-    project is not left in the way of a second attempt.
+    below fails or is cancelled, what was written is removed again, so a
+    half-made project is not left in the way of a second attempt: the folder
+    itself when this call created it, only its contents when it was already
+    there (empty).
     """
     if not seed_channels(project):
         project.channels = default_channel_specs(["Ch 0"], "")
     project.sort_sections()
+    created_folder = not folder.exists()
     folder.mkdir(parents=True, exist_ok=True)
     try:
         project.save(project_file)
@@ -272,7 +275,14 @@ def _finish(
             raise FileNotFoundError(f"Cannot read the image size of: {names}")
         project.save(project_file)
     except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
+        if created_folder:
+            shutil.rmtree(folder, ignore_errors=True)
+        else:
+            for child in folder.iterdir():
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
         raise
 
 
