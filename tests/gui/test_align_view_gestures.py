@@ -1,0 +1,142 @@
+"""Moving the atlas plane in the Align view: pan, rotate, stretch.
+
+Drives a real :class:`AlignView` on a real :class:`SectionCanvasPanel` through
+the panel's gesture signals, as a canvas drag does. Each gesture changes the
+section's plane as an unsaved edit, and a whole drag is one undo step.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from fakes import CORONAL_25UM, make_section
+from verso.engine.io import image_io
+from verso.engine.model.project import AtlasRef, Project, Section
+from verso.gui.state import AppState
+from verso.gui.views.align_view import AlignView
+from verso.gui.widgets.section_canvas_panel import SectionCanvasPanel
+
+_W, _H = 100, 80  # working image size
+
+
+@pytest.fixture
+def align(qtbot, monkeypatch) -> tuple[AlignView, AppState, Section]:
+    """An active AlignView showing a section with a saved coronal plane."""
+    monkeypatch.setattr(
+        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 3), np.uint8)
+    )
+    section = make_section("s0", plane=CORONAL_25UM, work=(_W, _H))
+    state = AppState()
+    state.load_project(
+        Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section])
+    )
+    panel = SectionCanvasPanel()
+    view = AlignView(panel, state)
+    qtbot.addWidget(view)
+    view.activate()  # reparents the panel into the view
+    panel.load_section(section)
+    return view, state, section
+
+
+def _plane(section: Section) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The plane's origin and its two in-plane edge vectors."""
+    o, u, v = np.array(section.alignment.current_anchoring).reshape(3, 3)
+    return o, u, v
+
+
+def test_a_pan_shifts_the_plane_by_the_dragged_fraction_of_the_image(align):
+    view, state, section = align
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+
+    view._panel.overlay_panned.emit(10.0, 8.0)  # a tenth of the width and of the height
+
+    # The atlas follows the cursor, so the plane's origin moves the other way.
+    assert section.alignment.current_anchoring == pytest.approx(
+        [-45.6, 264.0, -32.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+    )
+    assert emitted == [section.alignment.current_anchoring]
+    assert state.is_dirty("s0", "align")
+    assert section.alignment.stored_anchoring == CORONAL_25UM  # a draft until saved
+
+
+def test_a_rotation_spins_the_plane_about_its_centre(align):
+    view, state, section = align
+    o, u, v = _plane(section)
+
+    view._panel.overlay_rotated.emit(10.0)
+
+    new_o, new_u, new_v = _plane(section)
+    assert np.linalg.norm(new_u) == pytest.approx(np.linalg.norm(u))
+    assert np.linalg.norm(new_v) == pytest.approx(np.linalg.norm(v))
+    cos_angle = np.dot(u, new_u) / np.dot(u, u)
+    assert np.degrees(np.arccos(cos_angle)) == pytest.approx(10.0)
+    assert new_o + (new_u + new_v) / 2 == pytest.approx(o + (u + v) / 2)
+    assert state.is_dirty("s0", "align")
+
+
+def test_a_rotation_stops_at_the_in_plane_limit(align):
+    view, _state, section = align
+    _o, u, _v = _plane(section)
+
+    view._panel.overlay_rotated.emit(40.0)
+    view._panel.overlay_rotated.emit(40.0)  # only 5 more degrees are allowed
+    limit = list(section.alignment.current_anchoring)
+    view._panel.overlay_rotated.emit(40.0)  # at the limit: ignored
+
+    _o, new_u, _v = _plane(section)
+    cos_angle = np.dot(u, new_u) / np.dot(u, u)
+    assert np.degrees(np.arccos(cos_angle)) == pytest.approx(45.0)
+    assert section.alignment.current_anchoring == limit
+
+
+@pytest.mark.parametrize("gesture", ["handle", "navigator"])
+def test_a_stretch_scales_the_plane_about_its_centre(align, gesture):
+    view, state, section = align
+    o, u, v = _plane(section)
+
+    if gesture == "handle":
+        view._panel.overlay_scaled.emit(2.0, 0.5)
+    else:
+        view._navigator.scale_requested.emit(2.0, 0.5)
+
+    new_o, new_u, new_v = _plane(section)
+    assert new_u == pytest.approx(u * 2.0)
+    assert new_v == pytest.approx(v * 0.5)
+    assert new_o + (new_u + new_v) / 2 == pytest.approx(o + (u + v) / 2)
+    assert state.is_dirty("s0", "align")
+
+
+def test_a_whole_drag_is_one_undo_step(align):
+    view, state, section = align
+    for _ in range(3):  # the move events of one drag
+        view._panel.overlay_panned.emit(5.0, 0.0)
+    assert section.alignment.current_anchoring != CORONAL_25UM
+
+    view.undo()
+
+    assert section.alignment.current_anchoring == CORONAL_25UM
+    assert not state.is_dirty("s0", "align")
+
+
+def test_gestures_do_nothing_to_a_section_without_a_plane(qtbot, monkeypatch):
+    monkeypatch.setattr(
+        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 3), np.uint8)
+    )
+    section = make_section("s0", work=(_W, _H))
+    state = AppState()
+    panel = SectionCanvasPanel()
+    view = AlignView(panel, state)
+    qtbot.addWidget(view)
+    view.activate()
+    panel.overlay_panned.emit(10.0, 8.0)  # no section at all
+    panel.load_section(section)
+
+    panel.overlay_panned.emit(10.0, 8.0)
+    panel.overlay_rotated.emit(10.0)
+    panel.overlay_scaled.emit(2.0, 0.5)
+    view._navigator.scale_requested.emit(2.0, 0.5)
+
+    assert not section.alignment.has_current_anchoring
+    assert not state.is_dirty("s0", "align")

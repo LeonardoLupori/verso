@@ -522,3 +522,36 @@ def test_filmstrip_thumbnail_is_a_small_gray_max_projection(tmp_path: Path):
 def test_filmstrip_thumbnail_without_an_image_is_none(tmp_path: Path):
     section = make_section(original_path=str(tmp_path / "gone.tif"), thumbnail_path="")
     assert load_filmstrip_thumbnail(section, 1.0) is None
+
+
+@pytest.mark.parametrize("thumbnail", ["brain-thumb.ome.tif", "old-name.png"])
+def test_an_unreadable_thumbnail_is_regenerated_from_the_original(tmp_path: Path, thumbnail):
+    """Whether it is the cached working copy or a thumbnail from an older project."""
+    original = _two_channel_tiff(tmp_path / "raw" / "brain.tif", 40, 90)
+    broken = tmp_path / "thumbnails" / thumbnail
+    broken.parent.mkdir()
+    broken.write_text("not an image")
+    section = make_section(original_path=str(original), thumbnail_path=str(broken))
+
+    out = ensure_working_copy(section, 1.0)
+
+    assert (out == (40, 90)).all()
+    canonical = tmp_path / "thumbnails" / "brain-thumb.ome.tif"
+    assert section.thumbnail_path == str(canonical)
+    assert image_dimensions(canonical) == (40, 20)
+
+
+def test_probe_channels_of_an_unreadable_file_is_one_channel(tmp_path: Path):
+    for name in ("broken.tif", "broken.png"):
+        (tmp_path / name).write_text("not an image")
+        assert probe_channels(tmp_path / name) == ["Ch 0"]
+
+
+def test_probe_channels_counts_the_channels_of_a_plain_tiff(tmp_path: Path):
+    """No OME names: the count comes from the axes (channels first, or RGB samples)."""
+    stack = _two_channel_tiff(tmp_path / "stack.tif")
+    rgb = tmp_path / "rgb.tif"
+    tifffile.imwrite(str(rgb), np.zeros((10, 20, 3), np.uint8), photometric="rgb")
+
+    assert len(probe_channels(stack)) == 2
+    assert probe_channels(rgb) == ["Ch 0", "Ch 1", "Ch 2"]

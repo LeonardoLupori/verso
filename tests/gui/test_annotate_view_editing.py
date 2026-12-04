@@ -1,0 +1,230 @@
+"""Editing annotations in the Annotate view: the lasso, and painting area masks.
+
+Drives a real :class:`AnnotateView` through its canvas handlers, as the mouse
+does. Points go out as intents in original pixels (the controller owns the
+series); an area's mask is painted in place, at working resolution, between
+``area_edit_started`` and ``area_edit_committed``.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from fakes import make_section
+from verso.engine.io import image_io
+from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
+from verso.engine.model.project import AtlasRef, Project
+from verso.gui.state import AppState
+from verso.gui.views.annotate_view import AnnotateView
+
+_W, _H = 40, 30  # working image; the original is twice as large
+_KEY = "s1.tif"  # the section's image key
+
+
+@pytest.fixture
+def make_view(qtbot, monkeypatch):
+    """Build a real AnnotateView showing one section, with ``annotation`` active."""
+    monkeypatch.setattr(
+        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 1), np.uint8)
+    )
+
+    def make(annotation, *, flip_h: bool = False) -> AnnotateView:
+        section = make_section("s1", flip_h=flip_h, full=(2 * _W, 2 * _H))
+        state = AppState()
+        state.load_project(
+            Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section])
+        )
+        view = AnnotateView(state)
+        qtbot.addWidget(view)
+        view.load_section(section)
+        view.set_annotations([annotation], active_index=0)
+        return view
+
+    return make
+
+
+def _record(signal) -> list:
+    """Every emission of ``signal`` from now on (its argument, or None)."""
+    seen: list = []
+    signal.connect(lambda *args: seen.append(args[0] if args else None))
+    return seen
+
+
+def _drag(view: AnnotateView, start: tuple[float, float], *to: tuple[float, float]) -> None:
+    view._on_drag_started(*start)
+    for point in to[:-1]:
+        view._on_dragged(*point)
+    view._on_drag_ended(*to[-1])
+
+
+# ---------------------------------------------------------------------------
+# Point series: lasso to remove, click to add
+# ---------------------------------------------------------------------------
+
+
+def test_a_lasso_hands_over_its_polygon_in_original_pixels(make_view):
+    view = make_view(PointSeries(title="t"))
+    view.set_tool("remove")
+    lassoed = _record(view.points_lassoed)
+
+    _drag(view, (0.0, 0.0), (10.0, 0.0), (10.0, 5.0))
+
+    assert lassoed == [[(0.0, 0.0), (20.0, 0.0), (20.0, 10.0)]]
+
+
+def test_a_lasso_of_two_points_removes_nothing(make_view):
+    view = make_view(PointSeries(title="t"))
+    view.set_tool("remove")
+    lassoed = _record(view.points_lassoed)
+
+    _drag(view, (0.0, 0.0), (10.0, 5.0))
+
+    assert lassoed == []
+
+
+def test_a_jittery_click_in_add_mode_lands_a_point_where_it_was_pressed(make_view):
+    """Qt reports a press that moved a few pixels as a drag; it is still a click."""
+    view = make_view(PointSeries(title="t"))
+    added: list[tuple[float, float]] = []
+    view.point_added.connect(lambda x, y: added.append((x, y)))
+
+    _drag(view, (10.0, 5.0), (11.0, 5.0), (12.0, 6.0))
+
+    assert added == [(20.0, 10.0)]
+
+
+def test_switching_tool_abandons_the_stroke_in_progress(make_view):
+    view = make_view(PointSeries(title="t"))
+    view.set_tool("remove")
+    lassoed = _record(view.points_lassoed)
+    view._on_drag_started(0.0, 0.0)
+    view._on_dragged(10.0, 0.0)
+
+    view.set_tool("add")
+    view._on_drag_ended(10.0, 5.0)
+
+    assert lassoed == []
+
+
+def test_a_tool_shortcut_tells_the_page_only_when_the_tool_changes(make_view):
+    view = make_view(PointSeries(title="t"))
+    tools = _record(view.tool_changed)
+    area_tools = _record(view.area_tool_changed)
+
+    view._select_tool("remove")
+    view._select_tool("remove")
+    view._select_area_tool("freehand")  # no area is active
+
+    assert tools == ["remove"]
+    assert area_tools == []
+
+
+def test_points_added_to_a_series_are_drawn_without_regrouping_it(make_view):
+    series = PointSeries(title="t", points=[AnnotationPoint(20.0, 10.0, _KEY)])
+    view = make_view(series)
+    drawn: list[list[dict]] = []
+    view._canvas.set_annotations = drawn.append  # record what reaches the canvas
+
+    series.points.append(AnnotationPoint(40.0, 20.0, _KEY))
+    series.points.append(AnnotationPoint(1.0, 1.0, "another-section.tif"))
+    view.set_annotations([series], active_index=0)
+
+    (layer,) = drawn[-1]
+    assert (list(layer["xs"]), list(layer["ys"])) == ([10.0, 20.0], [5.0, 10.0])
+
+
+# ---------------------------------------------------------------------------
+# Areas: brush and freehand
+# ---------------------------------------------------------------------------
+
+
+def test_a_brush_click_stamps_one_dab_as_one_edit(make_view):
+    area = AreaAnnotation(title="a")
+    view = make_view(area)
+    view.set_brush_size(3)
+    started, committed = _record(view.area_edit_started), _record(view.area_edit_committed)
+
+    view._on_canvas_clicked(20.0, 15.0)
+
+    mask = area.masks[_KEY]
+    assert mask.shape == (_H, _W)
+    assert mask[15, 20] and mask[15, 22] and not mask[15, 24]
+    assert (len(started), len(committed)) == (1, 1)
+
+
+def test_a_brush_drag_paints_along_the_stroke_as_one_edit(make_view):
+    area = AreaAnnotation(title="a")
+    view = make_view(area)
+    view.set_brush_size(2)
+    started, committed = _record(view.area_edit_started), _record(view.area_edit_committed)
+
+    _drag(view, (5.0, 15.0), (20.0, 15.0), (35.0, 15.0))
+
+    mask = area.masks[_KEY]
+    assert mask[15, 5:36].all()  # no gap between the drag samples
+    assert not mask[5].any() and not mask[25].any()
+    assert (len(started), len(committed)) == (1, 1)
+
+
+def test_a_brush_on_a_flipped_section_paints_the_unflipped_mask(make_view):
+    area = AreaAnnotation(title="a")
+    view = make_view(area, flip_h=True)
+    view.set_brush_size(2)
+
+    view._on_canvas_clicked(5.0, 15.0)  # near the left edge of the display
+
+    mask = area.masks[_KEY]
+    assert mask[15, _W - 1 - 5] and not mask[15, 5]
+
+
+def test_shift_erases(make_view, monkeypatch):
+    area = AreaAnnotation(title="a", masks={_KEY: np.ones((_H, _W), bool)})
+    view = make_view(area)
+    view.set_brush_size(3)
+    monkeypatch.setattr(AnnotateView, "_shift_held", staticmethod(lambda: True))
+
+    view._on_canvas_clicked(20.0, 15.0)
+
+    mask = area.masks[_KEY]
+    assert not mask[15, 20] and mask[15, 30]
+
+
+def test_a_freehand_stroke_fills_its_outline_on_release(make_view):
+    area = AreaAnnotation(title="a")
+    view = make_view(area)
+    view.set_area_tool("freehand")
+    started, committed = _record(view.area_edit_started), _record(view.area_edit_committed)
+
+    view._on_canvas_clicked(20.0, 15.0)  # a click draws nothing with this tool
+    _drag(view, (5.0, 5.0), (30.0, 5.0))  # two points enclose nothing
+    assert _KEY not in area.masks and started == []
+
+    _drag(view, (5.0, 5.0), (30.0, 5.0), (30.0, 25.0), (5.0, 25.0))
+
+    mask = area.masks[_KEY]
+    assert mask[15, 20] and not mask[15, 35] and not mask[2, 20]
+    assert (len(started), len(committed)) == (1, 1)
+
+
+def test_alt_wheel_resizes_the_brush_within_its_limits(make_view):
+    view = make_view(AreaAnnotation(title="a"))
+    sizes = _record(view.brush_size_changed)
+
+    view._on_alt_wheel(240)  # two notches up from 20
+    view._on_alt_wheel(-120 * 100)  # far below the minimum
+    view._on_alt_wheel(-120)  # already at the minimum
+    view.set_area_tool("freehand")
+    view._on_alt_wheel(120)  # no brush to resize
+
+    assert sizes == [30, 5]
+
+
+def test_an_area_tool_shortcut_tells_the_page_only_when_the_tool_changes(make_view):
+    view = make_view(AreaAnnotation(title="a"))
+    area_tools = _record(view.area_tool_changed)
+
+    view._select_area_tool("freehand")
+    view._select_area_tool("freehand")
+
+    assert area_tools == ["freehand"]

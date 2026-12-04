@@ -1,0 +1,299 @@
+"""ProjectController's section-list edits and project writes.
+
+Remove, add, reorder by filename, Save As and Import settings: what each does to
+the project, to the files on disk and to the project file. The user's answers
+(message boxes, file pickers) are given by the ``harness``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import tifffile
+from PyQt6.QtWidgets import QMessageBox, QWidget
+
+from fakes import fake_atlas, make_section
+from verso.engine.model.project import AtlasRef, ChannelSpec, Project
+from verso.gui import file_dialogs
+from verso.gui.controllers import project_controller
+from verso.gui.controllers.project_controller import ProjectController
+from verso.gui.state import AppState
+
+_Button = QMessageBox.StandardButton
+
+
+class _Harness:
+    """A ProjectController on a bare window with a real AppState and a saved project.
+
+    The project has three sections (``s1``..``s3``) whose thumbnails exist on
+    disk. ``answer`` is what the user clicks in a question box, ``picked`` what
+    the file pickers return; ``boxes`` collects the title of every box shown.
+    """
+
+    def __init__(self, qtbot, monkeypatch, tmp_path: Path) -> None:
+        self.dir = tmp_path / "project"
+        thumbnails = self.dir / "thumbnails"
+        thumbnails.mkdir(parents=True)
+        sections = []
+        for index in (1, 2, 3):
+            thumbnail = thumbnails / f"s{index}.ome.tif"
+            thumbnail.touch()
+            sections.append(
+                make_section(
+                    f"s{index}",
+                    index,
+                    original_path=str(tmp_path / f"brain_s{4 - index:03d}.tif"),
+                    thumbnail_path=str(thumbnail),
+                )
+            )
+        self.project = Project(
+            name="p",
+            atlas=AtlasRef(name="allen_mouse_25um"),
+            channels=[ChannelSpec("c0"), ChannelSpec("c1")],
+            sections=sections,
+        )
+        self.path = self.dir / "project-verso.json"
+        self.project.save(self.path)
+
+        self.state = AppState()
+        self.state._project = self.project
+        self.state._project_path = self.path
+        self.structure_changes: list[None] = []
+        self.statuses: list[str] = []
+        self.state.structure_changed.connect(lambda: self.structure_changes.append(None))
+        self.state.status_message.connect(self.statuses.append)
+
+        self.window = QWidget()
+        qtbot.addWidget(self.window)
+        self.window._state = self.state
+        self.window.confirm_discard_active_draft = lambda: True
+        self.window.save_active_view = lambda: None
+        self.window.sync_dependent_ui = lambda: None
+        self.controller = ProjectController(self.window)
+
+        self.answer = _Button.Yes
+        self.picked: str | list[str] = ""
+        self.boxes: list[str] = []
+
+        def box(_parent, title, *_args):
+            self.boxes.append(title)
+            return self.answer
+
+        for kind in ("question", "information", "warning", "critical"):
+            monkeypatch.setattr(project_controller.QMessageBox, kind, box)
+        for picker in ("open_file", "open_files", "save_file"):
+            monkeypatch.setattr(file_dialogs, picker, lambda *_a, **_k: self.picked)
+
+    def ids(self) -> list[str]:
+        return [s.id for s in self.project.sections]
+
+    def saved_ids(self) -> list[str]:
+        return [s.id for s in Project.load(self.path).sections]
+
+
+@pytest.fixture
+def harness(qtbot, monkeypatch, tmp_path) -> _Harness:
+    return _Harness(qtbot, monkeypatch, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Remove sections
+# ---------------------------------------------------------------------------
+
+
+def test_removing_a_section_deletes_its_thumbnail_and_saves(harness):
+    harness.state.set_section(2)  # on s3, which survives
+    harness.state.mark_dirty("s2", "align")
+
+    harness.controller.remove_sections(["s2"])
+
+    assert harness.ids() == ["s1", "s3"] == harness.saved_ids()
+    assert not (harness.dir / "thumbnails" / "s2.ome.tif").exists()
+    assert (harness.dir / "thumbnails" / "s1.ome.tif").exists()
+    assert harness.state.current_section.id == "s3"  # still on the same section
+    assert not harness.state.any_dirty()  # the removed section's edits went with it
+    assert harness.structure_changes == [None]
+    assert harness.statuses[-1] == "Removed 1 image from the project"
+
+
+def test_removing_the_current_section_reloads_the_one_that_takes_its_place(harness):
+    reloaded: list[int] = []
+    harness.state.section_changed.connect(reloaded.append)
+
+    harness.controller.remove_sections(["s1", "s2"])
+
+    assert harness.ids() == ["s3"]
+    assert harness.state.current_section.id == "s3"
+    assert reloaded == [0]  # same index, another section
+    assert harness.statuses[-1] == "Removed 2 images from the project"
+
+
+def test_a_project_keeps_at_least_one_section(harness):
+    harness.controller.remove_sections(["s1", "s2", "s3"])
+
+    assert harness.boxes == ["Cannot remove"]
+    assert harness.ids() == ["s1", "s2", "s3"]
+
+
+def test_a_declined_removal_changes_nothing(harness):
+    harness.answer = _Button.No
+
+    harness.controller.remove_sections(["s2"])
+    harness.controller.remove_sections(["not-in-the-project"])  # asks nothing
+
+    assert harness.boxes == ["Remove from project"]
+    assert harness.ids() == ["s1", "s2", "s3"]
+    assert (harness.dir / "thumbnails" / "s2.ome.tif").exists()
+
+
+# ---------------------------------------------------------------------------
+# Reorder by filename
+# ---------------------------------------------------------------------------
+
+
+def test_reorder_by_filename_takes_the_indices_from_the_names(harness):
+    """The files are named in reverse: s1 is brain_s003, s3 is brain_s001."""
+    harness.answer = _Button.Ok
+    harness.state.set_section(0)  # on s1
+
+    harness.controller.reorder_by_filename()
+
+    assert harness.ids() == ["s3", "s2", "s1"] == harness.saved_ids()
+    assert [s.slice_index for s in harness.project.sections] == [1, 2, 3]
+    assert harness.state.current_section.id == "s1"  # followed to its new row
+    assert harness.structure_changes == [None]
+
+
+def test_a_declined_reorder_changes_nothing(harness):
+    harness.answer = _Button.Cancel
+
+    harness.controller.reorder_by_filename()
+
+    assert harness.ids() == ["s1", "s2", "s3"]
+    assert harness.structure_changes == []
+
+
+# ---------------------------------------------------------------------------
+# Add images
+# ---------------------------------------------------------------------------
+
+
+def test_added_images_join_the_end_of_the_series_with_their_thumbnails(harness, tmp_path):
+    new_image = tmp_path / "brain_s010.tif"
+    tifffile.imwrite(new_image, np.full((20, 30), 7, np.uint8))
+    already_there = harness.project.sections[0].original_path
+    Path(already_there).touch()
+    harness.picked = [str(new_image), already_there]
+
+    harness.controller.add_images()
+
+    added = harness.project.sections[-1]
+    assert len(harness.project.sections) == 4 == len(harness.saved_ids())
+    assert added.original_path == str(new_image)
+    assert added.slice_index == 4  # after the last one; the user corrects it
+    assert Path(added.thumbnail_path).exists()
+    assert added.resolution_original_wh == (30, 20)
+    # The duplicate is reported, and so is the one-channel image in a two-channel project.
+    assert harness.boxes == ["Some images skipped", "Channel count differs"]
+    assert harness.statuses[-1] == "Added 1 image(s) to the project"
+
+
+def test_adding_images_needs_a_saved_project(harness):
+    harness.picked = ["never-read.tif"]
+    harness.state._project_path = None
+
+    harness.controller.add_images()
+    harness.state._project = None
+    harness.controller.add_images()
+
+    assert harness.boxes == ["Save project first", "No project"]
+    assert harness.ids() == ["s1", "s2", "s3"]
+
+
+def test_a_cancelled_file_picker_adds_nothing(harness):
+    harness.picked = []
+
+    harness.controller.add_images()
+
+    assert harness.ids() == ["s1", "s2", "s3"]
+    assert harness.boxes == [] and harness.structure_changes == []
+
+
+# ---------------------------------------------------------------------------
+# Save As
+# ---------------------------------------------------------------------------
+
+
+def test_save_as_writes_the_new_file_and_makes_it_the_project_path(harness, tmp_path):
+    harness.picked = str(tmp_path / "elsewhere" / "copy")  # no extension typed
+
+    harness.controller.save_project_as()
+
+    copy = tmp_path / "elsewhere" / "copy.json"
+    assert harness.state.project_path == copy
+    assert [s.id for s in Project.load(copy).sections] == ["s1", "s2", "s3"]
+
+
+def test_a_cancelled_save_as_keeps_the_project_path(harness):
+    harness.controller.save_project_as()
+
+    assert harness.state.project_path == harness.path
+
+
+def test_a_failed_write_is_reported(harness, monkeypatch):
+    def fail(_path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(harness.project, "save", fail)
+
+    harness.controller.write_project()
+
+    assert harness.boxes == ["Cannot save project"]
+
+
+# ---------------------------------------------------------------------------
+# Import settings from another project
+# ---------------------------------------------------------------------------
+
+
+def test_import_settings_refuses_without_a_project_or_a_readable_file(harness, tmp_path):
+    unreadable = tmp_path / "broken.json"
+    unreadable.write_text("not json")
+    harness.picked = str(unreadable)
+
+    harness.controller.import_settings_from_project()
+    harness.state._project = None
+    harness.controller.import_settings_from_project()
+
+    assert harness.boxes == ["Cannot read project", "No project loaded"]
+
+
+def test_import_settings_copies_the_styling_into_the_open_project(
+    main_window, monkeypatch, tmp_path
+):
+    source = Project(
+        name="source",
+        atlas=AtlasRef(name="allen_mouse_25um"),
+        channels=[ChannelSpec("other", color=(1, 2, 3))],
+        cp_size=17,
+    )
+    source.save(tmp_path / "source.json")
+    project = Project(
+        name="p", atlas=AtlasRef(name="allen_mouse_25um"), channels=[ChannelSpec("c0")]
+    )
+    path = tmp_path / "project-verso.json"
+    atlas = fake_atlas()
+    atlas.atlas_name = "allen_mouse_25um"
+    atlas.resolution_um = 25.0
+    main_window._state._atlas = atlas  # already loaded, so no atlas download starts
+    main_window._state.load_project(project, path)
+    monkeypatch.setattr(file_dialogs, "open_file", lambda *_a, **_k: str(tmp_path / "source.json"))
+
+    main_window._project.import_settings_from_project()
+
+    assert (project.channels[0].name, project.channels[0].color) == ("c0", (1, 2, 3))
+    assert project.cp_size == 17
+    saved = Project.load(path)
+    assert saved.channels[0].color == (1, 2, 3) and saved.cp_size == 17

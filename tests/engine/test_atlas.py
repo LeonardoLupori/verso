@@ -1,10 +1,18 @@
 """Tests for engine/atlas.py: voxel selection, sampling, slices and region lookup."""
 
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from fakes import fake_atlas
-from verso.engine.atlas import _sample_voxel_indices, boundary_mask, orientation_labels
+from verso.engine.atlas import (
+    AtlasVolume,
+    _sample_voxel_indices,
+    boundary_mask,
+    orientation_labels,
+)
 
 
 def test_orientation_labels_coronal_ap():
@@ -314,3 +322,44 @@ def test_voxel_to_mm_uses_the_atlas_resolution():
 
 def test_cut_center_is_the_middle_of_the_plane():
     np.testing.assert_allclose(_small_atlas().cut_center(_WIDE_PLANE), [2.5, 2.0, 1.5])
+
+
+def test_slice_reference_is_gray_and_opaque_only_inside_the_brain():
+    atlas = _small_atlas()
+    # A plane across the whole (LR, DV) face at AP voxel 2.
+    plane = [0.0, 1.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 3.0]
+
+    rgba = atlas.slice_reference_rgba(plane, 5, 3)
+
+    assert rgba.shape == (3, 5, 4) and rgba.dtype == np.uint8
+    assert (rgba[..., 0] == rgba[..., 1]).all() and (rgba[..., 1] == rgba[..., 2]).all()
+    labels, in_bounds = atlas.sample_labels(plane, 5, 3)
+    assert ((rgba[..., 3] == 255) == (in_bounds & (labels > 0))).all()
+    assert (rgba[..., 3] == 255).any() and (rgba[..., 3] == 0).any()
+    assert (atlas.slice_reference(plane, 5, 3) == rgba[..., :3]).all()
+
+
+def test_atlas_volume_is_built_from_the_brainglobe_atlas(monkeypatch):
+    """Loads the volumes, the resolution and one colour per structure (no download here)."""
+
+    class FakeBrainGlobeAtlas:
+        resolution = (25.0, 25.0, 25.0)
+        annotation = np.zeros((4, 3, 5), np.int32)
+        template = np.full((4, 3, 5), 510, np.uint16)
+        hemispheres = np.ones((4, 3, 5), np.uint8)
+
+        def __init__(self, name: str, check_latest: bool) -> None:
+            assert (name, check_latest) == ("some_atlas", False)
+            self.structures = {7: {"rgb_triplet": [10, 20, 30]}, 9: {}}
+
+    monkeypatch.setitem(
+        sys.modules, "brainglobe_atlasapi", SimpleNamespace(BrainGlobeAtlas=FakeBrainGlobeAtlas)
+    )
+
+    atlas = AtlasVolume("some_atlas")
+
+    assert (atlas.atlas_name, atlas.resolution_um) == ("some_atlas", 25.0)
+    assert atlas.shape == (4, 3, 5)
+    assert atlas._reference_scale == 0.5  # 510 maps to 255
+    assert (atlas._left_val, atlas._right_val) == (1, 2)
+    assert atlas._color_dict == {0: (0, 0, 0), 7: (10, 20, 30), 9: (128, 128, 128)}
