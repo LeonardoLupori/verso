@@ -17,10 +17,11 @@ from verso.gui.dialogs.new_project import NewProjectDialog
 from verso.gui.jobs import BackgroundJob, FunctionWorker
 
 
-def _dialog(tmp_path: Path) -> NewProjectDialog:
+def _dialog(qtbot, tmp_path: Path) -> NewProjectDialog:
     image = tmp_path / "a.tif"
     tifffile.imwrite(image, np.zeros((8, 8), dtype=np.uint8))
     dlg = NewProjectDialog()
+    qtbot.addWidget(dlg)
     dlg._name_edit.setText("p")
     dlg._location_edit.setText(str(tmp_path / "projects"))
     dlg._add_paths([str(image)])
@@ -42,7 +43,7 @@ def test_atlas_picker_offers_only_supported_atlases(qtbot, tmp_path, monkeypatch
         return Project(name="p", atlas=AtlasRef(name=kwargs["atlas_name"])), tmp_path / "p.json"
 
     monkeypatch.setattr(new_project, "create_project", create_project)
-    dlg = _dialog(tmp_path)
+    dlg = _dialog(qtbot, tmp_path)
     combo = dlg._atlas_combo
     assert not combo.isEditable()
     items = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
@@ -67,7 +68,7 @@ def test_new_project_is_created_off_the_ui_thread(qtbot, tmp_path, monkeypatch):
         return project, tmp_path / "p.json"
 
     monkeypatch.setattr(new_project, "create_project", slow_create_project)
-    dlg = _dialog(tmp_path)
+    dlg = _dialog(qtbot, tmp_path)
     seen = _signals(dlg)
 
     dlg._on_accept()  # returns at once; the creation runs in a worker
@@ -91,7 +92,7 @@ def test_failed_creation_explains_why_and_keeps_the_dialog_open(qtbot, tmp_path,
     shown: list[str] = []
     monkeypatch.setattr(new_project, "create_project", offline)
     monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: shown.append(title))
-    dlg = _dialog(tmp_path)
+    dlg = _dialog(qtbot, tmp_path)
     seen = _signals(dlg)
 
     dlg._on_accept()

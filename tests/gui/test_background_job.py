@@ -69,6 +69,33 @@ class _StoppableWorker(CancellableWorker):
         self._gate.wait(10)
 
 
+class _ReportingWorker(QObject):
+    """Sends ``progress`` (when given) and then ``error`` or ``done``, then waits for ``gate``."""
+
+    done = pyqtSignal(object)
+    error = pyqtSignal(object)
+    progress = pyqtSignal(int, int, str)
+
+    def __init__(
+        self, gate: threading.Event, *, progress: tuple | None = None, fails: bool = False
+    ) -> None:
+        super().__init__()
+        self._gate = gate
+        self._progress = progress
+        self._fails = fails
+        self.returned = False
+
+    def run(self) -> None:
+        if self._progress is not None:
+            self.progress.emit(*self._progress)
+        self._gate.wait(10)
+        if self._fails:
+            self.error.emit("it broke")
+        else:
+            self.done.emit("result")
+        self.returned = True
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _collect_qt_garbage():
     """Collect this module's leftover Qt wrappers before the next module runs.
@@ -141,6 +168,45 @@ def test_the_thread_ends_when_the_worker_raises(qtbot, run_job):
     assert calls == [("finished",)]
     assert not job.is_running()
     assert len(exceptions) == 1
+
+
+def test_a_workers_error_reaches_on_error_and_not_on_done(qtbot, run_job):
+    gate = threading.Event()
+    gate.set()
+    _job, calls = run_job(_ReportingWorker(gate, fails=True))
+
+    qtbot.waitUntil(lambda: ("finished",) in calls)
+
+    assert calls == [("error", "it broke"), ("finished",)]
+
+
+def test_a_workers_progress_drives_the_dialog(qtbot, run_job):
+    job, _calls = run_job(_ReportingWorker(threading.Event(), progress=(1, 3, "b.tif")))
+    dialog = job._progress
+    assert dialog.maximum() == 0  # a busy bar until the worker says how much there is
+
+    qtbot.waitUntil(lambda: dialog.maximum() == 3)
+
+    assert dialog.value() == 1
+    assert dialog.labelText() == "Working…\nb.tif"
+    assert dialog.isVisible()
+
+
+def test_stop_waits_for_the_worker_to_return(qtbot, run_job):
+    gate = threading.Event()
+    worker = _ReportingWorker(gate)
+    job, calls = run_job(worker, silent=True)
+    # stop() blocks this thread, so the worker is released from another one.
+    release = threading.Timer(0.05, gate.set)
+    release.start()
+
+    job.stop()
+
+    assert worker.returned
+    assert not job.is_running()
+    release.join()
+    qtbot.waitUntil(lambda: ("finished",) in calls)
+    assert calls == [("done", "result"), ("finished",)]
 
 
 # ----------------------------------------------------------------------

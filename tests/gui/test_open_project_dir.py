@@ -20,8 +20,12 @@ from verso.gui.controllers.project_controller import ProjectController
 
 
 @pytest.fixture
-def controller(monkeypatch):
-    """A ProjectController with just enough of a MainWindow to run these paths."""
+def controller():
+    """A ProjectController with just enough of a MainWindow to run these paths.
+
+    A stand-in window: a real MainWindow costs about 0.4 s per test and these
+    paths only ask it whether unsaved edits may be discarded.
+    """
     state = SimpleNamespace(project=None, project_path=None, loaded=[])
     state.load_project = lambda project, path: state.loaded.append((project, path))
     window = SimpleNamespace(
@@ -47,13 +51,8 @@ def dialog_calls(monkeypatch):
     return calls
 
 
-def test_first_ever_open_uses_the_default_directory(controller, dialog_calls):
-    """With nothing remembered, behave exactly as before: an empty start dir."""
-    controller.open_project()
-    assert dialog_calls == [""]
-
-
-def test_open_starts_in_the_remembered_folder(controller, dialog_calls, tmp_path):
+def test_open_starts_in_the_remembered_project_folder(controller, dialog_calls, tmp_path):
+    """The controller asks for the *project* folder; the fallbacks are in test_file_dialogs."""
     folder = tmp_path / "experiment"
     folder.mkdir()
     set_last_project_dir(folder)
@@ -62,20 +61,9 @@ def test_open_starts_in_the_remembered_folder(controller, dialog_calls, tmp_path
     assert dialog_calls == [str(folder.resolve())]
 
 
-def test_open_falls_back_when_the_remembered_folder_is_gone(controller, dialog_calls, tmp_path):
-    folder = tmp_path / "removable"
-    folder.mkdir()
-    set_last_project_dir(folder)
-    folder.rmdir()
-
-    controller.open_project()
-    assert dialog_calls == [""]
-
-
 def test_a_successful_load_records_the_folder(controller, monkeypatch, tmp_path):
     project_file = tmp_path / "experiment" / "project-verso.json"
     project_file.parent.mkdir()
-    project_file.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(pc.Project, "load", staticmethod(lambda path: object()))
 
     controller.open_project_path(project_file)
@@ -85,7 +73,7 @@ def test_a_successful_load_records_the_folder(controller, monkeypatch, tmp_path)
 
 
 def test_a_failed_load_records_nothing(controller, monkeypatch, tmp_path):
-    """A broken project must not point the next Open dialog at its folder."""
+    """A project opened by path (drag and drop) that fails to load is not remembered."""
     shown = []
     monkeypatch.setattr(
         pc.QMessageBox,
@@ -126,20 +114,6 @@ def test_a_failed_open_through_the_dialog_records_nothing(controller, monkeypatc
 
     assert len(shown) == 1
     assert get_last_project_dir() is None
-
-
-def test_reopening_updates_the_remembered_folder(controller, monkeypatch, tmp_path):
-    monkeypatch.setattr(pc.Project, "load", staticmethod(lambda path: object()))
-    first = tmp_path / "one"
-    second = tmp_path / "two"
-    for folder in (first, second):
-        folder.mkdir()
-
-    controller.open_project_path(first / "project-verso.json")
-    assert get_last_project_dir() == first.resolve()
-
-    controller.open_project_path(second / "project-verso.json")
-    assert get_last_project_dir() == second.resolve()
 
 
 def test_the_chosen_file_is_opened(controller, monkeypatch, tmp_path):

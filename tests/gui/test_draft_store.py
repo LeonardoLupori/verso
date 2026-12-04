@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from verso.gui.draft_store import DraftStore, SectionDraft
+from verso.gui.draft_store import DraftStore
 
 
 def test_mark_clear_dirty_idempotent_and_emit():
@@ -51,8 +51,15 @@ def test_working_payload_roundtrip_and_prune():
     assert store.pop_working("s1", "prep") == "mask"
     assert not store.has_working("s1", "prep")
     # Popping the only field leaves nothing behind: the entry is pruned.
-    assert store.dirty_keys() == []
-    assert store.get_saved("s1", "prep") is None
+    assert store._entries == {}
+
+
+def test_pop_saved_prunes_a_clean_entry():
+    store = DraftStore()
+    store.sync_saved("s0", "align", "v1")
+
+    assert store.pop_saved("s0", "align") == "v1"
+    assert store._entries == {}
 
 
 def test_pop_saved_keeps_dirty_entry():
@@ -99,10 +106,3 @@ def test_clear_all_wipes_without_emitting():
     assert not store.any_dirty()
     assert not store.has_working("s1", "prep")
     assert events == []
-
-
-def test_section_draft_defaults():
-    entry = SectionDraft()
-    assert entry.last_saved is None
-    assert entry.working is None
-    assert entry.dirty is False

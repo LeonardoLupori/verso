@@ -8,11 +8,26 @@ modified), so the flip is a display-time transform — the same rule
 from __future__ import annotations
 
 import numpy as np
+import pytest
+from PyQt6.QtCore import QThread
 from PyQt6.QtGui import QImage, QPixmap
 
 from fakes import make_section
 from verso.engine.model.project import Section
+from verso.gui.widgets import filmstrip
 from verso.gui.widgets.filmstrip import Filmstrip
+
+
+class _NeverStartedThread(QThread):
+    """Stands in for the thumbnail loader's thread: these tests set tiles by hand."""
+
+    def start(self, *_args) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _no_loader_thread(monkeypatch):
+    monkeypatch.setattr(filmstrip, "QThread", _NeverStartedThread)
 
 
 def _section(sid: str, flip_h: bool = False, flip_v: bool = False) -> Section:
@@ -41,7 +56,6 @@ def _strip(qtbot, sections: list[Section]) -> Filmstrip:
     strip = Filmstrip()
     qtbot.addWidget(strip)
     strip.populate(sections)
-    strip._cancel_loader()  # drop the background loader; we set tiles by hand
     return strip
 
 

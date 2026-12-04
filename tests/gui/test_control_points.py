@@ -16,17 +16,21 @@ def _spots(overlay: ControlPointOverlay) -> list:
 
 
 # ---------------------------------------------------------------------------
-# items() / z-ordering
+# items() / z-ordering on the canvas
 # ---------------------------------------------------------------------------
 
 
-def test_items_ordered_low_to_high_z():
-    overlay = ControlPointOverlay()
-    items = overlay.items()
-    assert items == (overlay.disp_item, overlay.disp_auto_item, overlay.cp_item)
-    zs = [it.zValue() for it in items]
-    assert zs == sorted(zs)  # lines < dots
-    assert zs == [15, 15, 20]
+def test_canvas_draws_points_over_their_lines_and_both_over_the_atlas_overlay():
+    from verso.gui.widgets.canvas import ImageCanvas
+
+    canvas = ImageCanvas()
+    overlay = canvas._cp_overlay
+    on_canvas = canvas.plot.items
+
+    assert all(item in on_canvas for item in overlay.items())
+    lines = (overlay.disp_item, overlay.disp_auto_item)
+    assert all(line.zValue() > canvas.overlay_item.zValue() for line in lines)
+    assert all(overlay.cp_item.zValue() > line.zValue() for line in lines)
 
 
 # ---------------------------------------------------------------------------

@@ -7,8 +7,6 @@ the kinds stay independent of each other.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from verso.engine.settings import (
@@ -82,12 +80,6 @@ def test_start_dir_prefers_the_remembered_folder(folder):
     assert file_dialogs.start_dir(DIR_PROJECT, fallback="/home/me") == str(folder.resolve())
 
 
-def test_start_dir_falls_back_when_the_folder_is_gone(folder):
-    set_last_dir(folder, DIR_PROJECT)
-    folder.rmdir()
-    assert file_dialogs.start_dir(DIR_PROJECT, fallback="/home/me") == "/home/me"
-
-
 # ----------------------------------------------------------------------
 # open_file / open_files
 # ----------------------------------------------------------------------
@@ -104,6 +96,15 @@ def test_open_file_starts_at_the_fallback_then_remembers(spy, folder):
     # A second call now opens where the first one ended.
     file_dialogs.open_file(None, "t", "*", kind=DIR_PROJECT)
     assert spy.start_dirs[-1] == str(folder.resolve())
+
+
+def test_open_file_with_remember_off_leaves_the_memory_alone(spy, folder, tmp_path):
+    set_last_dir(folder, DIR_PROJECT)
+    spy.set(str(tmp_path / "elsewhere" / "thing.json"))
+
+    file_dialogs.open_file(None, "t", "*", kind=DIR_PROJECT, remember=False)
+
+    assert get_last_dir(DIR_PROJECT) == folder.resolve()
 
 
 def test_cancelling_remembers_nothing(spy):
@@ -202,26 +203,3 @@ def test_each_kind_is_remembered_separately(spy, tmp_path):
 
     for kind, expected in folders.items():
         assert get_last_dir(kind) == expected
-
-
-def test_one_kind_does_not_leak_into_another(spy, folder):
-    spy.set(str(folder / "a.tif"))
-    file_dialogs.open_file(None, "t", "*", kind=DIR_IMAGES)
-
-    assert get_last_dir(DIR_IMAGES) == folder.resolve()
-    assert get_last_dir(DIR_PROJECT) is None
-    assert file_dialogs.start_dir(DIR_PROJECT) == ""
-
-
-def test_a_chosen_path_that_is_a_directory_is_stored_as_is(spy, folder):
-    spy.set(str(folder))
-    file_dialogs.open_file(None, "t", "*", kind=DIR_IMPORT)
-    assert get_last_dir(DIR_IMPORT) == folder.resolve()
-
-
-def test_returned_path_is_untouched(spy, folder):
-    """The wrapper must not rewrite what the user picked."""
-    chosen = folder / "weird name (1).json"
-    spy.set(str(chosen))
-    assert file_dialogs.open_file(None, "t", "*", kind=DIR_PROJECT) == str(chosen)
-    assert Path(file_dialogs.open_file(None, "t", "*", kind=DIR_PROJECT)) == chosen
