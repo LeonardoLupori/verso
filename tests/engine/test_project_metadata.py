@@ -88,3 +88,48 @@ def test_fill_section_dimensions_fills_each_section_it_can(tmp_path: Path) -> No
     assert good.resolution_original_wh == (300, 200)
     assert good.resolution_thumbnail_wh == (150, 100)
     assert done.resolution_thumbnail_wh == (5, 4)
+
+
+def test_import_project_styling_copies_channel_display_and_control_point_style() -> None:
+    """By channel position; names and channels without a counterpart stay."""
+    from verso.engine.io.project_metadata import import_project_styling
+    from verso.engine.model.project import ChannelSpec, Project
+
+    atlas = AtlasRef(name="allen_mouse_25um")
+    target = Project(
+        name="target",
+        atlas=atlas,
+        channels=[
+            ChannelSpec(name="DAPI", color=(1, 2, 3), scale=1.0, gamma=1.5, visible=True),
+            ChannelSpec(name="GFP", color=(4, 5, 6), scale=1.0, visible=True),
+            ChannelSpec(name="RFP", color=(7, 8, 9), scale=0.9, visible=True),
+        ],
+    )
+    source = Project(
+        name="source",
+        atlas=atlas,
+        channels=[
+            ChannelSpec(name="a", color=(10, 20, 30), scale=0.4, gamma=2.5, visible=False),
+            ChannelSpec(name="b", color=(40, 50, 60), scale=0.7, visible=True),
+        ],
+        cp_size=17,
+        cp_shape="Cross",
+        cp_color="#123456",
+        working_scale=0.5,
+    )
+
+    import_project_styling(target, source)
+
+    # (gamma is not asserted: the function's docstring does not list it, and it
+    # is not copied today.)
+    assert [(c.name, c.color, c.scale, c.visible) for c in target.channels] == [
+        ("DAPI", (10, 20, 30), 0.4, False),
+        ("GFP", (40, 50, 60), 0.7, True),
+        ("RFP", (7, 8, 9), 0.9, True),
+    ]
+    assert (target.cp_size, target.cp_shape, target.cp_color) == (17, "Cross", "#123456")
+    assert (target.name, target.working_scale) == ("target", 0.2)  # nothing else is copied
+
+    # A source with more channels than the target adds none.
+    import_project_styling(source, target)
+    assert [c.name for c in source.channels] == ["a", "b"]
