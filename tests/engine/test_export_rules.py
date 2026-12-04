@@ -20,6 +20,7 @@ from verso.engine.export_rules import (
     Step,
     check_sections,
     make_export_dir,
+    rules_summary,
     run_per_section,
     section_verdict,
     write_export_info,
@@ -80,6 +81,15 @@ def test_rules_round_trip_through_the_project_file():
 
     project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), export_rules=rules)
     assert Project.from_dict(json.loads(json.dumps(project.to_dict()))).export_rules == rules
+
+
+def test_rules_summary_lists_only_the_steps_the_export_uses():
+    rules = ExportRules(no_control_points="alignment_only")
+    assert (
+        rules_summary(rules, {Step.ALIGNMENT, Step.CONTROL_POINTS})
+        == "no saved alignment → stop · no warp control points → alignment only"
+    )
+    assert rules_summary(rules, _ALL).endswith(" · no slice mask → stop")
 
 
 # --- section_verdict ---------------------------------------------------------
@@ -150,6 +160,26 @@ def test_check_sections_raises_with_sections_grouped_by_missing_step(mask_file):
     assert "Change the export rules" in message
 
 
+def test_export_stopped_counts_each_reason_and_lists_each_section_once(mask_file):
+    edited = _section("edited", cps=False, mask_path=mask_file)
+    edited.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
+    sections = [
+        _section("guess", saved=False),
+        edited,  # stops twice: unsaved edits and no control points
+        _section("no_cps", cps=False, mask_path=mask_file),
+    ]
+    with pytest.raises(ExportStopped) as info:
+        check_sections(sections, ExportRules(), _ALL)
+
+    stopped = info.value
+    assert stopped.counts().splitlines() == [
+        "1 section(s) have unsaved alignment edits.",
+        "1 section(s) have no saved alignment.",
+        "2 section(s) have no warp control points.",
+    ]
+    assert [s.id for s in stopped.sections] == ["edited", "guess", "no_cps"]
+
+
 def test_check_sections_reports_unsaved_plane_edits(mask_file):
     edited = _section("edited", mask_path=mask_file)
     edited.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
@@ -170,6 +200,11 @@ def test_check_sections_applies_fallbacks_and_keeps_order():
     assert [s.id for s in plan.skipped] == ["guess"]
     assert [s.id for s in plan.fallbacks[Step.CONTROL_POINTS]] == ["b"]
     assert [s.id for s in plan.fallbacks[Step.MASK]] == ["b", "a"]
+    assert plan.fallback_notes() == [
+        "1 section(s) with no saved alignment: skip",
+        "1 section(s) with no warp control points: alignment only",
+        "2 section(s) with no slice mask: whole image",
+    ]
 
 
 def test_mask_is_checked_on_disk(mask_file):

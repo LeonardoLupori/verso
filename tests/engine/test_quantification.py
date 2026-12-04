@@ -7,6 +7,8 @@ without downloading an atlas.
 
 from __future__ import annotations
 
+import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +22,7 @@ from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io.annotation_io import save_annotations
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
-from verso.engine.model.annotation import AnnotationPoint, PointSeries
+from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
 from verso.engine.model.project import AtlasRef, ChannelSpec, Preprocessing, Project, Section
 from verso.engine.preprocessing import save_mask
 from verso.engine.quantification import (
@@ -98,14 +100,15 @@ def _make_project(
     n_sections: int = 2,
     with_mask: bool = True,
     with_cps: bool = True,
-    n_channels: int = 2,
-    full_wh: tuple[int, int] = (16, 12),
-    work_wh: tuple[int, int] = (8, 6),
-    seed: int = 0,
 ) -> tuple[Project, Path, AtlasVolume]:
-    rng = np.random.default_rng(seed)
-    full_w, full_h = full_wh
-    work_w, work_h = work_wh
+    """Sections of 16 x 12 px (working 8 x 6), two channels of seeded noise.
+
+    With a mask, the slice mask keeps on-disk columns 0-9 (120 of 192 px).
+    """
+    rng = np.random.default_rng(0)
+    n_channels = 2
+    full_w, full_h = 16, 12
+    work_w, work_h = 8, 6
     hi = tmp_path / "hiRes"
     masks = tmp_path / "masks"
     hi.mkdir(exist_ok=True)
@@ -156,7 +159,7 @@ def _make_project(
 # ---------------------------------------------------------------------------
 
 
-def test_accumulator_exact_mean_and_tot():
+def test_accumulator_exact_counts_and_totals():
     labels = np.array([[1, 1, 2], [2, 0, 2]], dtype=np.int32)
     scope = np.array([[1, 1, 1], [1, 0, 1]], dtype=bool)  # excludes the (1,1)=0 pixel
     raw = np.zeros((2, 3, 1), dtype=np.uint16)
@@ -198,24 +201,19 @@ def test_accumulator_hemisphere_split():
     # Each region splits into a left (hemi 1) and right (hemi 2) bucket.
     assert acc.counts == {(1, 1): 1, (1, 2): 1, (2, 1): 1, (2, 2): 1}
     tot = acc.totals_as_lists()
-    assert tot[(1, 1)] == [10.0]
-    assert tot[(1, 2)] == [20.0]
-    # Splitting conserves totals: the two hemispheres of region 1 sum to the whole.
-    unsplit = IntensityAccumulator(1)
-    unsplit.add(labels, scope, raw)
-    assert tot[(1, 1)][0] + tot[(1, 2)][0] == unsplit.totals_as_lists()[(1, None)][0]
+    assert tot == {(1, 1): [10.0], (1, 2): [20.0], (2, 1): [30.0], (2, 2): [40.0]}
 
 
 def test_match_to_raw_resizes_labels_nearest():
     labels = np.array([[1, 2], [3, 4]], dtype=np.int32)
-    scope = np.ones((2, 2), dtype=bool)
+    scope = np.array([[True, False], [False, True]])
     hemi = np.array([[1, 1], [2, 2]], dtype=np.uint8)
     lab2, sc2, hemi2 = match_to_raw(labels, scope, (4, 4), hemi)
-    assert lab2.shape == (4, 4)
-    assert sc2.shape == (4, 4)
-    assert hemi2.shape == (4, 4)
-    assert set(np.unique(lab2)).issubset({1, 2, 3, 4})  # nearest, no interpolation
-    assert set(np.unique(hemi2)).issubset({1, 2})
+    # Nearest: every source pixel becomes a 2 x 2 block, no value is blended.
+    block = np.ones((2, 2), dtype=int)
+    np.testing.assert_array_equal(lab2, np.kron(labels, block))
+    np.testing.assert_array_equal(sc2, np.kron(scope, block).astype(bool))
+    np.testing.assert_array_equal(hemi2, np.kron(hemi, block))
     # hemi stays None when not splitting
     _, _, none_hemi = match_to_raw(labels, scope, (4, 4), None)
     assert none_hemi is None
@@ -240,18 +238,13 @@ def _agg(members_mid, members_coarse) -> RegionAggregator:
 
 
 def test_representative_is_nearest_ancestor():
-    agg = _agg([385], [315])
+    # VISp1's ancestors grey (8), Isocortex (315) and VISp (385) are all members:
+    # the nearest one wins, not the first on the path from the root.
+    agg = _agg([8, 315, 385], [8, 315])
     assert agg.representative("mid", 33385) == 385  # VISp1 -> VISp
     assert agg.representative("coarse", 33385) == 315  # VISp1 -> Isocortex
     assert agg.representative("mid", 385) == 385  # self is a member
-
-
-def test_representative_order_independent():
-    a1 = _agg([385, 315, 8], [315])
-    a2 = _agg([8, 315, 385], [315])  # shuffled
-    # nearest member ancestor of VISp1 among {8,315,385} is 385 regardless of order
-    assert a1.representative("mid", 33385) == 385
-    assert a2.representative("mid", 33385) == 385
+    assert agg.representative("coarse", 315) == 315
 
 
 def test_representative_unassigned_and_fiber_tracts():
@@ -313,7 +306,9 @@ def test_region_map_scope_from_mask(tmp_path):
     assert labels.shape == (full_h, full_w)
     assert scope.shape == (full_h, full_w)
     assert hemi is None  # not requested
-    assert 0 < scope.sum() < scope.size  # mask restricts but doesn't erase
+    # The working mask keeps columns 0-4 of 8: on-disk columns 0-9 of 16.
+    assert scope[:, :10].all()
+    assert not scope[:, 10:].any()
 
 
 def test_region_map_wholeframe_when_no_mask(tmp_path):
@@ -337,8 +332,8 @@ def test_region_map_hemisphere_aligned_with_labels(tmp_path):
     # and region 20 the high-LR half (raw value 1); assert the per-pixel maps agree
     # where the region is annotated. (These are brainglobe's raw asr values, before
     # the user-facing l/r conversion in hemisphere_label.)
-    assert set(np.unique(hemi[labels == 10])).issubset({2})
-    assert set(np.unique(hemi[labels == 20])).issubset({1})
+    assert set(np.unique(hemi[labels == 10])) == {2}
+    assert set(np.unique(hemi[labels == 20])) == {1}
 
 
 # ---------------------------------------------------------------------------
@@ -346,41 +341,164 @@ def test_region_map_hemisphere_aligned_with_labels(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_quantify_intensity_invariants(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path)
-    result = quantify_intensity(project, project_dir=pdir, atlas=atlas)
-    rows = result["regions"]
-    assert rows
+# Rules that let a section without control points or slice mask through.
+_NO_WARP_NO_MASK = ExportRules(no_mask="whole_image", no_control_points="alignment_only")
 
-    # Independently recompute the pooled scope totals from the same building blocks.
-    from verso.engine.io.image_io import load_full_res_raw
-    from verso.engine.registration import VersoRegistration
 
-    reg = VersoRegistration.from_project(project)
-    total_px = 0
-    total_c0 = 0.0
-    for s in project.sections:
-        _labels, scope, _hemi = region_map(reg, atlas, s)
-        raw = load_full_res_raw(s.original_path)
-        total_px += int(scope.sum())
-        total_c0 += float(raw[..., 0][scope].sum())
+def _known_project(
+    tmp_path: Path,
+    *,
+    flip_horizontal: bool = False,
+    flip_vertical: bool = False,
+    with_mask: bool = False,
+) -> tuple[Project, Path, AtlasVolume]:
+    """One aligned, un-warped section whose numbers can be worked out by hand.
 
-    assert sum(r["n_pixels"] for r in rows) == total_px
-    assert sum(r["tot_ch_C0"] for r in rows) == pytest.approx(total_c0)
-    # mean == tot / n per row
-    for r in rows:
-        assert r["mean_ch_C0"] == pytest.approx(r["tot_ch_C0"] / r["n_pixels"])
-    # columns present for both channels
-    assert {"mean_ch_C0", "tot_ch_C0", "mean_ch_C1", "tot_ch_C1"} <= set(rows[0])
+    The 16 x 12 image is anchored to a full coronal plane (``u = +LR``), so
+    on-disk rows 1-10 split into region 10 (columns 0-7) and region 20 (columns
+    8-15), 80 px each; rows 0 and 11 are background (region 0). Channel ``C0``
+    is 1000 on the on-disk left half and 0 on the right, ``C1`` is 10 on the
+    left half and 20 on the right. ``with_mask`` adds a slice mask over the
+    on-disk left half. ``original_path`` is relative to the project folder.
+    """
+    full_w, full_h = 16, 12
+    work_w, work_h = 8, 6
+    arr = np.zeros((2, full_h, full_w), dtype=np.uint16)  # (C, H, W)
+    arr[0, :, : full_w // 2] = 1000
+    arr[1, :, : full_w // 2] = 10
+    arr[1, :, full_w // 2 :] = 20
+    tifffile.imwrite(str(tmp_path / "s1.tif"), arr)
+    mask_path = None
+    if with_mask:
+        mask = np.zeros((work_h, work_w), dtype=bool)
+        mask[:, : work_w // 2] = True
+        mask_path = tmp_path / "masks" / "s1-slice-mask.png"
+        save_mask(mask, mask_path)
+    section = Section(
+        id="s1",
+        slice_index=1,
+        original_path="s1.tif",
+        thumbnail_path="thumbnails/s1-thumb.ome.tif",
+        resolution_original_wh=(full_w, full_h),
+        resolution_thumbnail_wh=(work_w, work_h),
+        preprocessing=Preprocessing(
+            flip_horizontal=flip_horizontal,
+            flip_vertical=flip_vertical,
+            slice_mask_path=str(mask_path) if mask_path else None,
+        ),
+        alignment=Alignment.from_plane(_anchoring(3.0)),
+        warp=WarpState(control_points=[]),
+    )
+    project = Project(
+        name="t",
+        atlas=AtlasRef(name="allen_mouse_25um", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
+        sections=[section],
+        channels=[ChannelSpec(name="C0"), ChannelSpec(name="C1")],
+        working_scale=work_w / full_w,
+    )
+    return project, tmp_path, _fake_atlas()
+
+
+def _by_region(rows: list[dict]) -> dict:
+    assert len({r["region_id"] for r in rows}) == len(rows)  # one row per region
+    return {r["region_id"]: r for r in rows}
+
+
+def test_quantify_intensity_known_values_per_region_and_channel(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path)
+    rows = _by_region(
+        quantify_intensity(project, project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)[
+            "regions"
+        ]
+    )
+    assert set(rows) == {0, 10, 20}
+    assert rows[10] == {
+        "region_id": 10,
+        "acronym": "L",
+        "name": "left region",
+        "n_pixels": 80,
+        "mean_ch_C0": 1000.0,
+        "tot_ch_C0": 80000.0,
+        "mean_ch_C1": 10.0,
+        "tot_ch_C1": 800.0,
+    }
+    assert rows[20] == {
+        "region_id": 20,
+        "acronym": "R",
+        "name": "right region",
+        "n_pixels": 80,
+        "mean_ch_C0": 0.0,
+        "tot_ch_C0": 0.0,
+        "mean_ch_C1": 20.0,
+        "tot_ch_C1": 1600.0,
+    }
+    # The two background rows span both halves: 16 px of each.
+    assert rows[0]["n_pixels"] == 32
+    assert rows[0]["mean_ch_C1"] == 15.0
+
+
+def test_quantify_reads_a_project_file(tmp_path):
+    """The scripting entry: a path to the project JSON, images relative to it."""
+    project, pdir, atlas = _known_project(tmp_path)
+    project.export_rules = _NO_WARP_NO_MASK
+    path = pdir / "project-verso.json"
+    project.save(path)
+
+    rows = _by_region(quantify_intensity(str(path), atlas=atlas)["regions"])
+
+    assert {rid: (r["n_pixels"], r["mean_ch_C1"]) for rid, r in rows.items()} == {
+        0: (32, 15.0),
+        10: (80, 10.0),
+        20: (80, 20.0),
+    }
+
+
+@pytest.mark.parametrize(
+    ("flip_horizontal", "region_in_mask"),
+    # The mask covers the on-disk left half. Unflipped that half is displayed
+    # on the left, over region 10; flipped it is displayed on the right, over 20.
+    [(False, 10), (True, 20)],
+)
+def test_slice_mask_stays_on_the_image_when_the_section_is_flipped(
+    tmp_path, flip_horizontal, region_in_mask
+):
+    project, pdir, atlas = _known_project(tmp_path, flip_horizontal=flip_horizontal, with_mask=True)
+    rows = _by_region(
+        quantify_intensity(
+            project,
+            project_dir=pdir,
+            atlas=atlas,
+            rules=ExportRules(no_control_points="alignment_only"),
+        )["regions"]
+    )
+    assert set(rows) == {0, region_in_mask}
+    assert rows[region_in_mask]["n_pixels"] == 80
+    # Every pixel in the mask is from the on-disk left half: C0 = 1000, C1 = 10.
+    assert rows[region_in_mask]["mean_ch_C0"] == 1000.0
+    assert rows[region_in_mask]["mean_ch_C1"] == 10.0
+    assert rows[0]["n_pixels"] == 16
 
 
 def test_quantify_intensity_writes_csv(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path)
+    project, pdir, atlas = _known_project(tmp_path)
     out = tmp_path / "exports"
-    quantify_intensity(project, project_dir=pdir, atlas=atlas, options=QuantifyOptions(out_dir=out))
-    folders = list(out.glob("quantification_*"))
-    assert len(folders) == 1
-    assert (folders[0] / "intensity.csv").exists()
+    quantify_intensity(
+        project,
+        project_dir=pdir,
+        atlas=atlas,
+        options=QuantifyOptions(out_dir=out),
+        rules=_NO_WARP_NO_MASK,
+    )
+    (folder,) = out.iterdir()
+    assert folder.name.startswith("quantification_")
+    assert sorted(p.name for p in folder.iterdir()) == ["export_info.json", "intensity.csv"]
+    with open(folder / "intensity.csv", newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [(r["region_id"], r["acronym"], r["n_pixels"], r["mean_ch_C1"]) for r in rows] == [
+        ("0", "background", "32", "15.0"),
+        ("10", "L", "80", "10.0"),
+        ("20", "R", "80", "20.0"),
+    ]
 
 
 def test_quantify_reports_progress_per_section(tmp_path):
@@ -413,30 +531,75 @@ def test_per_slice_sums_match_pooled(tmp_path):
     )
     assert set(per) == {"s1", "s2"}  # slugified image stems
 
-    pooled_px = {r["region_id"]: r["n_pixels"] for r in pooled}
+    def px_and_tot(rows):
+        return {r["region_id"]: (r["n_pixels"], r["tot_ch_C0"], r["tot_ch_C1"]) for r in rows}
+
     summed: dict = {}
     for sub in per.values():
-        for r in sub["regions"]:
-            summed[r["region_id"]] = summed.get(r["region_id"], 0) + r["n_pixels"]
-    assert summed == pooled_px
+        for rid, values in px_and_tot(sub["regions"]).items():
+            previous = summed.get(rid, (0, 0.0, 0.0))
+            summed[rid] = tuple(a + b for a, b in zip(previous, values, strict=True))
+    assert summed == px_and_tot(pooled)
 
 
 def test_intensity_channel_selection(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path)
-    rows = quantify_intensity(
-        project, project_dir=pdir, atlas=atlas, options=QuantifyOptions(channels=["C1"])
-    )["regions"]
-    assert "mean_ch_C1" in rows[0]
-    assert "mean_ch_C0" not in rows[0]
+    project, pdir, atlas = _known_project(tmp_path)
+    rows = _by_region(
+        quantify_intensity(
+            project,
+            project_dir=pdir,
+            atlas=atlas,
+            options=QuantifyOptions(channels=["C1"]),
+            rules=_NO_WARP_NO_MASK,
+        )["regions"]
+    )
+    assert "mean_ch_C0" not in rows[10] and "tot_ch_C0" not in rows[10]
+    # The C1 columns hold channel 1's pixels (10 left, 20 right), not channel 0's.
+    assert (rows[10]["mean_ch_C1"], rows[10]["tot_ch_C1"]) == (10.0, 800.0)
+    assert (rows[20]["mean_ch_C1"], rows[20]["tot_ch_C1"]) == (20.0, 1600.0)
+
+
+def test_unknown_channel_is_an_error(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path)
+    with pytest.raises(QuantificationError, match=r"Unknown channel 'GFP'.*\['C0', 'C1'\]"):
+        quantify_intensity(
+            project,
+            project_dir=pdir,
+            atlas=atlas,
+            options=QuantifyOptions(channels=["GFP"]),
+            rules=_NO_WARP_NO_MASK,
+        )
+
+
+def test_unknown_aggregate_level_is_rejected():
+    with pytest.raises(ValueError, match="aggregate must be a subset"):
+        QuantifyOptions(aggregate=("fine",))
 
 
 def test_intensity_aggregate_levels(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path)
+    """Regions regroup to the bundled Allen sets: L -> VISp -> Isocortex, R -> fiber tracts."""
+    project, pdir, atlas = _known_project(tmp_path)
     res = quantify_intensity(
-        project, project_dir=pdir, atlas=atlas, options=QuantifyOptions(aggregate=("mid", "coarse"))
+        project,
+        project_dir=pdir,
+        atlas=atlas,
+        options=QuantifyOptions(aggregate=("mid", "coarse")),
+        rules=_NO_WARP_NO_MASK,
     )
-    assert "regions_mid" in res
-    assert "regions_coarse" in res
+
+    def summary(rows):
+        return [(r["region_id"], r["acronym"], r["n_pixels"], r["mean_ch_C1"]) for r in rows]
+
+    assert summary(res["regions_mid"]) == [
+        (385, "VISp", 80, 10.0),
+        (1009, "fiber tracts", 80, 20.0),
+        ("", "unassigned", 32, 15.0),
+    ]
+    assert summary(res["regions_coarse"]) == [
+        (315, "Isocortex", 80, 10.0),
+        (1009, "fiber tracts", 80, 20.0),
+        ("", "unassigned", 32, 15.0),
+    ]
 
 
 def test_grouping_refused_without_allen_terminology_before_loading_the_atlas(
@@ -490,47 +653,7 @@ def test_intensity_hemisphere_split_conserves_and_labels(tmp_path):
     assert hemis[20] == {"r"}
     # Out-of-atlas pixels (region 0, edge pixels whose voxel is out of bounds) have
     # no defined hemisphere and pool into the "none" bucket — nothing is dropped.
-    if 0 in hemis:
-        assert hemis[0] == {"none"}
-
-
-def _bright_left_project(
-    tmp_path: Path, *, flip_horizontal: bool = False, flip_vertical: bool = False
-) -> tuple[Project, Path, AtlasVolume]:
-    """One aligned section whose on-disk image is bright on the LEFT half.
-
-    The section is anchored to a full-LR coronal plane (``u = +LR``), so an on-disk
-    column maps monotonically across the atlas LR axis. Used to check which
-    hemisphere the bright side is quantified into under each flip combination.
-    """
-    atlas = _fake_atlas()
-    full_w, full_h = 16, 12
-    work_w, work_h = 8, 6
-    hi = tmp_path / "hiRes"
-    hi.mkdir(exist_ok=True)
-    orig = hi / "s1.tif"
-    arr = np.zeros((1, full_h, full_w), dtype=np.uint16)  # (C, H, W)
-    arr[0, :, : full_w // 2] = 1000  # bright on the on-disk LEFT half
-    tifffile.imwrite(str(orig), arr)
-    section = Section(
-        id="s1",
-        slice_index=1,
-        original_path=str(orig),
-        thumbnail_path=str(tmp_path / "thumbnails" / "s1-thumb.ome.tif"),
-        resolution_original_wh=(full_w, full_h),
-        resolution_thumbnail_wh=(work_w, work_h),
-        preprocessing=Preprocessing(flip_horizontal=flip_horizontal, flip_vertical=flip_vertical),
-        alignment=Alignment.from_plane(_anchoring(3.0)),
-        warp=WarpState(control_points=[]),
-    )
-    project = Project(
-        name="t",
-        atlas=AtlasRef(name="fake", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
-        sections=[section],
-        channels=[ChannelSpec(name="C0")],
-        working_scale=work_w / full_w,
-    )
-    return project, tmp_path, atlas
+    assert hemis[0] == {"none"}
 
 
 @pytest.mark.parametrize(
@@ -551,7 +674,8 @@ def _bright_left_project(
 def test_hemisphere_follows_display_convention_under_flips(
     tmp_path, flip_horizontal, flip_vertical, expected
 ):
-    project, pdir, atlas = _bright_left_project(
+    # C0 is bright on the on-disk LEFT half; see _known_project.
+    project, pdir, atlas = _known_project(
         tmp_path, flip_horizontal=flip_horizontal, flip_vertical=flip_vertical
     )
     rows = quantify_intensity(
@@ -559,7 +683,7 @@ def test_hemisphere_follows_display_convention_under_flips(
         project_dir=pdir,
         atlas=atlas,
         options=QuantifyOptions(split_hemispheres=True),
-        rules=ExportRules(no_mask="whole_image", no_control_points="alignment_only"),
+        rules=_NO_WARP_NO_MASK,
     )["regions"]
     tot_by_hemi: dict[str, float] = {}
     for r in rows:
@@ -574,22 +698,35 @@ def test_hemisphere_follows_display_convention_under_flips(
 # ---------------------------------------------------------------------------
 
 
-def test_quantify_area_scope_subset(tmp_path):
-    from verso.engine.model.annotation import AreaAnnotation
+def test_quantify_area_is_the_area_inside_the_slice_mask(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path, with_mask=True)
+    # Working-resolution area: rows 1-2, columns 2-5. At full resolution that is
+    # rows 2-5, columns 4-11, of which the slice mask keeps columns 4-7 (16 px,
+    # all in region 10, where C0 = 1000 and C1 = 10).
+    amask = np.zeros((6, 8), dtype=bool)
+    amask[1:3, 2:6] = True
+    save_annotations(pdir, [AreaAnnotation(title="inj", masks={"S1.TIF": amask})])
 
-    project, pdir, atlas = _make_project(tmp_path)
-    work_w, work_h = project.sections[0].resolution_thumbnail_wh
-    # An area mask covering a small corner on the first section only.
-    amask = np.zeros((work_h, work_w), dtype=bool)
-    amask[:2, :2] = True
-    area = AreaAnnotation(title="inj", masks={Path(project.sections[0].original_path).name: amask})
-    save_annotations(pdir, [area])
+    rows = quantify_area(
+        project,
+        "inj",
+        project_dir=pdir,
+        atlas=atlas,
+        rules=ExportRules(no_control_points="alignment_only"),
+    )["regions"]
 
-    intensity = quantify_intensity(project, project_dir=pdir, atlas=atlas)["regions"]
-    area_rows = quantify_area(project, "inj", project_dir=pdir, atlas=atlas)["regions"]
-    assert area_rows
-    # Area scope is a subset of the slice scope, so total area pixels <= intensity pixels.
-    assert sum(r["n_pixels"] for r in area_rows) < sum(r["n_pixels"] for r in intensity)
+    assert [(r["region_id"], r["n_pixels"]) for r in rows] == [(10, 16)]
+    assert rows[0]["tot_ch_C0"] == 16000.0
+    assert rows[0]["mean_ch_C1"] == 10.0
+
+
+def test_unknown_annotation_is_an_error(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path)
+    save_annotations(pdir, [AreaAnnotation(title="inj"), PointSeries(title="cells")])
+    with pytest.raises(QuantificationError, match=r"No area annotation named 'cells'.*\['inj'\]"):
+        quantify_area(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
+    with pytest.raises(QuantificationError, match=r"No points annotation named 'inj'.*\['cells'\]"):
+        quantify_dots(project, "inj", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
 
 
 # ---------------------------------------------------------------------------
@@ -690,74 +827,70 @@ def _add_points(pdir: Path, section: Section, xy: list[tuple[float, float]]) -> 
     save_annotations(pdir, [series])
 
 
-def test_quantify_dots_table_and_counts(tmp_path):
+def test_quantify_dots_keeps_only_dots_inside_the_slice_mask(tmp_path):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1)
     s = project.sections[0]
-    full_w, full_h = s.resolution_original_wh
-    # Points inside the (left-half) slice mask and one clearly outside it (right edge).
-    inside = [(1.0, 1.0), (2.0, 3.0), (3.0, 4.0)]
-    outside = [(full_w - 1.0, full_h - 1.0)]
-    _add_points(pdir, s, inside + outside)
+    # Three dots inside the slice mask (on-disk columns 0-9), one outside it, and
+    # three outside the image (left of it, below it, and on a row inside but far right).
+    outside_image = [(-3.0, 2.0), (2.0, 40.0), (100.0, 5.0)]
+    _add_points(pdir, s, [(1.0, 1.0), (2.0, 3.0), (3.0, 4.0), (15.0, 11.0), *outside_image])
 
     res = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas)
-    per_dot = res["dots"]
-    # The outside-mask dot is dropped (RULE); the inside ones are kept.
-    assert len(per_dot) == len(inside)
-    for row in per_dot:
-        assert {"x", "y", "image", "x_ccf", "y_ccf", "z_ccf", "region_id", "acronym"} <= set(row)
 
-    regions = res["regions"]
-    assert sum(r["n_dots"] for r in regions) == len(inside)
-    for r in regions:
-        if r["n_pixels"]:
-            assert r["dots_density"] == pytest.approx(r["n_dots"] / r["n_pixels"])
+    # The outside-mask dot is dropped (RULE); the others are kept, all in region 10.
+    assert [(r["x"], r["y"], r["image"], r["region_id"], r["acronym"]) for r in res["dots"]] == [
+        (1.0, 1.0, "s1.tif", 10, "L"),
+        (2.0, 3.0, "s1.tif", 10, "L"),
+        (3.0, 4.0, "s1.tif", 10, "L"),
+    ]
+    regions = _by_region(res["regions"])
+    assert {rid: r["n_dots"] for rid, r in regions.items()} == {0: 0, 10: 3, 20: 0}
+    # The pixel footprint is the slice mask: 10 columns x 12 rows.
+    assert sum(r["n_pixels"] for r in regions.values()) == 120
 
 
-def test_quantify_dots_intensity_circle(tmp_path):
+@pytest.mark.parametrize(
+    ("diameter", "rows", "cols"),
+    [
+        (1.0, slice(2, 3), slice(5, 6)),  # the single pixel under the dot
+        (3.0, slice(1, 4), slice(4, 7)),  # radius 1.5: the 3 x 3 block around it
+    ],
+)
+def test_quantify_dots_intensity_is_the_mean_of_the_disk(tmp_path, diameter, rows, cols):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1)
     s = project.sections[0]
-    _add_points(pdir, s, [(2.0, 2.0)])
+    _add_points(pdir, s, [(5.0, 2.0)])  # x = 5, y = 2: not symmetric
     res = quantify_dots(
         project,
         "cells",
-        intensity_channels=["C0"],
-        dot_diameter_px=1.0,
+        intensity_channels=["C1"],
+        dot_diameter_px=diameter,
         project_dir=pdir,
         atlas=atlas,
     )
-    row = res["dots"][0]
-    col = channel_column("mean_intensity", "C0")
-    assert col in row
-    # diameter 1 -> the single pixel under the dot
-    from verso.engine.io.image_io import load_full_res_raw
-
-    raw = load_full_res_raw(s.original_path)
-    assert row[col] == pytest.approx(float(raw[2, 2, 0]))
+    (row,) = res["dots"]
+    on_disk = tifffile.imread(s.original_path)  # (C, H, W), raw values
+    assert row["mean_intensity_ch_C1"] == pytest.approx(on_disk[1, rows, cols].mean())
+    assert "mean_intensity_ch_C0" not in row
 
 
-def test_dots_ccf_axis_order(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path, n_sections=1)
-    s = project.sections[0]
-    _add_points(pdir, s, [(4.0, 4.0)])
-    from verso.engine.registration import VersoRegistration
-
-    reg = VersoRegistration.from_project(project)
-    reg._atlas_volume = atlas
-    ccf = reg.coord_image_to_atlas(s.id, np.array([[4.0, 4.0]]), space="full", units="um")[0]
-    row = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas)["dots"][0]
-    assert row["x_ccf"] == pytest.approx(ccf[1])  # AP
-    assert row["y_ccf"] == pytest.approx(ccf[2])  # DV
-    assert row["z_ccf"] == pytest.approx(ccf[0])  # LR
+def test_dots_ccf_is_ap_dv_lr_in_microns(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path)
+    # A quarter of the way across (LR) and half-way down (DV) a full coronal
+    # plane of the 8-voxel, 25 um atlas (200 um per axis), at AP voxel 3.
+    _add_points(pdir, project.sections[0], [(4.0, 6.0)])
+    (row,) = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)[
+        "dots"
+    ]
+    assert row["x_ccf"] == pytest.approx(75.0)  # AP: 3 voxels
+    assert row["y_ccf"] == pytest.approx(100.0)  # DV: half of 200 um
+    assert row["z_ccf"] == pytest.approx(50.0)  # LR: a quarter of 200 um
 
 
 def test_quantify_dots_hemisphere_split(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path, n_sections=1, with_mask=False)
-    s = project.sections[0]
-    full_w, full_h = s.resolution_original_wh
-    # One dot in the left half (region 10 / hemi l), one in the right (region 20 / r).
-    left = (2.0, full_h / 2)
-    right = (full_w - 2.0, full_h / 2)
-    _add_points(pdir, s, [left, right])
+    project, pdir, atlas = _known_project(tmp_path)
+    # One dot on the displayed left (region 10), one on the right (region 20).
+    _add_points(pdir, project.sections[0], [(4.0, 6.0), (13.0, 9.0)])
 
     res = quantify_dots(
         project,
@@ -765,34 +898,98 @@ def test_quantify_dots_hemisphere_split(tmp_path):
         project_dir=pdir,
         atlas=atlas,
         options=QuantifyOptions(split_hemispheres=True),
-        rules=ExportRules(no_mask="whole_image"),
+        rules=_NO_WARP_NO_MASK,
     )
-    per_dot = res["dots"]
-    assert len(per_dot) == 2
-    assert {r["hemisphere"] for r in per_dot} == {"l", "r"}
 
-    # Per-region table splits by hemisphere; density denominator is per-hemisphere,
-    # so every bucket that has a dot also has a pixel footprint (never zero-div).
-    regions = res["regions"]
-    assert all(r["hemisphere"] in {"l", "r", "none"} for r in regions)
-    for r in regions:
-        if r["n_dots"]:
-            assert r["n_pixels"] > 0
-            assert r["dots_density"] == pytest.approx(r["n_dots"] / r["n_pixels"])
-    assert sum(r["n_dots"] for r in regions) == 2
+    assert [(r["x"], r["region_id"], r["hemisphere"]) for r in res["dots"]] == [
+        (4.0, 10, "l"),
+        (13.0, 20, "r"),
+    ]
+    # The per-region table splits by hemisphere, and the density denominator is
+    # the footprint of that hemisphere's bucket (80 px each).
+    with_dots = [
+        (r["region_id"], r["hemisphere"], r["n_pixels"], r["n_dots"], r["dots_density"])
+        for r in res["regions"]
+        if r["n_dots"]
+    ]
+    assert with_dots == [(10, "l", 80, 1, 1 / 80), (20, "r", 80, 1, 1 / 80)]
+    assert {r["hemisphere"] for r in res["regions"] if r["region_id"] == 0} == {"l", "r", "none"}
 
 
-def test_dots_aggregation_columns(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path, n_sections=1)
-    _add_points(pdir, project.sections[0], [(2.0, 2.0)])
-    row = quantify_dots(
+def test_dots_aggregation(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path)
+    _add_points(pdir, project.sections[0], [(4.0, 6.0)])
+    res = quantify_dots(
         project,
         "cells",
         project_dir=pdir,
         atlas=atlas,
         options=QuantifyOptions(aggregate=("mid", "coarse")),
-    )["dots"][0]
-    assert {"mid_region_id", "mid_acronym", "coarse_region_id", "coarse_acronym"} <= set(row)
+        rules=_NO_WARP_NO_MASK,
+    )
+    (dot,) = res["dots"]
+    assert (dot["mid_region_id"], dot["mid_acronym"]) == (385, "VISp")
+    assert (dot["coarse_region_id"], dot["coarse_acronym"]) == (315, "Isocortex")
+
+    def summary(rows):
+        return [
+            (r["region_id"], r["acronym"], r["n_pixels"], r["n_dots"], r["dots_density"])
+            for r in rows
+        ]
+
+    assert summary(res["regions_mid"]) == [
+        (385, "VISp", 80, 1, 1 / 80),
+        (1009, "fiber tracts", 80, 0, 0.0),
+        ("", "unassigned", 32, 0, 0.0),
+    ]
+    assert summary(res["regions_coarse"]) == [
+        (315, "Isocortex", 80, 1, 1 / 80),
+        (1009, "fiber tracts", 80, 0, 0.0),
+        ("", "unassigned", 32, 0, 0.0),
+    ]
+
+
+def test_per_slice_dots_are_split_by_section_and_written_to_subfolders(tmp_path):
+    project, pdir, atlas = _make_project(tmp_path)
+    first, second = (section.image_key for section in project.sections)
+    points = [
+        AnnotationPoint(2.0, 2.0, first),
+        AnnotationPoint(3.0, 3.0, second),
+        AnnotationPoint(4.0, 4.0, second),
+    ]
+    save_annotations(pdir, [PointSeries(title="cells", points=points)])
+    out = tmp_path / "exports"
+
+    pooled = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas)
+    per = quantify_dots(
+        project,
+        "cells",
+        project_dir=pdir,
+        atlas=atlas,
+        options=QuantifyOptions(per_slice=True, out_dir=out),
+    )
+
+    assert len(pooled["dots"]) == 3
+    assert {slug: [(d["x"], d["image"]) for d in sub["dots"]] for slug, sub in per.items()} == {
+        "s1": [(2.0, "s1.tif")],
+        "s2": [(3.0, "s2.tif"), (4.0, "s2.tif")],
+    }
+    assert {slug: sum(r["n_dots"] for r in sub["regions"]) for slug, sub in per.items()} == {
+        "s1": 1,
+        "s2": 2,
+    }
+    # One subfolder per section, next to a single export_info.json.
+    (folder,) = out.iterdir()
+    written = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+    assert written == [
+        "export_info.json",
+        "s1/dots.csv",
+        "s1/dots_regions.csv",
+        "s2/dots.csv",
+        "s2/dots_regions.csv",
+    ]
+    with open(folder / "s2" / "dots.csv", newline="", encoding="utf-8") as fh:
+        assert [row["x"] for row in csv.DictReader(fh)] == ["3.0", "4.0"]
 
 
 # ---------------------------------------------------------------------------
@@ -807,10 +1004,10 @@ def test_precondition_missing_image_aborts(tmp_path):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
 
 
-def test_precondition_missing_alignment_aborts(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path, n_sections=1)
-    project.sections[0].alignment = Alignment()  # unanchored
-    with pytest.raises(ExportStopped, match="no saved alignment"):
+def test_project_without_sections_is_an_error(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path)
+    project.sections = []
+    with pytest.raises(QuantificationError, match="no sections"):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
 
 
@@ -852,8 +1049,6 @@ def test_precondition_missing_mask_aborts_unless_allowed(tmp_path):
 
 
 def test_project_rules_apply_and_skipped_sections_are_recorded(tmp_path):
-    import json
-
     project, pdir, atlas = _make_project(tmp_path, n_sections=2)
     project.sections[1].alignment = Alignment()  # never aligned
     project.export_rules = ExportRules(no_alignment="skip")
@@ -885,8 +1080,6 @@ def test_every_section_skipped_is_an_error(tmp_path):
 
 
 def test_write_csv_roundtrip(tmp_path):
-    import csv
-
     from verso.engine.io.quant_export import write_csv
 
     records = [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]
@@ -897,16 +1090,30 @@ def test_write_csv_roundtrip(tmp_path):
     assert [dict(r) for r in back] == [{"a": "1", "b": "x"}, {"a": "2", "b": "y"}]
 
 
-def test_slug_for_section_dedup(tmp_path):
+def test_write_csv_columns_are_the_union_of_keys_in_first_seen_order(tmp_path):
+    from verso.engine.io.quant_export import write_csv
+
+    path = tmp_path / "t.csv"
+    write_csv(path, [{"a": 1, "b": 2}, {"a": 3, "c": 4}])
+    assert path.read_text(encoding="utf-8").splitlines() == ["a,b,c", "1,2,", "3,,4"]
+
+
+def test_write_csv_without_records_writes_an_empty_file(tmp_path):
+    from verso.engine.io.quant_export import write_csv
+
+    path = tmp_path / "sub" / "t.csv"
+    write_csv(path, [])
+    assert path.read_text(encoding="utf-8") == ""
+
+
+def test_slug_for_section_dedup():
     from verso.engine.io.quant_export import slug_for_section
 
     s1 = Section(id="a", slice_index=1, original_path="/x/slice.tif", thumbnail_path="")
     s2 = Section(id="b", slice_index=2, original_path="/y/slice.tif", thumbnail_path="")
     used: set[str] = set()
-    n1 = slug_for_section(s1, used)
-    n2 = slug_for_section(s2, used)
-    assert n1 == "slice"
-    assert n2 != n1  # de-duplicated
+    assert slug_for_section(s1, used) == "slice"
+    assert slug_for_section(s2, used) == "slice_2"  # same stem, another folder
 
 
 def test_slug_for_section_names_the_scene():

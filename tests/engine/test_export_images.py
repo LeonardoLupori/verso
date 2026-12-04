@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import tifffile
+from PIL import Image
 from scipy import ndimage
 
 from fakes import fake_atlas, make_section
@@ -20,7 +22,7 @@ from verso.engine.io.export_images import (
     render_overlay_rgba,
 )
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
 from verso.engine.registration import VersoRegistration
 
 # Coronal plane of the fake atlases: (DV, LR) voxels, spanned exactly by _PLANE,
@@ -65,32 +67,17 @@ def _render(section: Section, **kw) -> np.ndarray:
 # --- Flip invariance ---------------------------------------------------------
 
 
-def test_overlay_export_invariant_to_horizontal_flip():
-    """Horizontal flip must not change the exported overlay.
+@pytest.mark.parametrize(("flip_h", "flip_v"), [(True, False), (False, True)])
+def test_overlay_export_ignores_section_flips(flip_h, flip_v):
+    """Flipping the section must not change the exported overlay.
 
     The GUI flips only the section background, never the atlas overlay (whose
     orientation is encoded by the anchoring). Re-introducing a flip in the
     overlay pipeline mirrors the contours and reverses warp displacements.
     """
     base = _render(_make_section())
-    flipped = _render(_make_section(flip_h=True))
+    flipped = _render(_make_section(flip_h=flip_h, flip_v=flip_v))
     assert base[..., 3].any()  # overlay actually drew something
-    np.testing.assert_array_equal(base, flipped)
-
-
-def test_overlay_export_invariant_to_vertical_flip():
-    """Vertical flip must not change the exported overlay."""
-    base = _render(_make_section())
-    flipped = _render(_make_section(flip_v=True))
-    assert base[..., 3].any()
-    np.testing.assert_array_equal(base, flipped)
-
-
-def test_overlay_export_invariant_to_both_flips():
-    """Combined horizontal + vertical flip must not change the exported overlay."""
-    base = _render(_make_section())
-    flipped = _render(_make_section(flip_h=True, flip_v=True))
-    assert base[..., 3].any()
     np.testing.assert_array_equal(base, flipped)
 
 
@@ -231,28 +218,26 @@ def test_filled_overlay_colors_regions_with_scaled_alpha():
     assert set(np.unique(alpha)).issubset({0, 128})
     assert (alpha == 128).any()
     assert (alpha == 0).any()
-    # Painted pixels carry a non-black color from the palette.
-    painted = rgba[alpha == 128]
-    assert painted[:, :3].any()
+    # Painted pixels carry the palette colours of the three regions, nothing else.
+    painted = {tuple(int(c) for c in px) for px in rgba[alpha == 128][:, :3]}
+    assert painted == {(255, 0, 0), (0, 255, 0), (0, 0, 255)}
 
 
 # --- SDF label smoothing -----------------------------------------------------
 
 
-def _staircase_labels() -> np.ndarray:
-    """A diagonal two-region split — heavily aliased boundary to smooth."""
-    h = w = 40
-    rr, cc = np.mgrid[0:h, 0:w]
-    return (cc > rr).astype(np.int32)  # 0 below diagonal, 1 above
-
-
-def test_smooth_label_map_preserves_ids_and_shape():
-    labels = _staircase_labels()
-    out_w, out_h = 120, 120  # 3x upscale
-    smoothed, best = _smooth_label_map(labels, out_w, out_h, sigma=1.0)
-    assert smoothed.shape == (out_h, out_w)
-    assert best.shape == (out_h, out_w)
-    assert set(np.unique(smoothed).tolist()).issubset(set(np.unique(labels).tolist()))
+def test_smooth_label_map_returns_real_region_ids():
+    """The label map carries the atlas IDs; the compact map indexes them."""
+    low_id, high_id = 7, 312782546  # not contiguous, one above 2**24
+    labels = np.full((40, 40), low_id, dtype=np.uint32)
+    labels[:, 20:] = high_id
+    smoothed, best = _smooth_label_map(labels, 120, 120, sigma=1.0)
+    assert smoothed.shape == best.shape == (120, 120)
+    # A vertical split stays a vertical split: left third and right third are pure.
+    assert (smoothed[:, :40] == low_id).all()
+    assert (smoothed[:, 80:] == high_id).all()
+    assert set(np.unique(smoothed).tolist()) == {low_id, high_id}
+    assert (best[:, :40] == 0).all() and (best[:, 80:] == 1).all()
 
 
 def _boundary_count(label_map: np.ndarray) -> int:
@@ -262,13 +247,15 @@ def _boundary_count(label_map: np.ndarray) -> int:
     return int(edges.sum())
 
 
-def test_smooth_label_map_reduces_boundary_roughness():
-    """Stronger smoothing yields a shorter (straighter) boundary."""
-    labels = _staircase_labels()
-    out_w = out_h = 120
-    low = _smooth_label_map(labels, out_w, out_h, sigma=0.0)[0]
-    high = _smooth_label_map(labels, out_w, out_h, sigma=3.0)[0]
-    assert _boundary_count(high) <= _boundary_count(low)
+def test_smoothing_straightens_a_jagged_boundary():
+    """A comb-shaped boundary becomes a straight line once the SDFs are blurred."""
+    rows, cols = np.mgrid[0:40, 0:40]
+    comb = (cols >= 20 + 4 * (rows % 2)).astype(np.int32)  # teeth 4 voxels deep
+    rough = _smooth_label_map(comb, 120, 120, sigma=0.0)[0]
+    smooth = _smooth_label_map(comb, 120, 120, sigma=3.0)[0]
+    # A straight vertical boundary crosses each of the 120 rows exactly once.
+    assert _boundary_count(smooth) == 120
+    assert _boundary_count(rough) > 3 * 120  # the teeth survive without blur
 
 
 def _naive_smooth(labels: np.ndarray, out_w: int, out_h: int, sigma: float) -> np.ndarray:
@@ -297,10 +284,11 @@ def test_smooth_label_map_matches_naive_reference():
     except a sub-pixel band along boundaries (independent per-crop cubic resizes
     sample slightly differently than one full-frame resize)."""
     # A few compact blobs on a background so regions have small bounding boxes.
+    # IDs that are not their own index, so a compact-index map cannot pass.
     labels = np.zeros((30, 30), dtype=np.int32)
-    labels[3:10, 4:12] = 1
-    labels[18:27, 5:13] = 2
-    labels[6:14, 18:26] = 3
+    labels[3:10, 4:12] = 5
+    labels[18:27, 5:13] = 40
+    labels[6:14, 18:26] = 900
     out_w = out_h = 90
     fast = _smooth_label_map(labels, out_w, out_h, sigma=1.0)[0]
     ref = _naive_smooth(labels, out_w, out_h, sigma=1.0)
@@ -383,6 +371,74 @@ def test_overlay_export_stops_before_writing_anything(tmp_path):
             _driver_sections(), project, _blocks_atlas(), ExportOptions(), tmp_path
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_overlay_export_writes_nothing_when_every_section_is_skipped(tmp_path):
+    project = SimpleNamespace(export_rules=ExportRules(no_alignment="skip"))
+    run = export_images_with_overlay(
+        _driver_sections()[2:], project, _blocks_atlas(), ExportOptions(), tmp_path
+    )
+    assert run.out_dir is None and run.written == []
+    assert [s.id for s in run.plan.skipped] == ["guess"]
+    assert list(tmp_path.iterdir()) == []
+
+
+# --- export_section, nothing replaced ----------------------------------------
+
+
+def _write_half_bright_section(tmp_path, *, flip_h: bool) -> tuple[Section, Project]:
+    """A 40 x 30 image, dark on its on-disk left half and bright on its right."""
+    image = np.zeros((_DV, _LR), dtype=np.uint8)
+    image[:, _LR // 2 :] = 200
+    path = tmp_path / "img.tif"
+    tifffile.imwrite(str(path), image)
+    section = make_section(original_path=str(path), flip_h=flip_h, plane=_PLANE)
+    project = Project(
+        name="p",
+        atlas=AtlasRef(name="allen_mouse_25um"),
+        sections=[section],
+        channels=[ChannelSpec(name="c")],
+    )
+    return section, project
+
+
+@pytest.mark.parametrize(
+    ("flip_h", "bright_cols"), [(False, slice(100, 160)), (True, slice(0, 60))]
+)
+def test_export_section_flips_the_image_but_not_the_overlay(tmp_path, flip_h, bright_cols):
+    """The section image follows the Prep flip; the overlay is the same either way."""
+    section, project = _write_half_bright_section(tmp_path, flip_h=flip_h)
+    options = ExportOptions(burn_overlay=False, scale=4.0, smoothing=0.0, overlay_style="filled")
+
+    image_path, overlay_path = export_images.export_section(
+        section, project, _blocks_atlas(), options, tmp_path
+    )
+
+    assert (image_path.name, overlay_path.name) == ("001_img.png", "001_img_overlay.png")
+    image = np.asarray(Image.open(image_path))
+    overlay = np.asarray(Image.open(overlay_path))
+    # Scale 4 on a 40 x 30 voxel plane: 160 x 120 px.
+    assert image.shape == (120, 160, 3) and overlay.shape == (120, 160, 4)
+    dark_cols = slice(0, 60) if bright_cols.start else slice(100, 160)
+    assert (image[:, bright_cols] == 255).all()  # stretched to white
+    assert (image[:, dark_cols] == 0).all()
+    # Region 1 (red) is the tall block on the atlas's left, whatever the flip.
+    assert (overlay[20, 20] == (255, 0, 0, 255)).all()
+    assert overlay[100, 140, 3] == 0  # no region bottom-right
+
+
+def test_export_section_burns_the_overlay_onto_the_image(tmp_path):
+    section, project = _write_half_bright_section(tmp_path, flip_h=True)  # bright left
+    options = ExportOptions(burn_overlay=True, scale=4.0, smoothing=0.0, overlay_style="filled")
+
+    (path,) = export_images.export_section(section, project, _blocks_atlas(), options, tmp_path)
+
+    burnt = np.asarray(Image.open(path))
+    assert burnt.shape == (120, 160, 3)
+    assert tuple(burnt[20, 20]) == (255, 0, 0)  # region 1, opaque, over the bright half
+    assert tuple(burnt[20, 140]) == (0, 255, 0)  # region 2, over the dark half
+    assert tuple(burnt[100, 60]) == (255, 255, 255)  # no region: the bright image shows
+    assert tuple(burnt[100, 140]) == (0, 0, 0)  # no region: the dark image shows
 
 
 # --- Per-scene file names (issue #80) ----------------------------------------
