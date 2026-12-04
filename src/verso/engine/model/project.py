@@ -32,6 +32,11 @@ SLICING_ORIENTATION_TO_AXIS: dict[str, str] = {
 AXIS_TO_SLICING_ORIENTATION: dict[str, str] = {v: k for k, v in SLICING_ORIENTATION_TO_AXIS.items()}
 
 
+def write_project_json(data: dict[str, Any], path: Path) -> None:
+    """Write a project dict (the output of :meth:`Project.to_dict`) to ``path``."""
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def _default(cls: type, name: str) -> Any:
     """Return the declared default of dataclass field ``name`` of ``cls``.
 
@@ -283,7 +288,7 @@ class Project:
 
     def save(self, path: Path) -> None:
         """Write project state to disk."""
-        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        write_project_json(self.to_dict(), path)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Project:
