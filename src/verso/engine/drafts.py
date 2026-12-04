@@ -97,7 +97,7 @@ def commit_warp(section: Section) -> bool:
     if not section.warp.control_points:
         section.warp.status = AlignmentStatus.NOT_STARTED
         return False
-    if section.alignment.status != AlignmentStatus.COMPLETE and not commit_alignment(section):
+    if not section.alignment.is_registered and not commit_alignment(section):
         return False
     section.warp.status = AlignmentStatus.COMPLETE
     return True
