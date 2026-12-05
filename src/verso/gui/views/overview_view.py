@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
 from verso.engine.export_rules import RULE_FOR, ExportRules, section_verdict
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS
 from verso.engine.model.alignment import AlignmentStatus
-from verso.engine.model.project import Preprocessing, Project, Section
+from verso.engine.model.project import Project, Section
 from verso.engine.model.status import STATUS_COLOR as _STATUS_COLOR
 from verso.engine.model.status import section_step_status
 from verso.engine.quantification import QUANTIFY_USES
@@ -666,29 +666,18 @@ class OverviewView(QWidget):
     def _fill_status_cells(self, row: int, section: Section) -> AlignmentStatus:
         """Fill the dynamic columns; return the warp status for the summary tally.
 
-        Prep splits into flip / slice sub-columns: the registry tracks a single
-        "prep" dirty flag, but a flushed draft tells us which sub-step actually
-        changed so an unsaved edit to an already-saved mask still shows yellow
-        (matching the filmstrip dot).  Align / Warp map 1:1 to their step status.
+        Prep splits into flip / slice sub-columns. Only the slice mask can be
+        unsaved (a flip is written when toggled), so an unsaved edit to an
+        already-saved mask shows yellow, matching the filmstrip dot.  Align /
+        Warp map 1:1 to their step status.
         """
         t = self._table
 
         pos = section.alignment.position_mm
         t.setItem(row, _COL_AP, self._make_cell(f"{pos:.2f}" if pos is not None else "—"))
 
-        # Prep is one registry step with two independently-shown sub-states.
-        # Both derive from the single (section, "prep") draft entry: an unsaved
-        # mask edit is parked in the "working" payload, and the last-saved flips
-        # live in the baseline — so colour each sub-step on its own.
+        # An unsaved mask edit is parked in the (section, "prep") working payload.
         mask_dirty = self._state.has_working(section.id, "prep")
-        baseline = self._state.get_baseline(section.id, "prep")
-        if isinstance(baseline, Preprocessing):
-            flip_dirty = (
-                baseline.flip_horizontal != section.preprocessing.flip_horizontal
-                or baseline.flip_vertical != section.preprocessing.flip_vertical
-            )
-        else:
-            flip_dirty = False
 
         def prep_status(is_done: bool, sub_dirty: bool) -> AlignmentStatus:
             if sub_dirty:
@@ -696,15 +685,12 @@ class OverviewView(QWidget):
             return AlignmentStatus.COMPLETE if is_done else AlignmentStatus.NOT_STARTED
 
         # Flip is a state, not a task: both flipped and un-flipped are valid end
-        # states, so it gets a plain H / V / H+V label (regular colour) instead
-        # of a traffic-light dot — tinted the same yellow only when unsaved.
+        # states, so it gets a plain H / V / H+V label instead of a
+        # traffic-light dot.
         fh = bool(section.preprocessing.flip_horizontal)
         fv = bool(section.preprocessing.flip_vertical)
         flip_text = "H+V" if (fh and fv) else "H" if fh else "V" if fv else "—"
-        flip_item = self._make_cell(flip_text)
-        if flip_dirty:
-            flip_item.setForeground(QColor(_STATUS_COLOR[AlignmentStatus.IN_PROGRESS]))
-        t.setItem(row, _COL_STEPS_START, flip_item)
+        t.setItem(row, _COL_STEPS_START, self._make_cell(flip_text))
 
         # The remaining steps are genuine tasks — render them as status dots.
         warp_status = section_step_status(

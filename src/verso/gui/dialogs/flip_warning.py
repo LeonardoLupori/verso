@@ -15,7 +15,7 @@ from verso.gui.utils import require
 
 
 def confirm_flip_deletes_alignment(parent: QWidget) -> bool:
-    """Show a modal warning that flipping will reset the alignment.
+    """Show a modal warning that flipping deletes the alignment, for good.
 
     Returns:
         True when the user accepted the flip.
@@ -28,7 +28,7 @@ def confirm_flip_deletes_alignment(parent: QWidget) -> bool:
     layout.setContentsMargins(10, 10, 10, 10)
     layout.setSpacing(4)
 
-    heading = QLabel("Reset alignment?")
+    heading = QLabel("Delete alignment?")
     heading.setStyleSheet("font-size: 14px; font-weight: bold; color: #e0e0e0;")
     layout.addWidget(heading)
 
@@ -38,8 +38,10 @@ def confirm_flip_deletes_alignment(parent: QWidget) -> bool:
     layout.addWidget(separator)
 
     msg = QLabel(
-        "Flipping will reset this section's alignment to the default suggestion."
-        "\nAny manual alignment or warp control points will be lost."
+        "Flipping deletes this section's alignment and warp control points, "
+        "saved and unsaved: they no longer fit the flipped image."
+        "\n\nThe flip is saved immediately and cannot be undone. "
+        "Flipping back does not restore them."
     )
     msg.setWordWrap(True)
     msg.setStyleSheet("color: #ccc; font-size: 12px;")
