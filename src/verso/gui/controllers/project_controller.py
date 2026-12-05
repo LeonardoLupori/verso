@@ -92,12 +92,15 @@ class ProjectController:
     # Persistence
     # ------------------------------------------------------------------
 
-    def write_project(self, path: Path | None = None) -> None:
-        """Write ``project.json`` to ``path`` (default: the current project path)."""
+    def write_project(self, path: Path | None = None) -> bool:
+        """Write ``project.json`` to ``path`` (default: the current project path).
+
+        Returns True when the file was written; a failure is reported to the user.
+        """
         project = self._state.project
         path = path or self._state.project_path
         if project is None or path is None:
-            return
+            return False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             project.save(path)
@@ -106,6 +109,8 @@ class ProjectController:
         except Exception as exc:
             _log.exception("Cannot save project to %s", path)
             QMessageBox.critical(self._window, "Cannot save project", str(exc))
+            return False
+        return True
 
     def import_settings_from_project(self) -> None:
         """Copy channel colors and control-point styling from another project."""
@@ -215,16 +220,24 @@ class ProjectController:
     # Saving / discarding
     # ------------------------------------------------------------------
 
-    def save_all(self) -> bool:
+    def save_all(self, path: Path | None = None) -> bool:
         """Persist every unsaved edit across all slices/steps (Ctrl+S / menu).
 
-        Returns True if the project was saved, False if there's no project or the
-        user cancelled a Save-As prompt.
+        Writes to ``path`` when given (Save project as), else to the project's
+        file, else to a file the user is asked for. ``path`` becomes the
+        project's file once it has been written.
+
+        Returns True if the project was saved; False if there's no project, the
+        user cancelled the file prompt, or the write failed.
         """
         from verso.engine.drafts import commit_alignment, commit_prep_draft, commit_warp
 
         project = self._state.project
         if project is None:
+            return False
+        # Asked before anything is committed, so cancelling changes nothing.
+        path = path or self._state.project_path or self._ask_project_path()
+        if path is None:
             return False
 
         # 1. Persist the active view's in-RAM edits first — this materializes
@@ -261,12 +274,10 @@ class ProjectController:
         self.sync_position_mm(project.sections)
 
         # 4. Single project.json write + dependent-UI refresh.
-        if self._state.project_path is None:
-            self.save_project_as()
-            if self._state.project_path is None:
-                return False  # user cancelled the Save-As dialog
-        else:
-            self.write_project(self._state.project_path)
+        if not self.write_project(path):
+            return False
+        if path != self._state.project_path:
+            self._state.set_project_path(path)
 
         # 5. Flush unsaved annotations (a project-global resource with its own
         #    folder). Guarded on dirty so untouched projects don't grow an empty
@@ -277,22 +288,28 @@ class ProjectController:
         self._window.sync_dependent_ui()
         return True
 
-    def save_project_as(self) -> None:
-        self._window.save_active_view()
+    def save_project_as(self) -> bool:
+        """Save everything, as Save all does, into a file the user picks.
+
+        That file becomes the project's file. It shares the images, thumbnails
+        and masks of the file it was saved from.
+        """
         if self._state.project is None:
-            return
+            return False
+        path = self._ask_project_path()
+        return path is not None and self.save_all(path)
+
+    def _ask_project_path(self) -> Path | None:
+        """Ask where to save the project; None when the user cancels."""
         current_path = self._state.project_path
         suggested = str(current_path) if current_path is not None else DEFAULT_PROJECT_FILENAME
-        path = file_dialogs.save_file(
+        picked = file_dialogs.save_file(
             self._window, "Save Project As", suggested, "JSON files (*.json)", kind=DIR_PROJECT
         )
-        if path:
-            project_path = Path(path)
-            if project_path.suffix == "":
-                project_path = project_path.with_suffix(".json")
-            self.write_project(project_path)
-            self._state.set_project_path(project_path)
-            self._window.sync_dependent_ui()
+        if not picked:
+            return None
+        path = Path(picked)
+        return path.with_suffix(".json") if path.suffix == "" else path
 
     def discard_all(self) -> None:
         """Drop every unsaved edit by reloading the last-saved project from disk."""
