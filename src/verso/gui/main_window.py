@@ -249,12 +249,6 @@ class MainWindow(QMainWindow):
             return self._warp
         return None
 
-    def save_active_view(self) -> bool:
-        view = self.active_view()
-        if view is None:
-            return False
-        return view.save()
-
     def confirm_discard_active_draft(self) -> bool:
         """Prompt when unsaved edits exist anywhere before a disruptive operation.
 

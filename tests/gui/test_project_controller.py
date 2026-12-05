@@ -8,6 +8,7 @@ the project, to the files on disk and to the project file. The user's answers
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -69,7 +70,8 @@ class _Harness:
         qtbot.addWidget(self.window)
         self.window._state = self.state
         self.window.confirm_discard_active_draft = lambda: True
-        self.window.save_active_view = lambda: None
+        self.window.active_view = lambda: None
+        self.window._annotations = SimpleNamespace(is_dirty=lambda: False)
         self.window.sync_dependent_ui = lambda: None
         self.controller = ProjectController(self.window)
 
