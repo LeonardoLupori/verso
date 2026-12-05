@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QLabel
+from PyQt6.QtWidgets import QColorDialog, QDialog, QDialogButtonBox, QLabel
 
 from verso import __version__
 from verso.engine.export_rules import ExportRules, Step
@@ -249,14 +249,10 @@ def test_info_dialog_lists_its_rows(qtbot, answer):
 
 
 @pytest.mark.parametrize(
-    ("code", "tick", "expected"),
-    [
-        (QDialog.DialogCode.Accepted, True, (True, True)),
-        (QDialog.DialogCode.Accepted, False, (True, False)),
-        (QDialog.DialogCode.Rejected, False, (False, False)),
-    ],
+    ("code", "expected"),
+    [(QDialog.DialogCode.Accepted, True), (QDialog.DialogCode.Rejected, False)],
 )
-def test_flip_warning_reports_the_answer_and_the_checkbox(qtbot, answer, code, tick, expected):
-    answer(code, lambda dialog: dialog.findChild(QCheckBox).setChecked(tick))
+def test_flip_warning_reports_the_answer(qtbot, answer, code, expected):
+    answer(code)
 
-    assert confirm_flip_deletes_alignment(None) == expected
+    assert confirm_flip_deletes_alignment(None) is expected
