@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
+from verso.engine.drafts import SavedSteps
 from verso.gui.draft_store import DraftStore
+from verso.gui.utils import require
 
 _log = logging.getLogger(__name__)
 
@@ -73,10 +75,13 @@ class AppState(QObject):
         # still for an earlier project); see load_atlas.
         self._wanted_atlas: str | None = None
         self._atlas_loader: _AtlasLoader | None = None
-        # Persistent unsaved-edit bookkeeping (dirty flags, last-saved baselines,
-        # resident prep-mask drafts) lives in one store keyed by (id, step). Its
-        # dirty_changed is forwarded as this object's own signal.
+        # Persistent unsaved-edit bookkeeping (dirty flags, resident prep-mask
+        # drafts) lives in one store keyed by (id, step). Its dirty_changed is
+        # forwarded as this object's own signal.
         self._drafts = DraftStore(self)
+        # What the project file holds for each section's alignment and warp;
+        # taken whenever a project is loaded.
+        self._saved_steps: SavedSteps | None = None
         self._drafts.dirty_changed.connect(self.dirty_changed)
 
     # ------------------------------------------------------------------
@@ -103,6 +108,7 @@ class AppState(QObject):
         self._project_path = path
         self._section_index = 0
         self._drafts.clear_all()
+        self._saved_steps = SavedSteps(project)
         self.project_changed.emit()
         self.section_changed.emit(0)
 
@@ -159,22 +165,40 @@ class AppState(QObject):
         return [(by_id[sid], steps) for sid, steps in grouped.items()]
 
     # ------------------------------------------------------------------
-    # Last-saved baselines (for per-view "Clear edits" reverts)
+    # Saved steps (what the project file holds; "Clear edits" returns to them)
     # ------------------------------------------------------------------
 
-    def set_baseline(self, section_id: str, step: str, snapshot: object) -> None:
-        """Stash the last-saved view-state, first stash wins (see DraftStore.set_saved)."""
-        self._drafts.set_saved(section_id, step, snapshot)
+    @property
+    def saved_steps(self) -> SavedSteps:
+        """The last-saved alignment and warp of every section (a project must be open)."""
+        return require(self._saved_steps)
 
-    def sync_baseline(self, section_id: str, step: str, snapshot: object) -> None:
-        """Refresh the baseline from a *clean* section (see DraftStore.sync_saved)."""
-        self._drafts.sync_saved(section_id, step, snapshot)
+    def record_saved(self, section: Section, *steps: str) -> None:
+        """Take the live ``steps`` ("align", "warp") of ``section`` as its saved ones."""
+        self.saved_steps.record(section, *steps)
+        for step in steps:
+            self._drafts.clear_dirty(section.id, step)
 
-    def get_baseline(self, section_id: str, step: str) -> object | None:
-        return self._drafts.get_saved(section_id, step)
+    def record_view_saved(self, section: Section, step: str, *, reset: bool = False) -> None:
+        """Record what a Save (or Reset) pressed in the ``step`` view just saved for ``section``."""
+        if step == "align":
+            # A plane replaced by a proposal had its points emptied with it, and
+            # Reset wipes both, so a warp without unsaved edits is saved with
+            # the plane. Unsaved control points stay unsaved.
+            both = reset or not self.is_dirty(section.id, "warp")
+            self.record_saved(section, *(("align", "warp") if both else ("align",)))
+        elif step == "warp":
+            # Saving points saves the plane under them, if one is really saved.
+            alignment = section.alignment
+            plane_saved = (
+                not reset and alignment.is_registered and not alignment.has_unsaved_plane_edits
+            )
+            self.record_saved(section, *(("warp", "align") if plane_saved else ("warp",)))
+        # "prep": nothing to record; preprocessing is written as it is.
 
-    def pop_baseline(self, section_id: str, step: str) -> object | None:
-        return self._drafts.pop_saved(section_id, step)
+    def record_all_saved(self) -> None:
+        """Everything on screen is saved (Save all, batch clears): take it all as saved."""
+        self._saved_steps = SavedSteps(require(self._project))
 
     # ------------------------------------------------------------------
     # Working payloads (resident in RAM until saved) — Prep's slice mask

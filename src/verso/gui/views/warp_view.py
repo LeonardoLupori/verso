@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.drafts import commit_warp
-from verso.engine.model.alignment import AlignmentStatus, ControlPoint, WarpState
+from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.gui.utils import require
 from verso.gui.views.base_canvas_view import BaseCanvasView
 from verso.gui.widgets.section_canvas_panel import SectionCanvasPanel
@@ -72,8 +72,8 @@ class WarpView(BaseCanvasView):
         self._warp_timer.setInterval(33)
         self._warp_timer.timeout.connect(self._panel.update_overlay)
 
-        # Dirty flag, last-saved baseline, and the undo stack live in the base
-        # (BaseCanvasView) keyed by (section.id, "warp").
+        # Dirty flag and the undo stack live in the base (BaseCanvasView) keyed
+        # by (section.id, "warp").
         self._build_ui()
         self._wire_panel()
 
@@ -129,12 +129,7 @@ class WarpView(BaseCanvasView):
         self._panel.cursor_to_atlas_mapper = self._cursor_to_src
         self._reset_undo()  # also clears the CP interaction state + warp timer
         self._panel.update_overlay()
-        # Re-sync the baseline in case the section was loaded before activate.
-        # A no-op while dirty, so the stashed last-saved warp survives.  The
-        # save bar's dirty state is refreshed by the window on view entry.
-        section = self._panel.section
-        if section is not None:
-            self._state.sync_baseline(section.id, "warp", copy.deepcopy(section.warp))
+        # The save bar's dirty state is refreshed by the window on view entry.
 
     def deactivate(self) -> None:
         """Release warp hooks so other views see a clean panel."""
@@ -233,20 +228,10 @@ class WarpView(BaseCanvasView):
 
     def _on_section_loaded(self, section) -> None:
         # The canvas panel is shared across views and emits section_loaded to
-        # every connected view.  Ignore it while another view owns the panel:
-        # reacting here would clobber this view's dirty flag / baseline with the
-        # currently-loaded section.  activate() re-syncs baseline + dirty state
-        # from the registry on entry.
+        # every connected view.  Ignore it while another view owns the panel.
         if not self._active:
             return
         self._reset_undo()  # also clears the CP interaction state + warp timer
-        if section is None:
-            return
-        # Persisted CP edits survive navigation; the section's dirty state and
-        # last-saved baseline live in AppState.  Re-sync the baseline (a no-op
-        # while dirty, so the stash survives).  The window refreshes the save
-        # bar for the new section.
-        self._state.sync_baseline(section.id, "warp", copy.deepcopy(section.warp))
 
     def _on_overlay_updated(self, _anchoring, _display_w, _display_h) -> None:
         if not self._active:
@@ -431,8 +416,11 @@ class WarpView(BaseCanvasView):
         return self._panel.section
 
     def has_persisted_state(self) -> bool:
-        baseline = self._saved_state()
-        return baseline is not None and bool(baseline.control_points)
+        section = self._panel.section
+        return section is not None and bool(self._saved_control_points(section))
+
+    def _saved_control_points(self, section: Section) -> list[ControlPoint]:
+        return self._state.saved_steps.warp(section).control_points
 
     def _capture_edit(self) -> list[ControlPoint]:
         return copy.deepcopy(self._panel.section.warp.control_points)
@@ -442,12 +430,7 @@ class WarpView(BaseCanvasView):
         self._panel.update_overlay()
 
     def _matches_saved(self, snapshot: list[ControlPoint]) -> bool:
-        baseline = self._saved_state()
-        base_cps = baseline.control_points if baseline is not None else []
-        return snapshot == base_cps
-
-    def _saved_copy(self) -> WarpState:
-        return copy.deepcopy(self._panel.section.warp)
+        return snapshot == self._saved_control_points(self._panel.section)
 
     def _commit(self) -> bool:
         """Commit the current control-point list as this slice's warp.
@@ -460,8 +443,9 @@ class WarpView(BaseCanvasView):
         commit_warp(self._panel.section)
         return True
 
-    def _apply_saved(self, baseline: WarpState) -> None:
-        self._panel.section.warp = copy.deepcopy(baseline)
+    def _revert_to_saved(self) -> None:
+        section = self._panel.section
+        section.warp = self._state.saved_steps.warp(section)
         self._reset_cp_interaction()
         if self._active:
             self._panel.update_overlay()

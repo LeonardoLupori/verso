@@ -77,6 +77,7 @@ def _controller(
         show_status=lambda _message: None,
         # Unsaved draft payloads by (section id, step), e.g. an edited slice mask.
         working={},
+        record_all_saved=lambda: None,
     )
     state.get_working = lambda section_id, step: state.working.get((section_id, step))
     messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, writes=0, masks=[])

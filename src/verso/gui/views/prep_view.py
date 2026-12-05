@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import copy
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 from verso.engine.drafts import commit_prep_draft
 from verso.engine.frames import flip_pixel_indices
-from verso.engine.model.project import ChannelSpec, Preprocessing, Section
+from verso.engine.model.project import ChannelSpec, Section
 from verso.engine.preprocessing import (
     apply_brush_stroke,
     apply_flip,
@@ -208,9 +207,6 @@ class PrepView(BaseCanvasView):
             )
         working = self._state.get_working(section.id, "prep")
         self._current_mask = working if isinstance(working, np.ndarray) else self._saved_mask
-        # Sync the last-saved Preprocessing baseline into AppState (a no-op while
-        # dirty).  The window refreshes the save bar for the new section.
-        self._state.sync_baseline(section.id, "prep", copy.deepcopy(section.preprocessing))
         self._display_image()
         self._update_mask_overlay()
 
@@ -326,10 +322,7 @@ class PrepView(BaseCanvasView):
     def _matches_saved(self, snapshot: np.ndarray) -> bool:
         return self._saved_mask is not None and np.array_equal(snapshot, self._saved_mask)
 
-    def _saved_copy(self) -> Preprocessing:
-        return copy.deepcopy(require(self._section).preprocessing)
-
-    def _apply_saved(self, baseline: Preprocessing) -> None:
+    def _revert_to_saved(self) -> None:
         # Only the mask can be unsaved; the section's preprocessing (flips and
         # mask path) is already what the project file holds.
         section = require(self._section)
