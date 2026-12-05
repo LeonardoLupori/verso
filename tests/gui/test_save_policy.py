@@ -382,6 +382,54 @@ def test_changing_the_export_rules_asks_nothing_and_leaves_unsaved_edits_unsaved
 
 
 # ----------------------------------------------------------------------
+# Settings are written when changed (issue #81)
+# ----------------------------------------------------------------------
+
+
+def test_a_committed_channel_edit_is_in_the_file_at_once(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _edit_plane(window, s1)
+    renamed = ChannelSpec("DAPI", color=(0, 0, 255), scale=2.0)
+
+    window._on_channels_committed([renamed])  # slider release or a discrete edit in the dialog
+
+    on_disk = Project.load(path)
+    assert on_disk.channels == [renamed]
+    assert on_disk.sections[0].alignment.stored_anchoring == _PLANE  # the draft stays a draft
+    assert window._state.is_dirty(s1.id, "align")
+
+    window._project.discard_all()  # a setting is not a draft: Discard keeps it
+
+    assert window._state.project.channels == [renamed]
+
+
+def test_a_control_point_style_change_is_in_the_file_at_once(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _add_point(window, s1)
+
+    window._props.warp.cp.style_changed.emit(17, "Square", "#00ff00")
+
+    on_disk = Project.load(path)
+    assert (on_disk.cp_size, on_disk.cp_shape, on_disk.cp_color) == (17, "Square", "#00ff00")
+    assert on_disk.sections[0].warp.control_points == []
+    assert window._state.is_dirty(s1.id, "warp")
+    assert (window._warp._cp_size, window._warp._cp_shape) == (17, "Square")
+
+
+def test_a_settings_change_in_a_project_without_a_file_is_kept_in_memory(opened):
+    window, path = opened
+    on_disk = path.read_text(encoding="utf-8")
+    window._state._project_path = None
+
+    window._props.warp.cp.style_changed.emit(17, "Square", "#00ff00")
+
+    assert window._state.project.cp_size == 17
+    assert path.read_text(encoding="utf-8") == on_disk
+
+
+# ----------------------------------------------------------------------
 # Save all
 # ----------------------------------------------------------------------
 
