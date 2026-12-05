@@ -152,6 +152,8 @@ Original images are referenced by path in `section.original_path`, not copied. S
 
 Edits in Prep / Align / Warp are **drafts** — they live in memory only until the user persists them. The per-view SaveBar **Save** button ("Local changes") saves only the current slice/view, whereas `Ctrl+S` (File → Save all) is global: it saves the active view plus every other dirty section/step before writing `project.json` once. The same bar offers **Clear edits** (revert unsaved changes to the last-saved version, or default if never saved) and **Reset** (wipe both saved and unsaved changes back to default). Drafts survive slice/view navigation; close, open-other-project, import, batch, and export operations prompt **Save / Discard / Cancel** if anything is dirty. See [.claude/ui-design.md](.claude/ui-design.md#properties-panel-right-dock) for the full SaveBar semantics.
 
+A **flip** is not a draft. A flip that would delete a saved alignment, control points or unsaved Align / Warp edits asks first, and that warning cannot be switched off. Once confirmed, the flip is written to `project.json` at once, together with the wipe of that section's alignment and warp: flipping back restores nothing and Discard does not undo it. Prep's Save, Clear edits and Reset act on the slice mask only and leave the flip alone.
+
 ## GUI structure
 
 Four application views (modes), switchable via toolbar:

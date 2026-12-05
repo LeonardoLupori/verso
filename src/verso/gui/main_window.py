@@ -345,25 +345,13 @@ class MainWindow(QMainWindow):
         the last-saved version — no write is needed.
         """
         self.sync_dependent_ui()
-        self._refresh_active_page()
 
     def after_view_clear(self) -> None:
         """Refresh dependent UI after a per-view "Reset" (writes the wipe).
 
-        Clear wipes persisted state, so the project is written like a save; the
-        active page is repainted since the wipe can change section-derived
-        controls (the Prep flip checkboxes).
+        Clear wipes persisted state, so the project is written like a save.
         """
         self.sync_dependent_ui(write=True)
-        self._refresh_active_page()
-
-    def _refresh_active_page(self) -> None:
-        """Repaint the active view's properties page from the current section.
-
-        Only Prep has section-derived controls to refresh; Align/Warp pages
-        ``update_section`` is a no-op, so this is uniform across modes.
-        """
-        self._props.update_section(self._state.current_section, self._current_mode)
 
     def _refresh_reset_enabled(self) -> None:
         """Re-sync every save bar (dirty + Reset) to the current section.
@@ -606,10 +594,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_flip_changed(self, value: bool, *, horizontal: bool) -> None:
-        """Toggle a flip on the current section (Prep view coordination).
+        """Toggle a flip on the current section and write it.
 
-        The domain wipe (alignment/warp no longer apply in the new frame) lives
-        in ProjectController; here we drive the Prep view and refresh dots.
+        A flip is not a draft: once confirmed it is in the project file,
+        together with the removal of the alignment and control points made on
+        the image as it was before.
         """
         section = self._state.current_section
         if section is None:
@@ -622,16 +611,12 @@ class MainWindow(QMainWindow):
         if not self._project.confirm_flip(section):
             (flip_widget.set_flip_h if horizontal else flip_widget.set_flip_v)(not value)
             return
-        previous_flips = (prep.flip_horizontal, prep.flip_vertical)
         if horizontal:
             prep.flip_horizontal = value
         else:
             prep.flip_vertical = value
-        self._prep.mark_flip_changed()
-        self._refresh_filmstrip_flips()
-        if self._project.invalidate_alignment_for_flip(section, previous_flips):
-            self._overview.refresh_row(self._state.section_index)
-            self._refresh_filmstrip_dots()
+        self._project.flip_changed(section)
+        self.sync_dependent_ui(write=True)
         self._prep.refresh_display()
 
     def _on_flip_h_changed(self, value: bool) -> None:
