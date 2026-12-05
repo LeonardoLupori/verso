@@ -18,7 +18,7 @@ from fakes import fake_atlas, make_section
 from verso.engine.drafts import reset_alignment
 from verso.engine.io import image_io
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
-from verso.engine.model.project import AtlasRef, ChannelSpec, DialogPrefs, Project, Section
+from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
 from verso.gui import menus
 from verso.gui.controllers.project_controller import ProjectController
 from verso.gui.state import AppState
@@ -82,20 +82,16 @@ def test_flip_toggle_noop_when_nothing_aligned():
     assert section.alignment.current_anchoring == [0.0] * 9
 
 
-def _flip_dialog(monkeypatch, *, confirmed: bool = True, suppress: bool = False) -> list:
+def _flip_dialog(monkeypatch, *, confirmed: bool = True) -> list:
     """Answer the flip warning; returns the list of times it was shown."""
     shown: list = []
 
     def dialog(parent):
         shown.append(parent)
-        return confirmed, suppress
+        return confirmed
 
     monkeypatch.setattr("verso.gui.dialogs.flip_warning.confirm_flip_deletes_alignment", dialog)
     return shown
-
-
-def _prefs_project(*, show: bool = True) -> SimpleNamespace:
-    return SimpleNamespace(dialog_prefs=DialogPrefs(show_align_deletion=show))
 
 
 def test_confirm_flip_skips_dialog_for_auto_interpolated_alignment(monkeypatch):
@@ -117,7 +113,7 @@ def test_confirm_flip_skips_dialog_for_auto_interpolated_alignment(monkeypatch):
             source="series_interpolation",
         ),
     )
-    project = _controller(_state(project=_prefs_project()))
+    project = _controller()
     shown = _flip_dialog(monkeypatch)
 
     assert project.confirm_flip(section) is True
@@ -125,7 +121,7 @@ def test_confirm_flip_skips_dialog_for_auto_interpolated_alignment(monkeypatch):
 
 
 def test_confirm_flip_shows_dialog_for_saved_alignment(monkeypatch):
-    project = _controller(_state(project=_prefs_project()))
+    project = _controller()
     shown = _flip_dialog(monkeypatch)
 
     assert project.confirm_flip(_stored_anchoring_section()) is True
@@ -136,7 +132,7 @@ def test_confirm_flip_shows_dialog_for_saved_alignment(monkeypatch):
 def test_confirm_flip_shows_dialog_for_dirty_unsaved_alignment(monkeypatch, step):
     """No saved alignment yet, but the step has an in-progress unsaved edit."""
     section = Section(id="s004", slice_index=4, original_path="s.png", thumbnail_path="s.png")
-    state = _state(project=_prefs_project())
+    state = _state()
     state.mark_dirty(section.id, step)
     project = _controller(state)
     shown = _flip_dialog(monkeypatch)
@@ -146,25 +142,20 @@ def test_confirm_flip_shows_dialog_for_dirty_unsaved_alignment(monkeypatch, step
 
 
 def test_confirm_flip_refuses_when_the_user_declines(monkeypatch):
-    prefs_project = _prefs_project()
-    project = _controller(_state(project=prefs_project))
-    # Declining with "do not show again" ticked must not silence the warning.
-    _flip_dialog(monkeypatch, confirmed=False, suppress=True)
+    project = _controller()
+    _flip_dialog(monkeypatch, confirmed=False)
 
     assert project.confirm_flip(_stored_anchoring_section()) is False
-    assert prefs_project.dialog_prefs.show_align_deletion is True
 
 
-def test_do_not_show_again_silences_the_next_flip_warning(monkeypatch):
-    prefs_project = _prefs_project()
-    project = _controller(_state(project=prefs_project))
-    shown = _flip_dialog(monkeypatch, suppress=True)
-
-    assert project.confirm_flip(_stored_anchoring_section()) is True
-    assert prefs_project.dialog_prefs.show_align_deletion is False
+def test_the_flip_warning_is_asked_every_time(monkeypatch):
+    """It announces the loss of the user's work, so it cannot be switched off."""
+    project = _controller()
+    shown = _flip_dialog(monkeypatch)
 
     assert project.confirm_flip(_stored_anchoring_section()) is True
-    assert len(shown) == 1  # the second flip went ahead unasked
+    assert project.confirm_flip(_stored_anchoring_section()) is True
+    assert len(shown) == 2
 
 
 # ---------------------------------------------------------------------------

@@ -351,9 +351,8 @@ class ProjectController:
         """Return True when a flip may proceed.
 
         Shows a warning dialog when the section has an alignment that is
-        genuinely saved or has unsaved edits, and
-        ``dialog_prefs.show_align_deletion`` is True.  If the user ticks
-        "Do not show again", the flag is persisted to the project.
+        genuinely saved or has unsaved edits. The warning cannot be switched
+        off: what it announces is the loss of the user's own work.
 
         A live plane alone isn't enough: every not-yet-aligned section carries
         an automatic proposal, which isn't something the user did and isn't
@@ -369,16 +368,9 @@ class ProjectController:
         if not has_alignment:
             return True
 
-        project = self._state.project
-        if project is None or not project.dialog_prefs.show_align_deletion:
-            return True
-
         from verso.gui.dialogs.flip_warning import confirm_flip_deletes_alignment
 
-        confirmed, suppress = confirm_flip_deletes_alignment(self._window)
-        if confirmed and suppress:
-            project.dialog_prefs.show_align_deletion = False
-        return confirmed
+        return confirm_flip_deletes_alignment(self._window)
 
     def invalidate_alignment_for_flip(
         self, section, previous_flips: tuple[bool, bool] | None = None
