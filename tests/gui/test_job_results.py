@@ -1,9 +1,9 @@
 """What JobController does with a finished job's results, and the batch clear of control points.
 
 Batch results are unsaved edits: they are parked as drafts (the detected mask in
-the draft store, proposals and control points on the section), the last-saved
-state is stashed so "Clear edits" can go back to it, and the section is marked
-unsaved. Nothing is written to the project file.
+the draft store, proposals and control points on the section) and the section is
+marked unsaved. The saved steps, which "Clear edits" goes back to, are left as
+they were, and nothing is written to the project file.
 """
 
 from __future__ import annotations
@@ -54,8 +54,8 @@ class _Harness:
     def __init__(self, monkeypatch, *sections: Section) -> None:
         monkeypatch.setattr(job_controller, "ElastixWorker", lambda: None)
         self.state = AppState()
-        self.state._project = Project(
-            name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=list(sections)
+        self.state.load_project(
+            Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=list(sections))
         )
         self.state._atlas = fake_atlas()
         self.statuses: list[str] = []
@@ -105,28 +105,12 @@ def test_detected_masks_become_unsaved_prep_drafts(monkeypatch):
 
     assert h.state.get_working("s1", "prep") is mask
     assert h.state.is_dirty("s1", "prep")
-    baseline = h.state.get_baseline("s1", "prep")
-    assert baseline == saved_prep and baseline is not s1.preprocessing
     assert s1.preprocessing == saved_prep  # the saved mask stays until the user saves
     assert not h.state.is_dirty("s2", "prep") and not h.state.has_working("s2", "prep")
     assert h.state.dirty_sections() == [(s1, {"prep"})]
     assert h.refreshes == [None] and h.writes == []
     assert h.statuses == ["Auto-detected 1 slice masks"]
     assert h.warnings == []
-
-
-def test_a_detected_mask_keeps_the_baseline_of_a_section_already_being_edited(monkeypatch):
-    s1 = _section("s1", 1)
-    h = _Harness(monkeypatch, s1)
-    last_saved = copy.deepcopy(s1.preprocessing)
-    h.state.set_baseline("s1", "prep", last_saved)
-    h.state.mark_dirty("s1", "prep")
-    s1.preprocessing.flip_horizontal = True  # the unsaved edit
-    h.controller._batch_mask_job = h.finished_job({"s1": np.ones((80, 100), bool)})
-
-    h.controller._on_batch_masks_done(1, [])
-
-    assert h.state.get_baseline("s1", "prep") is last_saved
 
 
 def test_mask_detection_errors_are_listed(monkeypatch):
@@ -164,7 +148,8 @@ def _apply_proposal_to(monkeypatch, *section_ids: str) -> list:
 def test_deepslice_proposals_become_unsaved_align_drafts(monkeypatch):
     s1, s2 = _section("s1", 1), _section("s2", 2, saved=False)
     h = _Harness(monkeypatch, s1, s2)
-    before = copy.deepcopy(s1.alignment)
+    saved_plane = list(s1.alignment.stored_anchoring)
+    h.state.mark_dirty("s1", "warp")  # DeepSlice empties the points of a plane it replaces
     calls = _apply_proposal_to(monkeypatch, "s1")
     h.controller._deepslice_reverse_axis = True
     result = object()
@@ -173,10 +158,10 @@ def test_deepslice_proposals_become_unsaved_align_drafts(monkeypatch):
 
     assert calls == [(result, True)]
     assert s1.alignment.source == "deepslice"
-    assert h.state.is_dirty("s1", "align")
+    assert h.state.is_dirty("s1", "align") and not h.state.is_dirty("s1", "warp")
     # "Clear edits" goes back to the alignment as it was before DeepSlice.
-    assert h.state.get_baseline("s1", "align") == before
-    assert not h.state.is_dirty("s2", "align") and h.state.get_baseline("s2", "align") is None
+    assert h.state.saved_steps.alignment(s1).stored_anchoring == saved_plane
+    assert not h.state.is_dirty("s2", "align")
     assert h.synced == [[s1, s2]]
     assert h.refreshes == [None] and h.writes == []
     assert h.statuses == ["Applied 1 DeepSlice suggestions"]
@@ -229,7 +214,7 @@ def test_batch_auto_points_replace_the_automatic_ones_and_keep_the_manual(monkey
 
     assert s1.warp.control_points == [_MANUAL, *_NEW_AUTO]
     assert h.state.is_dirty("s1", "warp")
-    assert h.state.get_baseline("s1", "warp") == saved_warp  # with the old automatic point
+    assert h.state.saved_steps.warp(s1) == saved_warp  # with the old automatic point
     assert s2.warp.control_points == [_MANUAL] and not h.state.is_dirty("s2", "warp")
     assert h.refreshes == [None] and h.writes == []
     assert h.statuses == ["Generated 2 control points across 1 sections"]
@@ -244,7 +229,6 @@ def test_a_section_left_without_any_point_is_not_a_draft(monkeypatch):
     h.controller._on_batch_auto_cp_done(1, ["s1.tif: registration failed"])
 
     assert not h.state.is_dirty("s1", "warp")
-    assert h.state.get_baseline("s1", "warp") is None
     assert [title for title, _text in h.warnings] == ["Some sections failed"]
 
 

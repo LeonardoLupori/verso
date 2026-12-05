@@ -7,15 +7,15 @@ methods below, so the "unsaved edits that survive navigation and revert to
 last-saved" contract lives in exactly one place.  (The read-only Overview table
 is not a canvas view and does not derive from this.)
 
-Two snapshot-ish concepts meet here; keep them distinct:
+Two concepts meet here; keep them distinct:
 
 * The **undo stack** is transient per-view session history holding
   ``_capture_edit()`` values (an anchoring list, a control-point list, or a mask
   array).  It is reset on save/revert/clear and on section load, and never
   leaves the view.  (Unrelated to ``registration._SectionSnapshot``.)
-* The **last-saved baseline** lives in the
-  :class:`~verso.gui.draft_store.DraftStore` and survives navigation;
-  ``_saved_copy()`` / ``_apply_saved()`` manage it.
+* The **saved steps** (``AppState.saved_steps``) are what the project file
+  holds for a section's alignment and warp.  Save and Reset record into them;
+  "Clear edits" returns to them (``_revert_to_saved()``).
 """
 
 from __future__ import annotations
@@ -71,13 +71,6 @@ class BaseCanvasView(QWidget):
         else:
             self._state.clear_dirty(section.id, self.STEP)
 
-    def _saved_state(self) -> Any | None:
-        """The last-saved baseline for the current section/step, if any."""
-        section = self._current_section()
-        if section is None:
-            return None
-        return self._state.get_baseline(section.id, self.STEP)
-
     # ------------------------------------------------------------------
     # Undo stack (transient per-view session history)
     # ------------------------------------------------------------------
@@ -102,7 +95,7 @@ class BaseCanvasView(QWidget):
             self._undo_stack.pop(0)
 
     def _reset_undo(self) -> None:
-        """Clear the undo history (whenever the baseline is re-snapshotted)."""
+        """Clear the undo history (save, revert, clear, section load)."""
         self._end_edit_gesture()
         self._undo_stack.clear()
 
@@ -119,20 +112,17 @@ class BaseCanvasView(QWidget):
             return False
         self._reset_undo()
         self._set_dirty(False)
-        self._state.sync_baseline(section.id, self.STEP, self._saved_copy())
+        self._state.record_view_saved(section, self.STEP)
         self._after_save()
         return True
 
     def revert(self) -> bool:
-        """Discard unsaved edits, restoring the last-saved baseline."""
-        section = self._current_section()
-        baseline = self._saved_state()
-        if section is None or baseline is None:
+        """Discard unsaved edits, returning to what was last saved."""
+        if self._current_section() is None:
             return False
-        self._apply_saved(baseline)
+        self._revert_to_saved()
         self._reset_undo()
         self._set_dirty(False)
-        self._state.sync_baseline(section.id, self.STEP, self._saved_copy())
         self._after_revert()
         return True
 
@@ -144,7 +134,7 @@ class BaseCanvasView(QWidget):
         self._wipe()
         self._reset_undo()
         self._set_dirty(False)
-        self._state.sync_baseline(section.id, self.STEP, self._saved_copy())
+        self._state.record_view_saved(section, self.STEP, reset=True)
         self._after_clear()
         return True
 
@@ -165,15 +155,11 @@ class BaseCanvasView(QWidget):
         raise NotImplementedError
 
     def _matches_saved(self, snapshot: Any) -> bool:
-        """Whether an undo snapshot equals the last-saved baseline (→ clean)."""
+        """Whether an undo snapshot equals what was last saved (→ clean)."""
         raise NotImplementedError
 
-    def _saved_copy(self) -> Any:
-        """Deep copy of the current model piece to store as the new baseline."""
-        raise NotImplementedError
-
-    def _apply_saved(self, baseline: Any) -> None:
-        """Restore ``baseline`` into the section and refresh the display (revert)."""
+    def _revert_to_saved(self) -> None:
+        """Put what was last saved back into the section and refresh the display."""
         raise NotImplementedError
 
     def _commit(self) -> bool:

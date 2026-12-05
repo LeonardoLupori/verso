@@ -13,7 +13,7 @@ pure view of the registry:
   flips during editing (driven by ``AppState.dirty_changed``);
 - ``refresh_all`` re-syncs all three bars (dirty + reset-enabled) whenever the
   current section or active view changes (the window calls it after loading the
-  view so ``has_persisted_state`` reads the freshly-synced baseline).
+  view so ``has_persisted_state`` reads the section now shown).
 
 The dependent-UI refresh (project write, overview, filmstrip) stays on the
 window in its coordinator role.
@@ -52,7 +52,7 @@ class SaveController:
         """Re-sync every save bar's dirty + reset-enabled to the current section.
 
         Called by the window whenever the current section or active view changes,
-        after the view has re-synced its baseline into AppState.
+        after the view has loaded the section.
         """
         section = self._state.current_section
         for step, (view, save_bar) in self._views.items():

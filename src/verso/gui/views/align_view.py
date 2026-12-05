@@ -12,7 +12,6 @@ Align properties page commits or wipes them.
 
 from __future__ import annotations
 
-import copy
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,7 +23,6 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.drafts import commit_alignment
-from verso.engine.model.alignment import Alignment
 from verso.gui.utils import require
 from verso.gui.views.base_canvas_view import BaseCanvasView
 from verso.gui.widgets.navigator import NavigatorPanel
@@ -58,8 +56,8 @@ class AlignView(BaseCanvasView):
         super().__init__(state, parent)
         self._panel = panel
         self._interpolation_axis = 1
-        # Dirty flag, last-saved baseline, and the undo stack live in the base
-        # (BaseCanvasView) keyed by (section.id, "align").  A continuous run of
+        # Dirty flag and the undo stack live in the base (BaseCanvasView) keyed
+        # by (section.id, "align").  A continuous run of
         # pan events is coalesced into a single undo step via the idle timer.
         self._active = False
         self._pan_run_active = False
@@ -137,13 +135,8 @@ class AlignView(BaseCanvasView):
         self._panel.overlay_post_processor = None
         self._panel.cursor_to_atlas_mapper = None
         self._panel.update_overlay()
-        # Re-sync the baseline in case the section was loaded before activate.
-        # A no-op while dirty, so the stashed last-saved plane survives.  The
-        # save bar's dirty state is refreshed by the window on view entry.
+        # The save bar's dirty state is refreshed by the window on view entry.
         self._reset_undo()
-        section = self._panel.section
-        if section is not None:
-            self._state.sync_baseline(section.id, "align", copy.deepcopy(section.alignment))
 
     def deactivate(self) -> None:
         """Release any state set on the panel."""
@@ -165,22 +158,13 @@ class AlignView(BaseCanvasView):
 
     def _on_section_loaded(self, section) -> None:
         # The canvas panel is shared across views and emits section_loaded to
-        # every connected view.  Ignore it while another view owns the panel:
-        # reacting here would clobber this view's dirty flag / baseline with the
-        # currently-loaded section.  activate() re-syncs baseline + dirty state
-        # from the registry on entry.
+        # every connected view.  Ignore it while another view owns the panel.
         if not self._active:
             return
         self._navigator.set_stretch_enabled(section is not None)
         self._reset_undo()
         if section is None:
             self._navigator.set_anchoring(None)
-            return
-        # Persisted edits are not discarded on navigation; the section's dirty
-        # state and last-saved baseline live in AppState.  Re-sync the baseline
-        # (a no-op while dirty, so the stash survives).  The window refreshes the
-        # save bar for the new section.
-        self._state.sync_baseline(section.id, "align", copy.deepcopy(section.alignment))
 
     def _on_overlay_updated(self, anchoring, _display_w, _display_h) -> None:
         self._navigator.set_anchoring(anchoring)
@@ -351,7 +335,7 @@ class AlignView(BaseCanvasView):
         if section is None:
             return False
         # The saved plane only changes on save/clear, so this reflects the
-        # last-saved state even mid-edit — no baseline lookup needed.
+        # last-saved state even mid-edit.
         return section.alignment.is_registered
 
     def _capture_edit(self) -> list[float]:
@@ -364,12 +348,9 @@ class AlignView(BaseCanvasView):
         self._panel.update_overlay()
 
     def _matches_saved(self, snapshot: list[float]) -> bool:
-        baseline = self._saved_state()
-        base_anchoring = baseline.current_anchoring if baseline is not None else None
-        return snapshot == base_anchoring
-
-    def _saved_copy(self) -> Alignment:
-        return copy.deepcopy(require(self._panel.section).alignment)
+        # A section that was never saved has no saved plane to go back to.
+        saved = self._state.saved_steps.alignment(require(self._panel.section))
+        return saved.is_registered and snapshot == saved.current_anchoring
 
     def _commit(self) -> bool:
         """Seed a default plane if untouched, then promote to stored + COMPLETE."""
@@ -386,9 +367,17 @@ class AlignView(BaseCanvasView):
         commit_alignment(section)
         return True
 
-    def _apply_saved(self, baseline: Alignment) -> None:
+    def _revert_to_saved(self) -> None:
         section = require(self._panel.section)
-        section.alignment = copy.deepcopy(baseline)
+        saved = self._state.saved_steps
+        section.alignment = saved.alignment(section)
+        if not self._state.is_dirty(section.id, "warp"):
+            # DeepSlice and the default proposal empty the control points of the
+            # plane they replace; they come back with it. (Mirrors what Save
+            # records, see AppState.record_view_saved.)
+            section.warp = saved.warp(section)
+        # A section that was never saved is left without a plane here;
+        # _after_revert has the window give it the default proposal again.
         self._sync_position_from_anchoring(section.alignment.current_anchoring)
         self._panel.update_overlay()
 
@@ -408,7 +397,6 @@ class AlignView(BaseCanvasView):
         self.alignments_updated.emit()
 
     def _after_revert(self) -> None:
-        self.anchoring_changed.emit(list(require(self._panel.section).alignment.current_anchoring))
         self.alignments_updated.emit()
 
     def _after_clear(self) -> None:

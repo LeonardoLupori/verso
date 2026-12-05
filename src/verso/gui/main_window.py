@@ -352,7 +352,7 @@ class MainWindow(QMainWindow):
 
         Delegates to SaveController, which reads dirty state from AppState (the
         single source of truth) and each view's ``has_persisted_state``.  Called
-        after the active view has re-synced its baseline (section/view change,
+        after the active view has loaded the section (section/view change,
         save, revert) so the reads are current.
         """
         self._saves.refresh_all()

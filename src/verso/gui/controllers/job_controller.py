@@ -109,23 +109,14 @@ class JobController:
         worker = self._batch_mask_job.worker if self._batch_mask_job is not None else None
         project = self._state.project
         if worker is not None and project is not None:
-            import copy
-
-            by_id = {s.id: s for s in project.sections}
+            known = {s.id for s in project.sections}
             for sid, mask in worker.results.items():
-                section = by_id.get(sid)
-                if section is None:
+                if sid not in known:
                     continue
                 # The detected mask is an unsaved edit: park it in the draft
                 # store's "prep" working payload (kept in RAM, shown yellow until
                 # the user saves).
                 self._state.set_working(sid, "prep", mask)
-                # Stash the last-saved baseline before dirtying so "Clear edits"
-                # can revert — the mask edit lives in the working payload, so the
-                # section's current preprocessing is still the last-saved state.
-                # Mirrors the DeepSlice flow; sync_baseline on load is a no-op
-                # while dirty.
-                self._state.set_baseline(sid, "prep", copy.deepcopy(section.preprocessing))
                 self._state.mark_dirty(sid, "prep")
 
         self._state.notify_sections_changed()
@@ -189,18 +180,12 @@ class JobController:
         )
 
     def _on_deepslice_done(self, result) -> None:
-        import copy
-
         project = self._state.project
         if project is None:
             return
         if not warn_if_missing_dimensions(self._window, project.sections):
             return
         from verso.engine.deepslice import apply_deepslice_suggestions
-
-        # Snapshot last-saved alignments before applying so dirtied sections can
-        # revert to their genuine baseline via "Clear edits".
-        baselines = {s.id: copy.deepcopy(s.alignment) for s in project.sections}
 
         touched = apply_deepslice_suggestions(
             project, result, reverse_axis=self._deepslice_reverse_axis
@@ -209,10 +194,13 @@ class JobController:
 
         # DeepSlice proposals are unsaved edits: flag the sections it touched as
         # dirty so the Overview table and filmstrip show them yellow until the
-        # user saves (mirroring the batch-mask flow).
+        # user saves (mirroring the batch-mask flow). DeepSlice emptied their
+        # control points with the plane, so no unsaved Warp edit is left: saving
+        # the new plane saves the empty warp with it, and "Clear edits" in Align
+        # brings plane and points back together.
         for section_id in touched:
-            self._state.set_baseline(section_id, "align", baselines[section_id])
             self._state.mark_dirty(section_id, "align")
+            self._state.clear_dirty(section_id, "warp")
 
         # Emitting reloads the active view (so the align SaveBar reflects the new
         # dirty state), re-renders the panel, and refreshes overview/filmstrip.
@@ -282,6 +270,7 @@ class JobController:
             include_complete=True,
         )
         self._project.sync_position_mm(project.sections)
+        self._state.record_all_saved()
         self._project.write_project()
         self._state.notify_sections_changed()
         self._state.show_status(f"Cleared all alignments and restored {changed} default proposals")
@@ -313,6 +302,7 @@ class JobController:
                     Path(old).unlink(missing_ok=True)
                 removed += 1
             section.preprocessing.slice_mask_path = None
+        self._state.record_all_saved()
         self._project.write_project()
         self._state.notify_sections_changed()
         self._state.show_status(f"Cleared {removed} slice masks")
@@ -358,6 +348,7 @@ class JobController:
                 section.warp.status = AlignmentStatus.COMPLETE
             else:
                 section.warp.status = AlignmentStatus.IN_PROGRESS
+        self._state.record_all_saved()
         self._project.write_project()
         self._state.notify_sections_changed()
         self._state.show_status(f"Cleared {kind} control points on {cleared} sections")
@@ -515,8 +506,6 @@ class JobController:
         )
 
     def _on_batch_auto_cp_done(self, completed: int, errors: list[str]) -> None:
-        import copy
-
         worker = self._auto_cp_job.worker if self._auto_cp_job is not None else None
         project = self._state.project
         total = 0
@@ -526,20 +515,14 @@ class JobController:
                 section = by_id.get(sid)
                 if section is None:
                     continue
-                # Snapshot the last-saved warp before mutating so "Clear edits" /
-                # "Discard all" can revert to the genuine baseline - this should work
-                # as with the DeepSlice/batch worflows
-                self._state.set_baseline(sid, "warp", copy.deepcopy(section.warp))
                 manual = [cpy for cpy in section.warp.control_points if not cpy.auto]
                 section.warp.control_points = manual + list(cps)
                 total += len(cps)
                 # Batch-generated control points are unsaved edits: flag each
-                # section dirty again - same behaviour as batch wflows
+                # section dirty again - same behaviour as batch wflows. A
+                # section left without any point is not a draft.
                 if section.warp.control_points:
                     self._state.mark_dirty(sid, "warp")
-                else:
-                    # No points at all: not a draft — drop the baseline we stashed.
-                    self._state.pop_baseline(sid, "warp")
         self._state.notify_sections_changed()
         self._state.show_status(f"Generated {total} control points across {completed} sections")
         warn_errors(
