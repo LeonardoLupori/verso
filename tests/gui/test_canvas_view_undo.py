@@ -112,9 +112,9 @@ def _paint(view: PrepView, x: float = 5.0, y: float = 5.0) -> None:
 
 
 def _flip(rig: _Rig) -> None:
-    """Toggle the horizontal flip as the window does."""
+    """Toggle the horizontal flip. The window writes it at once; the view takes no part."""
     rig.s0.preprocessing.flip_horizontal = not rig.s0.preprocessing.flip_horizontal
-    rig.view.mark_flip_changed()
+    rig.saves.refresh_all()
 
 
 def _saved_mask(section: Section) -> np.ndarray:
@@ -186,12 +186,12 @@ def test_save_writes_this_slices_mask_and_leaves_other_slices_drafts(rig):
     assert rig.buttons() == (False, False, True)
 
 
-def test_save_of_a_flip_alone_writes_no_mask(rig, tmp_path):
+def test_a_flip_is_not_an_edit_of_this_view(rig, tmp_path):
     _flip(rig)
 
-    assert rig.view.save() is True
-
     assert not rig.dirty()
+    assert rig.buttons() == (False, False, False)
+    assert rig.view.save() is False
     assert rig.s0.preprocessing.slice_mask_path is None
     assert not (tmp_path / "masks").exists()  # folders are made by the first file
 
@@ -221,7 +221,7 @@ def test_clear_edits_goes_back_to_the_last_save_without_touching_the_disk(rig):
 
     assert rig.window_calls == ["save", "revert"]
     np.testing.assert_array_equal(rig.mask(), saved)
-    assert rig.s0.preprocessing.flip_horizontal is False
+    assert rig.s0.preprocessing.flip_horizontal is True  # a flip is not an unsaved edit
     assert rig.state.get_working("s0", "prep") is None
     assert not rig.dirty()
     assert slice_mask_path_for(rig.s0).read_bytes() == on_disk
@@ -230,7 +230,6 @@ def test_clear_edits_goes_back_to_the_last_save_without_touching_the_disk(rig):
 
 def test_clear_edits_on_a_never_saved_slice_goes_back_to_the_default(rig, tmp_path):
     _paint(rig.view)
-    _flip(rig)
 
     rig.bar._revert_btn.click()
 
@@ -266,28 +265,27 @@ def test_reset_wipes_saved_and_unsaved_changes(rig):
 
 
 def test_reset_of_unsaved_edits_alone_is_offered_and_wipes_them(rig):
-    _flip(rig)
+    _paint(rig.view)
     assert rig.buttons() == (True, True, True)
 
     rig.bar._reset_btn.click()
 
+    assert not rig.mask().any()
     assert rig.s0.preprocessing == Preprocessing()
     assert not rig.dirty()
-    assert rig.s0.alignment.is_registered  # no saved flip was removed
 
 
-def test_reset_that_removes_a_saved_flip_discards_the_alignment_made_on_it(rig):
-    """The plane was fitted to the flipped image, so it goes with the flip."""
+def test_reset_deletes_the_mask_and_keeps_the_flip_and_the_alignment_made_on_it(rig):
+    """Only the flip buttons remove a flip, and they warn first."""
     _flip(rig)
+    _paint(rig.view)
     rig.bar._save_btn.click()
-    invalidated: list[None] = []
-    rig.view.alignment_invalidated.connect(lambda: invalidated.append(None))
 
     rig.bar._reset_btn.click()
 
-    assert rig.s0.preprocessing.flip_horizontal is False
-    assert not rig.s0.alignment.is_registered
-    assert len(invalidated) == 1
+    assert rig.s0.preprocessing == Preprocessing(flip_horizontal=True)
+    assert not slice_mask_path_for(rig.s0).exists()
+    assert rig.s0.alignment.is_registered
 
 
 # ---------------------------------------------------------------------------
@@ -320,16 +318,6 @@ def test_undo_of_the_later_edit_keeps_the_earlier_one_unsaved(rig):
     np.testing.assert_array_equal(rig.mask(), first)
     assert rig.dirty()
     np.testing.assert_array_equal(rig.state.get_working("s0", "prep"), first)
-
-
-def test_undo_of_a_mask_edit_stays_dirty_while_a_flip_is_unsaved(rig):
-    _flip(rig)
-    _paint(rig.view)
-
-    rig.view.undo()
-
-    assert not rig.mask().any()
-    assert rig.dirty()  # the flip is still to be saved
 
 
 def test_undo_history_holds_the_last_ten_edits(rig):

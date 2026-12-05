@@ -118,16 +118,14 @@ def test_readable_mask_takes_every_edit(qtbot, tmp_path: Path, monkeypatch, edit
 
 
 def test_save_leaves_the_unreadable_file_alone(qtbot, tmp_path: Path, monkeypatch):
-    """A flip can still be saved; the refused mask edits put nothing in that Save."""
+    """The refused mask edits put nothing in a Save."""
     view, state, section, mask_path, _warnings = _prep_with_mask(
         qtbot, tmp_path, monkeypatch, b"not a png"
     )
     for edit in _EDITS.values():
         edit(view)
-    section.preprocessing.flip_horizontal = True
-    view.mark_flip_changed()
 
-    assert view.save() is True
+    assert view.save() is False
 
     assert mask_path.read_bytes() == b"not a png"
     assert section.preprocessing.slice_mask_path == str(mask_path)

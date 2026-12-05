@@ -62,15 +62,11 @@ def reset_alignment(section: Section) -> None:
 def commit_prep_draft(section: Section, mask: np.ndarray | None) -> None:
     """Write an unsaved slice *mask* to disk and update the preprocessing path.
 
-    ``mask`` is the section's in-progress slice mask (``None`` when only flips
-    changed, in which case there is nothing to write — flips live on
-    ``section.preprocessing`` and are persisted with the project).
+    ``mask`` is the section's in-progress slice mask; ``None`` means there is
+    nothing to write.
 
-    A flip invalidates the alignment **at the moment the user toggles it** (the
-    GUI wipes the alignment + warp then), not here — so committing a prep draft
-    only writes the mask and never touches the alignment.  This keeps an
-    alignment the user (re)did *after* a flip from being clobbered when the flip
-    is later saved.
+    Flips are not drafts and are not handled here: the GUI writes a flip, and
+    wipes the alignment + warp it invalidates, the moment the user confirms it.
     """
     if mask is not None:
         path = slice_mask_path_for(section)
