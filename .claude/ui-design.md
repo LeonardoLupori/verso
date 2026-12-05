@@ -64,8 +64,12 @@ Implemented in `src/verso/gui/views/prep_view.py`. See [prep-view.md](prep-view.
 for the full specification.
 
 - Single canvas with the section and slice-mask overlay.
-- All Prep interactions (flip, mask paint) are draft mutations
-  that only persist on **Save**.
+- Mask edits (paint, autodetect, erode / expand) are drafts that only
+  persist on **Save**.
+- A flip is not a draft. It is written to `project.json` when toggled, after
+  a warning if it deletes an alignment or control points, and it cannot be
+  undone by flipping back or by Discard. **Reset** deletes the mask and
+  keeps the flip.
 
 ### 3. Align
 
@@ -80,7 +84,9 @@ Implemented in `src/verso/gui/views/align_view.py`.
   stored_anchoring` and sets the slice's alignment status to `COMPLETE` — the
   only way a section becomes aligned for exports (saving an untouched proposal
   accepts it). **Clear edits** reverts
-  unsaved anchoring back to the last-saved plane. **Reset** wipes the
+  unsaved anchoring back to the last-saved plane (the default proposal on a
+  section that was never saved) and brings back the saved control points
+  that DeepSlice or a proposal emptied with the plane. **Reset** wipes the
   alignment + the slice's warp control points (since they were anchored to
   the old plane).
 
@@ -122,7 +128,9 @@ the Save / Clear edits / Reset buttons are always visible.
 with three buttons:
 
 - **Save** — enabled when the view has unsaved draft edits; commits them
-  to the in-memory `Section` and triggers a `project.json` write.
+  to the in-memory `Section` and triggers a `project.json` write. The write
+  holds only what was saved: unsaved edits of other sections and of the
+  other steps of this section stay out of the file.
 - **Clear edits** — enabled when the view has unsaved edits; reverts those
   edits back to the last-saved version (or to default if this slice/view
   was never saved). The on-disk project is **not** touched.
@@ -136,15 +144,16 @@ mirrors `dirty_changed` to `SaveBarBox.set_dirty` (which drives the Save +
 Clear-edits buttons and one half of Reset) and calls `set_reset_enabled`
 with `has_persisted_state()` (the other half of Reset).
 
-**Draft semantics.** All in-canvas edits mutate `Section` in memory but
-take a deep-copy *baseline* snapshot of the last-saved state. `save()`
-commits the draft to disk; `revert()` rolls the in-memory `Section` back
-to that baseline (the per-view **Clear edits**); `clear()` wipes the
-slice's view-specific state to disk (the per-view **Reset**). Because
-edits survive slice/view navigation, the baseline is preserved across
-navigation in `AppState` (`set_baseline` / `get_baseline` / `pop_baseline`,
-keyed by `(section_id, step)`) so **Clear edits** still reverts to the
-genuine last-saved state after navigating away and back. Close,
+**Draft semantics.** All in-canvas edits mutate `Section` in memory. What
+was last saved for each section's alignment and warp is kept in
+`AppState.saved_steps` (`SavedSteps` in `engine/drafts.py`), and every
+`project.json` write goes through it, so the file never holds an unsaved
+edit. `save()` commits the draft and records it as saved; `revert()` puts
+the saved step back into the in-memory `Section` (the per-view **Clear
+edits**); `clear()` wipes the slice's view-specific state, records the
+wipe and writes it (the per-view **Reset**). Prep's only draft is the
+slice mask, held in the draft store until it is saved. Edits survive
+slice/view navigation. Close,
 open-other-project, import, batch, and export all route through
 `MainWindow._confirm_discard_active_draft()` which offers
 **Save / Discard / Cancel** across every dirty section.

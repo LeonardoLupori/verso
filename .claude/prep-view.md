@@ -29,11 +29,10 @@ _undo_stack: list[np.ndarray]          # slice mask only, shallow (base _UNDO_LI
 ```
 
 `PrepView` derives from `gui/views/base_canvas_view.py::BaseCanvasView` (shared
-with Align/Warp): the dirty flag, last-saved baseline, and save/revert/clear/undo
-flow live there. The unsaved mask is the draft store's `"prep"` **working**
-payload (so it survives navigation and drives the Overview mask dot); an unsaved
-flip is detected by comparing `section.preprocessing` to the baseline. Prep is
-"dirty" when either differs from the last-saved state.
+with Align/Warp): the dirty flag and the save/revert/clear/undo flow live there.
+The unsaved mask is the draft store's `"prep"` **working** payload (so it
+survives navigation and drives the Overview mask dot). Prep is "dirty" when a
+mask edit is pending. A flip is not a draft (see section 5).
 
 Masks are stored in the **unflipped** (storage) frame; flips are applied at
 display time via `np.fliplr` / `np.flipud`. Mouse coordinates from the canvas
@@ -131,15 +130,19 @@ are:
 
 | Method | Effect |
 |---|---|
-| `save()` | Write the dirty slice-mask PNG, sync `section.preprocessing.slice_mask_path`. Re-snapshot `_baseline_preprocessing`. It never touches the alignment: a flip wipes the slice's alignment + warp the moment it is toggled (`ProjectController.invalidate_alignment_for_flip`; the old alignment was anchored in the other frame). Flipping back to the original orientation restores them exactly, unsaved-edit flags included, unless the alignment was edited or the project was written in between (issue #53). |
-| `clear()` | Delete the slice-mask PNG from disk, reset `section.preprocessing` to defaults, drop in-memory buffers, re-snapshot baseline. If a flip toggled to False as part of clearing, also wipe alignment + warp. |
-| `discard()` | Deep-copy `_baseline_preprocessing` back onto the section, drop in-memory buffers, reload the mask from disk. Used on slice change, view switch, and when the user picks Discard in a Save/Discard/Cancel dialog. |
+| `save()` | Write the dirty slice-mask PNG, sync `section.preprocessing.slice_mask_path`. It never touches the flips or the alignment. |
+| `clear()` | Delete the slice-mask PNG from disk, set `slice_mask_path` to `None`, drop in-memory buffers (the per-view **Reset**). The flips and the alignment are kept. |
+| `revert()` | Drop the unsaved mask and reload the saved mask from disk (the per-view **Clear edits**). The flips are kept. |
 | `is_dirty()` | True iff any draft change is pending. Drives `SaveBarBox.set_dirty`. |
 | `has_persisted_state()` | True iff there's anything saved on disk to clear. Drives `SaveBarBox.set_clear_enabled`. |
 
-`mark_flip_changed()` is called by `MainWindow._on_flip_*_changed` after
-toggling a flip flag on the section, so the view marks itself dirty and
-the alignment-wipe side-effect is deferred to `save()`.
+A flip is not part of this flow. `MainWindow._on_flip_changed` asks for
+confirmation when the flip would delete a saved alignment, control points
+or unsaved Align / Warp edits (`ProjectController.confirm_flip`; the
+warning cannot be switched off). It then sets the flag, wipes the section's
+alignment + warp and records the wipe as saved
+(`ProjectController.flip_changed`), and writes `project.json` at once.
+Flipping back restores nothing, and Discard does not undo a flip.
 
 A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
 `MainWindow` wires it to `props.prep.save_bar.set_dirty`.
@@ -162,10 +165,10 @@ A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
 ## 7. Persistence
 
 - On `load_section`: read the PNG from `slice_mask_path` if set; otherwise
-  start with an empty slice mask. Deep-copy `section.preprocessing` into
-  `_baseline_preprocessing`.
-- On slice change or view switch: `discard()` reverts the section's
-  preprocessing to baseline and reloads PNGs.
+  start with an empty slice mask. An unsaved mask held in the draft store
+  is shown instead.
+- On slice change or view switch: an unsaved mask stays in the draft store
+  and is shown again when the slice is reopened.
 - On **Save** (via `SaveBarBox`): write any dirty PNGs, persist
   preprocessing field changes, then `MainWindow` writes `project.json`.
   The SaveBar button is scoped to the current slice/view. `Ctrl+S` is
