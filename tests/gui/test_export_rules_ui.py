@@ -214,20 +214,18 @@ def test_stop_prompt_offers_no_rule_change_for_unsaved_edits_alone(monkeypatch):
 # --- Export > Export rules… --------------------------------------------------
 
 
-def _rules_editor(monkeypatch, project, *, choose_fallback=True, accept=True, on_prompt=None):
+def _rules_editor(monkeypatch, project, *, choose_fallback=True, accept=True):
     """An ExportController whose rules dialog is answered without being shown.
 
     Returns ``(controller, state, seen)``; ``seen.prompts`` counts the save
     prompts and ``seen.syncs`` lists the ``sync_dependent_ui`` arguments.
     """
     state = SimpleNamespace(project=project)
-    seen = SimpleNamespace(prompts=0, syncs=[], proceed=True)
+    seen = SimpleNamespace(prompts=0, syncs=[])
 
     def confirm_discard_active_draft() -> bool:
         seen.prompts += 1
-        if on_prompt is not None:
-            on_prompt(state)
-        return seen.proceed
+        return True
 
     window = SimpleNamespace(
         _state=state,
@@ -261,7 +259,7 @@ def test_saving_the_rules_dialog_stores_the_rules_and_writes_the_project(monkeyp
     assert controller.edit_export_rules() == _CHANGED
 
     assert project.export_rules == _CHANGED
-    assert seen.prompts == 1  # unsaved edits are saved or discarded before the write
+    assert seen.prompts == 0  # the write leaves unsaved edits out, so nothing is asked
     assert seen.syncs == [{"write": True}]
 
 
@@ -278,32 +276,6 @@ def test_the_rules_dialog_without_a_change_writes_nothing(monkeypatch, answer):
 
     assert project.export_rules == ExportRules()
     assert seen.prompts == 0 and seen.syncs == []
-
-
-def test_cancelling_the_save_prompt_keeps_the_old_rules(monkeypatch):
-    project = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a")])
-    controller, _state, seen = _rules_editor(monkeypatch, project)
-    seen.proceed = False
-
-    assert controller.edit_export_rules() is None
-
-    assert project.export_rules == ExportRules()
-    assert seen.syncs == []
-
-
-def test_new_rules_go_to_the_project_reloaded_by_discard(monkeypatch):
-    old = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a")])
-    reloaded = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a")])
-
-    def discard(state) -> None:
-        state.project = reloaded
-
-    controller, _state, _seen = _rules_editor(monkeypatch, old, on_prompt=discard)
-
-    assert controller.edit_export_rules() == _CHANGED
-
-    assert reloaded.export_rules == _CHANGED
-    assert old.export_rules == ExportRules()
 
 
 # --- the Ready column --------------------------------------------------------

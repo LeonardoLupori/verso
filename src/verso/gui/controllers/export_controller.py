@@ -253,14 +253,8 @@ class ExportController:
         dlg = ExportRulesDialog(project.export_rules, self._window)
         if dlg.exec() != dlg.DialogCode.Accepted or dlg.rules() == project.export_rules:
             return None
-        # Writing project.json also writes unsaved edits that live on the project
-        # (warp points, flips), so they are saved or discarded first. Discard
-        # reloads the project, so it is read again afterwards.
-        if not self._window.confirm_discard_active_draft():
-            return None
-        project = self._state.project
-        if project is None:
-            return None
+        # The write holds each section's alignment and warp as last saved, so
+        # unsaved edits stay unsaved and need no prompt here.
         project.export_rules = dlg.rules()
         self._window.sync_dependent_ui(write=True)
         return project.export_rules
