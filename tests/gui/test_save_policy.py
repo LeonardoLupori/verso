@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import QMessageBox
 from fakes import fake_atlas, make_section
 from verso.engine import deepslice
 from verso.engine.drafts import SavedSteps
+from verso.engine.export_rules import ExportRules
 from verso.engine.io import image_io
 from verso.engine.io.annotation_io import load_annotations
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
@@ -25,6 +26,7 @@ from verso.engine.model.project import AtlasRef, ChannelSpec, Project
 from verso.gui import file_dialogs, menus
 from verso.gui import main_window as main_window_module
 from verso.gui.controllers import job_controller, project_controller
+from verso.gui.dialogs.export_rules import ExportRulesDialog
 
 _SHAPE = (40, 30, 20)  # (AP, DV, LR)
 _PLANE = [0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]  # coronal, inside _SHAPE
@@ -354,6 +356,29 @@ def test_a_batch_clear_is_what_later_writes_hold(opened, monkeypatch):
     assert s1.warp.control_points == []
     assert _in_file(path, 0).warp.control_points == []
     assert _in_file(path, 0).alignment.stored_anchoring == _PLANE
+
+
+def test_changing_the_export_rules_asks_nothing_and_leaves_unsaved_edits_unsaved(
+    opened, monkeypatch
+):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    edited = _edit_plane(window, s1)
+    asked = _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Cancel)
+
+    def choose_a_fallback(dialog) -> ExportRulesDialog.DialogCode:
+        dialog._fallback_buttons["no_control_points"].setChecked(True)
+        return ExportRulesDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ExportRulesDialog, "exec", choose_a_fallback)
+
+    assert window._export.edit_export_rules() == ExportRules(no_control_points="alignment_only")
+
+    assert asked == []
+    on_disk = Project.load(path)
+    assert on_disk.export_rules == ExportRules(no_control_points="alignment_only")
+    assert on_disk.sections[0].alignment.stored_anchoring == _PLANE
+    assert s1.alignment.current_anchoring == edited and window._state.is_dirty(s1.id, "align")
 
 
 # ----------------------------------------------------------------------
