@@ -1,9 +1,11 @@
-"""The save policy on a real MainWindow: Save all, Discard all and the unsaved-changes prompt.
+"""The save policy on a real MainWindow: what a write holds, Save all, Discard all, the prompt.
 
-Edits are drafts until saved. Save all (Ctrl+S) saves the active view plus every
-other unsaved section and step, then writes the project file once; Discard all
-reloads the last-saved project; anything that would lose drafts first asks
-Save / Discard / Cancel (``MainWindow.confirm_discard_active_draft``).
+Edits are drafts until saved. Whatever writes the project file, the file holds
+each section's alignment and warp as last saved, never an unsaved edit (issue
+#77). Save all (Ctrl+S) saves the active view plus every other unsaved section
+and step, then writes the project file once; Discard all reloads the last-saved
+project; anything that would lose drafts first asks Save / Discard / Cancel
+(``MainWindow.confirm_discard_active_draft``).
 """
 
 from __future__ import annotations
@@ -14,13 +16,15 @@ from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import QMessageBox
 
 from fakes import fake_atlas, make_section
+from verso.engine import deepslice
+from verso.engine.drafts import SavedSteps
 from verso.engine.io import image_io
 from verso.engine.io.annotation_io import load_annotations
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import AtlasRef, ChannelSpec, Project
 from verso.gui import file_dialogs, menus
 from verso.gui import main_window as main_window_module
-from verso.gui.controllers import project_controller
+from verso.gui.controllers import job_controller, project_controller
 
 _SHAPE = (40, 30, 20)  # (AP, DV, LR)
 _PLANE = [0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]  # coronal, inside _SHAPE
@@ -81,13 +85,13 @@ def opened(main_window, tmp_path):
 
 def _count_project_writes(monkeypatch) -> list:
     writes: list = []
-    save = Project.save
+    save = SavedSteps.save
 
-    def counting_save(self, path):
+    def counting_save(self, project, path):
         writes.append(path)
-        return save(self, path)
+        return save(self, project, path)
 
-    monkeypatch.setattr(Project, "save", counting_save)
+    monkeypatch.setattr(SavedSteps, "save", counting_save)
     return writes
 
 
@@ -115,6 +119,241 @@ def _edit_plane(window, section) -> list[float]:
         section.alignment.source = "manual"  # as MainWindow._on_anchoring_changed tags it
     window._state.mark_dirty(section.id, "align")
     return edited
+
+
+def _add_point(window, section) -> ControlPoint:
+    """An unsaved control point on ``section``, as a click in the Warp view leaves it."""
+    point = ControlPoint(0.1, 0.2, 0.3, 0.4)
+    section.warp.control_points.append(point)
+    window._state.mark_dirty(section.id, "warp")
+    return point
+
+
+def _show(window, view, index: int) -> None:
+    window._switch_view(view)
+    window._state.set_section(index)
+
+
+def _in_file(path, index: int):
+    """Section ``index`` as the project file holds it."""
+    return Project.load(path).sections[index]
+
+
+def _saved_point_on_s1(window) -> ControlPoint:
+    """Give s001 one saved control point, through the Warp view's Save."""
+    s1 = window._state.project.sections[0]
+    _show(window, menus.VIEW_WARP, 0)
+    point = _add_point(window, s1)
+    window._saves.on_save("warp")
+    assert not window._state.any_dirty()
+    return point
+
+
+def _run_deepslice_on_s1(window, monkeypatch) -> list[float]:
+    """DeepSlice proposes a plane for s001, emptying its control points; returns the plane."""
+    proposed = [v + 2.0 for v in _PLANE]
+
+    def apply_deepslice_suggestions(project, _result, *, reverse_axis):
+        section = project.sections[0]
+        section.alignment.set_auto_proposal(list(proposed), source="deepslice")
+        section.warp.control_points.clear()
+        return {section.id}
+
+    monkeypatch.setattr(deepslice, "apply_deepslice_suggestions", apply_deepslice_suggestions)
+    window._jobs._on_deepslice_done(object())
+    return proposed
+
+
+# ----------------------------------------------------------------------
+# A write holds only what was saved (issue #77)
+# ----------------------------------------------------------------------
+
+
+def test_saving_one_section_keeps_another_sections_unsaved_points_out_of_the_file(opened):
+    window, path = opened
+    s1, s2, _s3 = window._state.project.sections
+    _add_point(window, s1)
+    _show(window, menus.VIEW_ALIGN, 1)
+    edited = _edit_plane(window, s2)
+
+    window._saves.on_save("align")  # the Save button of the Align view, on s002
+
+    assert _in_file(path, 1).alignment.stored_anchoring == edited
+    assert _in_file(path, 0).warp.control_points == []
+    assert window._state.is_dirty(s1.id, "warp") and len(s1.warp.control_points) == 1
+
+    window._project.discard_all()  # and so Discard really goes back
+
+    assert window._state.project.sections[0].warp.control_points == []
+
+
+def test_align_save_keeps_the_same_sections_unsaved_points_out_of_the_file(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _show(window, menus.VIEW_ALIGN, 0)
+    edited = _edit_plane(window, s1)
+    _add_point(window, s1)
+
+    window._saves.on_save("align")
+
+    in_file = _in_file(path, 0)
+    assert in_file.alignment.stored_anchoring == edited
+    assert in_file.warp.control_points == []
+    assert window._state.is_dirty(s1.id, "warp") and not window._state.is_dirty(s1.id, "align")
+
+
+def test_prep_save_writes_the_mask_and_no_unsaved_plane_or_points(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _edit_plane(window, s1)
+    _add_point(window, s1)
+    _show(window, menus.VIEW_PREP, 0)
+    window._prep.autodetect_mask()
+
+    window._saves.on_save("prep")
+
+    in_file = _in_file(path, 0)
+    assert in_file.preprocessing.slice_mask_path
+    assert in_file.alignment.stored_anchoring == _PLANE
+    assert in_file.warp.control_points == []
+    assert window._state.is_dirty(s1.id, "align") and window._state.is_dirty(s1.id, "warp")
+
+
+def test_a_settings_write_keeps_unsaved_edits_out_of_the_file(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _edit_plane(window, s1)
+    _add_point(window, s1)
+    window._state.project.cp_size = 23
+
+    assert window._project.write_project() is True  # as the elastix-parameters dialog does
+
+    on_disk = Project.load(path)
+    assert on_disk.cp_size == 23
+    assert on_disk.sections[0].alignment.stored_anchoring == _PLANE
+    assert on_disk.sections[0].warp.control_points == []
+    assert window._state.is_dirty(s1.id, "align") and window._state.is_dirty(s1.id, "warp")
+
+
+def test_warp_save_on_a_never_saved_section_saves_the_plane_under_the_points(opened):
+    window, path = opened
+    s2 = window._state.project.sections[1]
+    _show(window, menus.VIEW_WARP, 1)
+    placed_on = list(s2.alignment.current_anchoring)  # an untouched proposal
+    _add_point(window, s2)
+
+    window._saves.on_save("warp")
+
+    in_file = _in_file(path, 1)
+    assert in_file.alignment.stored_anchoring == placed_on
+    assert len(in_file.warp.control_points) == 1
+    assert not window._state.any_dirty()
+
+
+def test_warp_save_without_points_leaves_an_unsaved_plane_edit_unsaved(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _show(window, menus.VIEW_WARP, 0)
+    _edit_plane(window, s1)
+
+    window._saves.on_save("warp")
+
+    assert _in_file(path, 0).alignment.stored_anchoring == _PLANE
+    assert window._state.is_dirty(s1.id, "align")
+
+
+def test_align_save_after_deepslice_saves_the_new_plane_without_the_old_points(opened, monkeypatch):
+    window, path = opened
+    _saved_point_on_s1(window)
+    _show(window, menus.VIEW_ALIGN, 0)
+    proposed = _run_deepslice_on_s1(window, monkeypatch)
+
+    window._saves.on_save("align")
+
+    in_file = _in_file(path, 0)
+    assert in_file.alignment.stored_anchoring == proposed
+    assert in_file.warp.control_points == []
+    assert not window._state.any_dirty()
+
+
+def test_clear_edits_after_deepslice_brings_back_the_plane_and_its_points(opened, monkeypatch):
+    window, _path = opened
+    s1 = window._state.project.sections[0]
+    point = _saved_point_on_s1(window)
+    _show(window, menus.VIEW_ALIGN, 0)
+    _run_deepslice_on_s1(window, monkeypatch)
+    assert s1.warp.control_points == []
+
+    window._saves.on_revert("align")  # "Clear edits"
+
+    assert s1.alignment.stored_anchoring == _PLANE and s1.alignment.is_registered
+    assert s1.alignment.current_anchoring == _PLANE
+    assert s1.warp.control_points == [point]
+    assert not window._state.any_dirty()
+
+
+def test_clear_edits_on_a_never_saved_section_goes_back_to_the_default_proposal(opened):
+    window, path = opened
+    s2 = window._state.project.sections[1]
+    _show(window, menus.VIEW_ALIGN, 1)
+    proposal = list(s2.alignment.current_anchoring)
+    _edit_plane(window, s2)
+    on_disk = path.read_text(encoding="utf-8")
+
+    window._saves.on_revert("align")
+
+    assert s2.alignment.current_anchoring == proposal
+    assert not s2.alignment.is_registered and s2.alignment.source != "manual"
+    assert not window._state.any_dirty()
+    assert path.read_text(encoding="utf-8") == on_disk
+
+
+def test_align_reset_also_deletes_the_sections_unsaved_points_for_good(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _saved_point_on_s1(window)
+    _add_point(window, s1)  # a second, unsaved one
+    _show(window, menus.VIEW_ALIGN, 0)
+
+    window._saves.on_clear("align")  # "Reset"
+
+    in_file = _in_file(path, 0)
+    assert not in_file.alignment.is_registered and in_file.warp.control_points == []
+    assert not window._state.any_dirty()
+    _show(window, menus.VIEW_WARP, 0)
+    window._saves.on_revert("warp")  # nothing saved is left to go back to
+    assert s1.warp.control_points == []
+
+
+def test_clear_edits_after_save_all_goes_back_to_what_save_all_saved(opened):
+    window, path = opened
+    s2 = window._state.project.sections[1]
+    saved = _edit_plane(window, s2)
+    assert window._project.save_all() is True
+    _show(window, menus.VIEW_ALIGN, 1)
+    _edit_plane(window, s2)
+
+    window._saves.on_revert("align")
+
+    assert s2.alignment.current_anchoring == saved and s2.alignment.is_registered
+    assert not window._state.any_dirty()
+    assert _in_file(path, 1).alignment.stored_anchoring == saved
+
+
+def test_a_batch_clear_is_what_later_writes_hold(opened, monkeypatch):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _saved_point_on_s1(window)
+    monkeypatch.setattr(
+        job_controller.QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes
+    )
+
+    window._jobs.clear_all_manual_cps()
+    assert window._project.write_project() is True  # any later write
+
+    assert s1.warp.control_points == []
+    assert _in_file(path, 0).warp.control_points == []
+    assert _in_file(path, 0).alignment.stored_anchoring == _PLANE
 
 
 # ----------------------------------------------------------------------

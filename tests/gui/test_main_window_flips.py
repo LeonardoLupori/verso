@@ -20,11 +20,13 @@ from verso.gui.controllers.project_controller import ProjectController
 from verso.gui.state import AppState
 
 
-def _state(*, project=None, project_path=None) -> AppState:
+def _state(*sections: Section) -> AppState:
     """A real AppState (no atlas, so no default proposal is re-seeded after a wipe)."""
     state = AppState()
-    state._project = project
-    state._project_path = project_path
+    if sections:
+        state.load_project(
+            Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=list(sections))
+        )
     return state
 
 
@@ -57,7 +59,7 @@ def _stored_anchoring_section() -> Section:
 
 def test_a_flip_wipes_alignment_and_warp_and_their_unsaved_flags():
     section = _stored_anchoring_section()
-    state = _state()
+    state = _state(section)
     state.mark_dirty(section.id, "align")
     state.mark_dirty(section.id, "warp")
 
@@ -68,12 +70,15 @@ def test_a_flip_wipes_alignment_and_warp_and_their_unsaved_flags():
     assert not section.alignment.has_current_anchoring
     assert section.warp.control_points == []
     assert not state.any_dirty()
+    # The wipe is the saved state: the next project write holds it.
+    assert not state.saved_steps.alignment(section).is_registered
+    assert state.saved_steps.warp(section).control_points == []
 
 
 def test_a_flip_with_nothing_aligned_fabricates_no_state():
     section = Section(id="s002", slice_index=2, original_path="s.png", thumbnail_path="s.png")
 
-    _controller().flip_changed(section)
+    _controller(_state(section)).flip_changed(section)
 
     assert section.alignment.status == AlignmentStatus.NOT_STARTED
     assert section.alignment.current_anchoring == [0.0] * 9

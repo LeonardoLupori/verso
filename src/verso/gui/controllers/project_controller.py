@@ -95,6 +95,10 @@ class ProjectController:
     def write_project(self, path: Path | None = None) -> bool:
         """Write ``project.json`` to ``path`` (default: the current project path).
 
+        Each section's alignment and warp are written as last saved, not as they
+        are on screen, so a write never puts unsaved edits in the file; settings
+        and the rest of the project are written as they are.
+
         Returns True when the file was written; a failure is reported to the user.
         """
         project = self._state.project
@@ -103,7 +107,7 @@ class ProjectController:
             return False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            project.save(path)
+            self._state.saved_steps.save(project, path)
             _log.info("Project saved: %s (%d section(s))", path, len(project.sections))
             self._state.show_status(f"Saved project to {path}")
         except Exception as exc:
@@ -273,7 +277,9 @@ class ProjectController:
         self.initialize_default_anchorings(project.sections)
         self.sync_position_mm(project.sections)
 
-        # 4. Single project.json write + dependent-UI refresh.
+        # 4. Single project.json write + dependent-UI refresh. Nothing is
+        #    flagged unsaved any more: the file is to equal the screen.
+        self._state.record_all_saved()
         if not self.write_project(path):
             return False
         if path != self._state.project_path:
@@ -362,16 +368,8 @@ class ProjectController:
         from verso.engine.drafts import reset_alignment
 
         reset_alignment(section)
-        self.clear_alignment_view_state(section)
+        self._state.record_saved(section, "align", "warp")
         self.seed_alignment_to_default_proposal(section)
-
-    def clear_alignment_view_state(self, section) -> None:
-        """Drop registry dirty + stashed baselines for a section whose alignment
-        was just wiped, so Align/Warp re-sync to the cleared state on activate."""
-        self._state.clear_dirty(section.id, "align")
-        self._state.clear_dirty(section.id, "warp")
-        self._state.pop_baseline(section.id, "align")
-        self._state.pop_baseline(section.id, "warp")
 
     def seed_alignment_to_default_proposal(self, section) -> None:
         """Re-seed a wiped section with the default interpolated proposal.
@@ -514,6 +512,8 @@ class ProjectController:
 
         project.sections.extend(new_sections)
         project.sort_sections()
+        for section in new_sections:
+            self._state.saved_steps.record(section, "align", "warp")
         generate_thumbnails(new_sections, project.working_scale, self._window, title="Add images")
         # Registration needs each image's size; project creation records it, and
         # Add images here (#75).
@@ -610,6 +610,7 @@ class ProjectController:
                 with contextlib.suppress(OSError):
                     artifact.unlink(missing_ok=True)
             self._state.forget_section(section.id)
+            self._state.saved_steps.forget(section.id)  # the id can be given out again
 
         project.sections = surviving
 
