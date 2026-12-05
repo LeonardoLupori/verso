@@ -221,6 +221,28 @@ class ProjectController:
                 self._state.load_project(project, dlg.result_project_path())
 
     # ------------------------------------------------------------------
+    # Settings (not drafts: written when the user changes them)
+    # ------------------------------------------------------------------
+
+    def set_channels(self, channels: list) -> None:
+        """Store the channel settings (name, colour, contrast, visibility) and write them."""
+        project = self._state.project
+        if project is None:
+            return
+        project.channels = list(channels)
+        self.write_project()
+
+    def set_cp_style(self, size: int, shape: str, color: str) -> None:
+        """Store the control-point style and write it."""
+        project = self._state.project
+        if project is None:
+            return
+        project.cp_size = size
+        project.cp_shape = shape
+        project.cp_color = color
+        self.write_project()
+
+    # ------------------------------------------------------------------
     # Saving / discarding
     # ------------------------------------------------------------------
 

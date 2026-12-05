@@ -157,6 +157,8 @@ Edits in Prep / Align / Warp are **drafts** — they live in memory only until t
 
 Whatever writes `project.json` (a per-view Save, a settings change, a section-list edit, a flip), the file holds each section's alignment and warp as **last saved**, never an unsaved edit: `ProjectController.write_project` writes through `AppState.saved_steps` (`SavedSteps` in `engine/drafts.py`), which Save, Reset, Save all, a flip and the batch clears record into. **Clear edits** returns to those same saved steps. Code that changes a section's `alignment` or `warp` in place must either flag the step unsaved or record it as saved; otherwise the change reaches the file only with the next Save all.
 
+**Settings** are not drafts: channel settings (name, colour, contrast, visibility) and the control-point style are written when the change is committed (slider release or a discrete edit), through `ProjectController.set_channels` / `set_cp_style`. Discard does not revert them.
+
 A **flip** is not a draft. A flip that would delete a saved alignment, control points or unsaved Align / Warp edits asks first, and that warning cannot be switched off. Once confirmed, the flip is written to `project.json` at once, together with the wipe of that section's alignment and warp: flipping back restores nothing and Discard does not undo it. Prep's Save, Clear edits and Reset act on the slice mask only and leave the flip alone.
 
 ## GUI structure
