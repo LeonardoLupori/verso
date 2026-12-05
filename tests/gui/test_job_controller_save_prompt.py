@@ -73,6 +73,7 @@ def _controller(
         current_section=current_section,
         notify_sections_changed=lambda: None,
         show_status=lambda _message: None,
+        record_all_saved=lambda: None,
     )
     messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, writes=0)
 

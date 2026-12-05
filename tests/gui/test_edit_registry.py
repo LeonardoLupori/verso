@@ -64,11 +64,9 @@ def test_load_project_clears_registry_and_drafts():
     state = AppState()
     state.load_project(_project())
     state.mark_dirty("s0", "align")
-    state.set_baseline("s0", "align", "saved")
     state.set_working("s1", "prep", np.ones((2, 2), dtype=bool))
 
     state.load_project(_project())  # fresh load wipes unsaved edits
 
     assert not state.any_dirty()
-    assert state.get_baseline("s0", "align") is None
     assert not state.has_working("s1", "prep")

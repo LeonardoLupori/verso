@@ -8,6 +8,7 @@ the project, to the files on disk and to the project file. The user's answers
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,6 +16,8 @@ import tifffile
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from fakes import fake_atlas, make_section
+from verso.engine import drafts
+from verso.engine.model.alignment import Alignment
 from verso.engine.model.project import AtlasRef, ChannelSpec, Project
 from verso.gui import file_dialogs
 from verso.gui.controllers import project_controller
@@ -58,8 +61,7 @@ class _Harness:
         self.project.save(self.path)
 
         self.state = AppState()
-        self.state._project = self.project
-        self.state._project_path = self.path
+        self.state.load_project(self.project, self.path)
         self.structure_changes: list[None] = []
         self.statuses: list[str] = []
         self.state.structure_changed.connect(lambda: self.structure_changes.append(None))
@@ -69,7 +71,8 @@ class _Harness:
         qtbot.addWidget(self.window)
         self.window._state = self.state
         self.window.confirm_discard_active_draft = lambda: True
-        self.window.save_active_view = lambda: None
+        self.window.active_view = lambda: None
+        self.window._annotations = SimpleNamespace(is_dirty=lambda: False)
         self.window.sync_dependent_ui = lambda: None
         self.controller = ProjectController(self.window)
 
@@ -200,6 +203,26 @@ def test_added_images_join_the_end_of_the_series_with_their_thumbnails(harness, 
     assert harness.statuses[-1] == "Added 1 image(s) to the project"
 
 
+def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness, tmp_path):
+    """Section ids are given out again after a removal."""
+    last = harness.project.sections[-1]
+    last.id = "s003"  # the id the next added image gets once this section is gone
+    last.alignment = Alignment.from_plane([0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0])
+    harness.state.record_all_saved()
+    harness.controller.remove_sections([last.id])
+    new_image = tmp_path / "brain_s010.tif"
+    tifffile.imwrite(new_image, np.full((20, 30), 7, np.uint8))
+    harness.picked = [str(new_image)]
+
+    harness.controller.add_images()
+
+    added = harness.project.sections[-1]
+    assert added.id == last.id and added is not last
+    in_file = Project.load(harness.path).sections[-1]
+    assert in_file.original_path == str(new_image)
+    assert not in_file.alignment.is_registered
+
+
 def test_adding_images_needs_a_saved_project(harness):
     harness.picked = ["never-read.tif"]
     harness.state._project_path = None
@@ -243,12 +266,12 @@ def test_a_cancelled_save_as_keeps_the_project_path(harness):
 
 
 def test_a_failed_write_is_reported(harness, monkeypatch):
-    def fail(_path):
+    def fail(_data, _path):
         raise OSError("disk full")
 
-    monkeypatch.setattr(harness.project, "save", fail)
+    monkeypatch.setattr(drafts, "write_project_json", fail)
 
-    harness.controller.write_project()
+    assert harness.controller.write_project() is False
 
     assert harness.boxes == ["Cannot save project"]
 

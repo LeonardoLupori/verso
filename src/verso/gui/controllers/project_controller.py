@@ -15,16 +15,13 @@ window re-renders. The window reference is kept only to parent modal dialogs.
 from __future__ import annotations
 
 import contextlib
-import copy
 import logging
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from PyQt6.QtWidgets import QMessageBox
 
 from verso.engine.constants import THUMBNAILS_DIRNAME
-from verso.engine.model.alignment import AlignmentStatus
 from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
@@ -40,40 +37,12 @@ if TYPE_CHECKING:
     from verso.gui.main_window import MainWindow
 
 
-_ALIGN_STEPS = ("align", "warp")
-
-
-@dataclass
-class _FlipStash:
-    """A section's alignment + warp as they were before a flip wiped them.
-
-    ``flips`` is the (horizontal, vertical) orientation they belong to.
-    Flipping back to it restores everything -- including unsaved-edit flags and
-    "Clear edits" baselines -- as long as the section is the same object and
-    its alignment/warp still equal ``after_wipe`` (no edits since the wipe).
-    """
-
-    section: Section
-    flips: tuple[bool, bool]
-    alignment: object
-    warp: object
-    dirty: dict[str, bool]
-    baselines: dict[str, object | None]
-    after_wipe: tuple[object, object] | None = None
-
-
-def _alignment_snapshot(section) -> tuple[object, object]:
-    return copy.deepcopy(section.alignment), copy.deepcopy(section.warp)
-
-
 class ProjectController:
     """Series-anchoring proposals + project persistence for the current project."""
 
     def __init__(self, window: MainWindow) -> None:
         self._window = window
         self._state = window._state
-        # section id -> pre-flip alignment, so flipping back restores it (#53).
-        self._flip_stash: dict[str, _FlipStash] = {}
 
     # ------------------------------------------------------------------
     # Series anchoring proposals (thin orchestration over engine.anchoring)
@@ -123,23 +92,29 @@ class ProjectController:
     # Persistence
     # ------------------------------------------------------------------
 
-    def write_project(self, path: Path | None = None) -> None:
-        """Write ``project.json`` to ``path`` (default: the current project path)."""
+    def write_project(self, path: Path | None = None) -> bool:
+        """Write ``project.json`` to ``path`` (default: the current project path).
+
+        Each section's alignment and warp are written as last saved, not as they
+        are on screen, so a write never puts unsaved edits in the file; settings
+        and the rest of the project are written as they are.
+
+        Returns True when the file was written; a failure is reported to the user.
+        """
         project = self._state.project
         path = path or self._state.project_path
         if project is None or path is None:
-            return
-        # Once a flip's wipe has been written to disk it is real: restoring the
-        # old saved plane on flip-back would claim an alignment the file lacks.
-        self._flip_stash.clear()
+            return False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            project.save(path)
+            self._state.saved_steps.save(project, path)
             _log.info("Project saved: %s (%d section(s))", path, len(project.sections))
             self._state.show_status(f"Saved project to {path}")
         except Exception as exc:
             _log.exception("Cannot save project to %s", path)
             QMessageBox.critical(self._window, "Cannot save project", str(exc))
+            return False
+        return True
 
     def import_settings_from_project(self) -> None:
         """Copy channel colors and control-point styling from another project."""
@@ -246,19 +221,49 @@ class ProjectController:
                 self._state.load_project(project, dlg.result_project_path())
 
     # ------------------------------------------------------------------
+    # Settings (not drafts: written when the user changes them)
+    # ------------------------------------------------------------------
+
+    def set_channels(self, channels: list) -> None:
+        """Store the channel settings (name, colour, contrast, visibility) and write them."""
+        project = self._state.project
+        if project is None:
+            return
+        project.channels = list(channels)
+        self.write_project()
+
+    def set_cp_style(self, size: int, shape: str, color: str) -> None:
+        """Store the control-point style and write it."""
+        project = self._state.project
+        if project is None:
+            return
+        project.cp_size = size
+        project.cp_shape = shape
+        project.cp_color = color
+        self.write_project()
+
+    # ------------------------------------------------------------------
     # Saving / discarding
     # ------------------------------------------------------------------
 
-    def save_all(self) -> bool:
+    def save_all(self, path: Path | None = None) -> bool:
         """Persist every unsaved edit across all slices/steps (Ctrl+S / menu).
 
-        Returns True if the project was saved, False if there's no project or the
-        user cancelled a Save-As prompt.
+        Writes to ``path`` when given (Save project as), else to the project's
+        file, else to a file the user is asked for. ``path`` becomes the
+        project's file once it has been written.
+
+        Returns True if the project was saved; False if there's no project, the
+        user cancelled the file prompt, or the write failed.
         """
         from verso.engine.drafts import commit_alignment, commit_prep_draft, commit_warp
 
         project = self._state.project
         if project is None:
+            return False
+        # Asked before anything is committed, so cancelling changes nothing.
+        path = path or self._state.project_path or self._ask_project_path()
+        if path is None:
             return False
 
         # 1. Persist the active view's in-RAM edits first — this materializes
@@ -277,9 +282,6 @@ class ProjectController:
         _log.info("Save all: flushing %d dirty section(s)", len(pending))
         for section, steps in pending:
             if "prep" in steps:
-                # Flip invalidation already happened at toggle time, so this only
-                # writes the mask (None when only flips changed) — it won't
-                # clobber an alignment the user redid after flipping.
                 # The draft store is step-agnostic (returns ``object | None``);
                 # the prep payload is always the slice mask array.
                 mask = cast("np.ndarray | None", self._state.pop_working(section.id, "prep"))
@@ -297,13 +299,13 @@ class ProjectController:
         self.initialize_default_anchorings(project.sections)
         self.sync_position_mm(project.sections)
 
-        # 4. Single project.json write + dependent-UI refresh.
-        if self._state.project_path is None:
-            self.save_project_as()
-            if self._state.project_path is None:
-                return False  # user cancelled the Save-As dialog
-        else:
-            self.write_project(self._state.project_path)
+        # 4. Single project.json write + dependent-UI refresh. Nothing is
+        #    flagged unsaved any more: the file is to equal the screen.
+        self._state.record_all_saved()
+        if not self.write_project(path):
+            return False
+        if path != self._state.project_path:
+            self._state.set_project_path(path)
 
         # 5. Flush unsaved annotations (a project-global resource with its own
         #    folder). Guarded on dirty so untouched projects don't grow an empty
@@ -314,22 +316,28 @@ class ProjectController:
         self._window.sync_dependent_ui()
         return True
 
-    def save_project_as(self) -> None:
-        self._window.save_active_view()
+    def save_project_as(self) -> bool:
+        """Save everything, as Save all does, into a file the user picks.
+
+        That file becomes the project's file. It shares the images, thumbnails
+        and masks of the file it was saved from.
+        """
         if self._state.project is None:
-            return
+            return False
+        path = self._ask_project_path()
+        return path is not None and self.save_all(path)
+
+    def _ask_project_path(self) -> Path | None:
+        """Ask where to save the project; None when the user cancels."""
         current_path = self._state.project_path
         suggested = str(current_path) if current_path is not None else DEFAULT_PROJECT_FILENAME
-        path = file_dialogs.save_file(
+        picked = file_dialogs.save_file(
             self._window, "Save Project As", suggested, "JSON files (*.json)", kind=DIR_PROJECT
         )
-        if path:
-            project_path = Path(path)
-            if project_path.suffix == "":
-                project_path = project_path.with_suffix(".json")
-            self.write_project(project_path)
-            self._state.set_project_path(project_path)
-            self._window.sync_dependent_ui()
+        if not picked:
+            return None
+        path = Path(picked)
+        return path.with_suffix(".json") if path.suffix == "" else path
 
     def discard_all(self) -> None:
         """Drop every unsaved edit by reloading the last-saved project from disk."""
@@ -351,9 +359,8 @@ class ProjectController:
         """Return True when a flip may proceed.
 
         Shows a warning dialog when the section has an alignment that is
-        genuinely saved or has unsaved edits, and
-        ``dialog_prefs.show_align_deletion`` is True.  If the user ticks
-        "Do not show again", the flag is persisted to the project.
+        genuinely saved or has unsaved edits. The warning cannot be switched
+        off: what it announces is the loss of the user's own work.
 
         A live plane alone isn't enough: every not-yet-aligned section carries
         an automatic proposal, which isn't something the user did and isn't
@@ -369,106 +376,27 @@ class ProjectController:
         if not has_alignment:
             return True
 
-        project = self._state.project
-        if project is None or not project.dialog_prefs.show_align_deletion:
-            return True
-
         from verso.gui.dialogs.flip_warning import confirm_flip_deletes_alignment
 
-        confirmed, suppress = confirm_flip_deletes_alignment(self._window)
-        if confirmed and suppress:
-            project.dialog_prefs.show_align_deletion = False
-        return confirmed
+        return confirm_flip_deletes_alignment(self._window)
 
-    def invalidate_alignment_for_flip(
-        self, section, previous_flips: tuple[bool, bool] | None = None
-    ) -> bool:
-        """Wipe a section's alignment + warp the instant its flip is toggled.
+    def flip_changed(self, section) -> None:
+        """A flip was toggled: wipe the section's alignment and warp.
 
-        A horizontal/vertical flip changes the image coordinate frame, so any
-        existing registration no longer applies.  Doing this at toggle time (not
-        at save time) means a re-alignment performed in the new orientation is
-        preserved through the next save instead of being wiped by it.
-
-        The wiped alignment is kept aside with ``previous_flips`` (the
-        orientation before this toggle; call after updating the flags). When
-        the section is flipped back to that orientation with no alignment edits
-        in between, and the project has not been written meanwhile, it is
-        restored exactly, so flip-and-back changes nothing (issue #53).
-
-        Returns True if the alignment changed -- wiped or restored -- so the
-        caller can refresh the relevant UI.
+        They were made on the image as it was before the flip and no longer fit
+        it. A flip is not a draft and flipping back restores nothing; the caller
+        writes the project.
         """
         from verso.engine.drafts import reset_alignment
 
-        flips = (
-            bool(section.preprocessing.flip_horizontal),
-            bool(section.preprocessing.flip_vertical),
-        )
-        stash = self._flip_stash.get(section.id)
-        if stash is not None and (
-            stash.section is not section or stash.after_wipe != _alignment_snapshot(section)
-        ):
-            # A reloaded project, or the user re-aligned after the flip: the
-            # old alignment is no longer the one to come back to.
-            del self._flip_stash[section.id]
-            stash = None
-        if stash is not None and stash.flips == flips:
-            del self._flip_stash[section.id]
-            self._restore_flip_stash(stash)
-            return True
-
-        has_alignment = (
-            section.alignment.status != AlignmentStatus.NOT_STARTED
-            or bool(section.warp.control_points)
-            or section.alignment.has_current_anchoring
-        )
-        if not has_alignment:
-            return False
-        if stash is None and previous_flips is not None:
-            stash = _FlipStash(
-                section=section,
-                flips=(bool(previous_flips[0]), bool(previous_flips[1])),
-                alignment=copy.deepcopy(section.alignment),
-                warp=copy.deepcopy(section.warp),
-                dirty={s: self._state.is_dirty(section.id, s) for s in _ALIGN_STEPS},
-                baselines={s: self._state.get_baseline(section.id, s) for s in _ALIGN_STEPS},
-            )
         reset_alignment(section)
-        self.clear_alignment_view_state(section)
+        self._state.record_saved(section, "align", "warp")
         self.seed_alignment_to_default_proposal(section)
-        if stash is not None:
-            stash.after_wipe = _alignment_snapshot(section)
-            self._flip_stash[section.id] = stash
-        return True
-
-    def _restore_flip_stash(self, stash: _FlipStash) -> None:
-        """Put back a section's pre-flip alignment, warp and edit bookkeeping."""
-        section = stash.section
-        section.alignment = copy.deepcopy(stash.alignment)
-        section.warp = copy.deepcopy(stash.warp)
-        self.clear_alignment_view_state(section)
-        for step in _ALIGN_STEPS:
-            baseline = stash.baselines[step]
-            if baseline is not None:
-                self._state.set_baseline(section.id, step, baseline)
-            if stash.dirty[step]:
-                self._state.mark_dirty(section.id, step)
-        # Neighbours' default proposals depend on this section's plane.
-        self.seed_alignment_to_default_proposal(section)
-
-    def clear_alignment_view_state(self, section) -> None:
-        """Drop registry dirty + stashed baselines for a section whose alignment
-        was just wiped, so Align/Warp re-sync to the cleared state on activate."""
-        self._state.clear_dirty(section.id, "align")
-        self._state.clear_dirty(section.id, "warp")
-        self._state.pop_baseline(section.id, "align")
-        self._state.pop_baseline(section.id, "warp")
 
     def seed_alignment_to_default_proposal(self, section) -> None:
         """Re-seed a wiped section with the default interpolated proposal.
 
-        After a flip or prep reset the anchoring is all-zeros. This produces the
+        After a flip the anchoring is all-zeros. This produces the
         same result as clicking the Align "Reset" button: re-running the series
         interpolation so the section gets the best available positional guess
         based on its neighbours. Without a non-zero anchoring every canvas drag
@@ -479,14 +407,6 @@ class ProjectController:
             return
         self.initialize_default_anchorings(project.sections)
         self.sync_position_mm([section])
-
-    def on_prep_invalidated_alignment(self) -> None:
-        """A prep Clear/Reset wiped the current section's alignment + warp."""
-        section = self._state.current_section
-        if section is None:
-            return
-        self.clear_alignment_view_state(section)
-        self.seed_alignment_to_default_proposal(section)
 
     # ------------------------------------------------------------------
     # Section list edits (add / remove / reorder)
@@ -614,6 +534,8 @@ class ProjectController:
 
         project.sections.extend(new_sections)
         project.sort_sections()
+        for section in new_sections:
+            self._state.saved_steps.record(section, "align", "warp")
         generate_thumbnails(new_sections, project.working_scale, self._window, title="Add images")
         # Registration needs each image's size; project creation records it, and
         # Add images here (#75).
@@ -710,6 +632,7 @@ class ProjectController:
                 with contextlib.suppress(OSError):
                     artifact.unlink(missing_ok=True)
             self._state.forget_section(section.id)
+            self._state.saved_steps.forget(section.id)  # the id can be given out again
 
         project.sections = surviving
 

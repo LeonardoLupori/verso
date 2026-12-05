@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -15,13 +14,11 @@ from PyQt6.QtWidgets import (
 from verso.gui.utils import require
 
 
-def confirm_flip_deletes_alignment(parent: QWidget) -> tuple[bool, bool]:
-    """Show a modal warning that flipping will reset the alignment.
+def confirm_flip_deletes_alignment(parent: QWidget) -> bool:
+    """Show a modal warning that flipping deletes the alignment, for good.
 
     Returns:
-        (confirmed, do_not_show_again) — ``confirmed`` is True when the user
-        accepted the flip; ``do_not_show_again`` is True when the checkbox was
-        ticked (only meaningful when ``confirmed`` is True).
+        True when the user accepted the flip.
     """
     dlg = QDialog(parent)
     dlg.setWindowTitle("Flip image")
@@ -31,7 +28,7 @@ def confirm_flip_deletes_alignment(parent: QWidget) -> tuple[bool, bool]:
     layout.setContentsMargins(10, 10, 10, 10)
     layout.setSpacing(4)
 
-    heading = QLabel("Reset alignment?")
+    heading = QLabel("Delete alignment?")
     heading.setStyleSheet("font-size: 14px; font-weight: bold; color: #e0e0e0;")
     layout.addWidget(heading)
 
@@ -41,18 +38,16 @@ def confirm_flip_deletes_alignment(parent: QWidget) -> tuple[bool, bool]:
     layout.addWidget(separator)
 
     msg = QLabel(
-        "Flipping will reset this section's alignment to the default suggestion."
-        "\nAny manual alignment or warp control points will be lost."
+        "Flipping deletes this section's alignment and warp control points, "
+        "saved and unsaved: they no longer fit the flipped image."
+        "\n\nThe flip is saved immediately and cannot be undone. "
+        "Flipping back does not restore them."
     )
     msg.setWordWrap(True)
     msg.setStyleSheet("color: #ccc; font-size: 12px;")
     layout.addWidget(msg)
 
     layout.addSpacing(4)
-
-    no_show_cb = QCheckBox("Do not show this again")
-    no_show_cb.setStyleSheet("color: #888; font-size: 11px;")
-    layout.addWidget(no_show_cb)
 
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -62,5 +57,4 @@ def confirm_flip_deletes_alignment(parent: QWidget) -> tuple[bool, bool]:
     buttons.rejected.connect(dlg.reject)
     layout.addWidget(buttons)
 
-    confirmed = dlg.exec() == QDialog.DialogCode.Accepted
-    return confirmed, no_show_cb.isChecked()
+    return dlg.exec() == QDialog.DialogCode.Accepted

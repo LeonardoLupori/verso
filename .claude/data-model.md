@@ -464,8 +464,13 @@ position rather than being merged.
 ## Persistence rules
 
 - The project file is written only when the user explicitly saves a
-  view's draft, runs Save / Save As, or triggers a batch / export
-  action.
+  view's draft, runs Save / Save As, triggers a batch / export
+  action, toggles a flip, changes a setting (channels, control-point
+  style, export rules, elastix parameters) or edits the section list.
+- Whatever triggers the write, each section's `alignment` and `warp` are
+  written as last saved (`SavedSteps` in `engine/drafts.py`, held by
+  `AppState.saved_steps`), never as edited on screen. Everything else is
+  written as it is in memory.
 - Mask PNGs are written only on `PrepView.save()` (or deleted on
   `PrepView.clear()` / batch wipe).
 - Control points, anchorings, statuses live entirely in `Section` and

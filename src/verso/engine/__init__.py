@@ -89,7 +89,6 @@ _EXPORTS = {
     # model.project
     "AtlasRef": "verso.engine.model.project",
     "ChannelSpec": "verso.engine.model.project",
-    "DialogPrefs": "verso.engine.model.project",
     "Preprocessing": "verso.engine.model.project",
     "Project": "verso.engine.model.project",
     "Section": "verso.engine.model.project",
@@ -116,7 +115,6 @@ __all__ = [
     "Cancelled",
     "ChannelSpec",
     "ControlPoint",
-    "DialogPrefs",
     "ElastixParams",
     "ExportOptions",
     "ExportRules",
@@ -220,7 +218,6 @@ if TYPE_CHECKING:
     from verso.engine.model.project import (
         AtlasRef,
         ChannelSpec,
-        DialogPrefs,
         Preprocessing,
         Project,
         Section,

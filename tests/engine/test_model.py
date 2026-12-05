@@ -20,7 +20,6 @@ from verso.engine.model.elastix import ElastixParams
 from verso.engine.model.project import (
     AtlasRef,
     ChannelSpec,
-    DialogPrefs,
     Preprocessing,
     Project,
     Section,
@@ -82,7 +81,6 @@ def _full_project() -> Project:
         export_rules=ExportRules(
             no_alignment="skip", no_control_points="alignment_only", no_mask="whole_image"
         ),
-        dialog_prefs=DialogPrefs(show_align_deletion=False),
     )
 
 
@@ -111,7 +109,6 @@ def test_full_project_leaves_no_persisted_field_at_its_default():
         *_fields_left_at_default(project.channels[0]),
         *_fields_left_at_default(project.elastix_params),
         *_fields_left_at_default(project.export_rules),
-        *_fields_left_at_default(project.dialog_prefs),
         *_fields_left_at_default(section),
         *_fields_left_at_default(section.preprocessing),
         *_fields_left_at_default(section.alignment),
@@ -203,7 +200,6 @@ def test_project_file_content(tmp_path: Path):
             "no_control_points": "alignment_only",
             "no_mask": "whole_image",
         },
-        "dialog_prefs": {"show_align_deletion": False},
         "sections": [section, {**section, "id": "s002", "slice_index": 4}],
     }
 
@@ -244,6 +240,17 @@ def test_missing_optional_keys_load_as_the_declared_defaults():
     assert (section.scene_index, section.resolution_original_wh) == (0, (0, 0))
     assert section.alignment.status == AlignmentStatus.NOT_STARTED
     assert loaded.channels[0].gamma == 1.0
+
+
+def test_a_file_with_the_removed_dialog_prefs_key_still_loads():
+    """Files written before the flip warning lost its "do not show again" box carry the key."""
+    data = _full_project().to_dict()
+    data["dialog_prefs"] = {"show_align_deletion": False}
+
+    project = Project.from_dict(data)
+
+    assert project == _full_project()
+    assert "dialog_prefs" not in project.to_dict()
 
 
 def test_project_keeps_the_version_string_of_the_file():

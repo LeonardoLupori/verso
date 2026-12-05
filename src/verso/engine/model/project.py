@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,11 @@ SLICING_ORIENTATION_TO_AXIS: dict[str, str] = {
 }
 # Reverse of the above: atlas axis name → slicing-orientation label.
 AXIS_TO_SLICING_ORIENTATION: dict[str, str] = {v: k for k, v in SLICING_ORIENTATION_TO_AXIS.items()}
+
+
+def write_project_json(data: dict[str, Any], path: Path) -> None:
+    """Write a project dict (the output of :meth:`Project.to_dict`) to ``path``."""
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 def _default(cls: type, name: str) -> Any:
@@ -208,25 +213,6 @@ class Section:
 
 
 @dataclass
-class DialogPrefs:
-    """Per-project flags controlling which dialogs are shown.
-
-    Each flag is ``True`` (show the dialog) by default; the GUI sets it to
-    ``False`` when the user ticks "do not show again".
-    """
-
-    show_align_deletion: bool = True
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> DialogPrefs:
-        defaults = cls()
-        return cls(**{f.name: bool(d.get(f.name, getattr(defaults, f.name))) for f in fields(cls)})
-
-
-@dataclass
 class Project:
     """Top-level project container."""
 
@@ -245,7 +231,6 @@ class Project:
     elastix_params: ElastixParams | None = None
     # What every export does when a section is missing a step.
     export_rules: ExportRules = field(default_factory=ExportRules)
-    dialog_prefs: DialogPrefs = field(default_factory=DialogPrefs)
     version: str = SCHEMA_VERSION
 
     @property
@@ -268,7 +253,6 @@ class Project:
                 self.elastix_params.to_dict() if self.elastix_params is not None else None
             ),
             "export_rules": self.export_rules.to_dict(),
-            "dialog_prefs": self.dialog_prefs.to_dict(),
             "sections": [s.to_dict() for s in self.sections],
         }
 
@@ -283,7 +267,7 @@ class Project:
 
     def save(self, path: Path) -> None:
         """Write project state to disk."""
-        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        write_project_json(self.to_dict(), path)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Project:
@@ -304,7 +288,6 @@ class Project:
             working_scale=float(d.get("working_scale", _default(cls, "working_scale"))),
             elastix_params=elastix_params,
             export_rules=ExportRules.from_dict(d.get("export_rules", {})),
-            dialog_prefs=DialogPrefs.from_dict(d.get("dialog_prefs", {})),
             version=str(d.get("version", SCHEMA_VERSION)),
         )
         project.sort_sections()

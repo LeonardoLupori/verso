@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import copy
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 from verso.engine.drafts import commit_prep_draft
 from verso.engine.frames import flip_pixel_indices
-from verso.engine.model.project import ChannelSpec, Preprocessing, Section
+from verso.engine.model.project import ChannelSpec, Section
 from verso.engine.preprocessing import (
     apply_brush_stroke,
     apply_flip,
@@ -45,12 +44,12 @@ if TYPE_CHECKING:
 class PrepView(BaseCanvasView):
     """Canvas view for the Prep (mask drawing / flip) step.
 
-    The step's two sub-edits map onto the shared draft model like this: the
-    in-progress slice **mask** is parked in the DraftStore's ``"prep"`` working
-    payload (so it survives navigation and drives the Overview mask dot), while
-    the **flips** live on ``section.preprocessing`` and are compared against the
-    last-saved baseline.  ``_saved_mask`` holds the last-saved mask in memory so
-    undo can tell when an edit has returned to the saved state.
+    The only draft of this step is the slice **mask**: the in-progress mask is
+    parked in the DraftStore's ``"prep"`` working payload (so it survives
+    navigation and drives the Overview mask dot), and ``_saved_mask`` holds the
+    last-saved mask in memory so undo can tell when an edit has returned to the
+    saved state.  The **flips** are not drafts: the window writes a flip when
+    it is toggled, and Save / Clear edits / Reset leave it alone.
     """
 
     STEP = "prep"
@@ -59,10 +58,6 @@ class PrepView(BaseCanvasView):
     mask_visibility_changed = pyqtSignal(bool)
     brush_size_changed = pyqtSignal(int)
     draw_mode_changed = pyqtSignal(str)  # "freehand" | "brush"
-    # Emitted when a prep clear/reset removes a saved flip and thereby
-    # invalidates the section's alignment + warp, so MainWindow can clear their
-    # dirty flags + refresh.
-    alignment_invalidated = pyqtSignal()
 
     _UNREADABLE_HINT = (
         "Mask editing is turned off for this section so the file is not "
@@ -107,9 +102,6 @@ class PrepView(BaseCanvasView):
         # "brush" (live disk painting). Brush radius is in mask pixels.
         self._draw_mode = "freehand"
         self._brush_radius = 20
-        # Set by _wipe() when a saved flip is removed, so _after_clear() knows to
-        # emit alignment_invalidated after the clear has settled.
-        self._clear_invalidated_alignment = False
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -215,11 +207,6 @@ class PrepView(BaseCanvasView):
             )
         working = self._state.get_working(section.id, "prep")
         self._current_mask = working if isinstance(working, np.ndarray) else self._saved_mask
-        # Sync the last-saved Preprocessing baseline into AppState (a no-op while
-        # dirty, so a stash carried across navigation survives — the section's
-        # flips may already hold the unsaved edit).  The window refreshes the
-        # save bar for the new section.
-        self._state.sync_baseline(section.id, "prep", copy.deepcopy(section.preprocessing))
         self._display_image()
         self._update_mask_overlay()
 
@@ -313,31 +300,9 @@ class PrepView(BaseCanvasView):
         self._mark_mask_edited()
         self._update_mask_overlay()
 
-    def mark_flip_changed(self) -> None:
-        """Called by MainWindow after toggling a flip flag on the section.
-
-        Recomputes the step's dirty flag instead of latching it True: toggling a
-        flip twice puts the image back in its last-saved orientation, so with no
-        pending mask edit there is nothing left to save and the slice goes clean
-        again (matching the Overview table, which already compares to the
-        baseline).  With no baseline yet the flip counts as an edit.
-        """
-        if self._section is None:
-            return
-        if self._saved_state() is None:
-            self._set_dirty(True)
-            return
-        self._set_dirty(self._flip_is_dirty() or self._state.has_working(self._section.id, "prep"))
-
     def has_persisted_state(self) -> bool:
-        """Whether Clear has anything to wipe in the project for this slice."""
-        if self._section is None:
-            return False
-        # The last-saved baseline reflects the persisted mask path + flips even
-        # mid-edit; fall back to the section itself before a baseline is stashed.
-        baseline = self._saved_state()
-        pp = baseline if baseline is not None else self._section.preprocessing
-        return bool(pp.slice_mask_path) or bool(pp.flip_horizontal) or bool(pp.flip_vertical)
+        """Whether Reset has a saved mask to delete for this slice."""
+        return self._section is not None and bool(self._section.preprocessing.slice_mask_path)
 
     # ------------------------------------------------------------------
     # Draft-view hooks (see BaseCanvasView)
@@ -355,16 +320,12 @@ class PrepView(BaseCanvasView):
         self._update_mask_overlay()
 
     def _matches_saved(self, snapshot: np.ndarray) -> bool:
-        if self._flip_is_dirty():
-            return False
         return self._saved_mask is not None and np.array_equal(snapshot, self._saved_mask)
 
-    def _saved_copy(self) -> Preprocessing:
-        return copy.deepcopy(require(self._section).preprocessing)
-
-    def _apply_saved(self, baseline: Preprocessing) -> None:
+    def _revert_to_saved(self) -> None:
+        # Only the mask can be unsaved; the section's preprocessing (flips and
+        # mask path) is already what the project file holds.
         section = require(self._section)
-        section.preprocessing = copy.deepcopy(baseline)
         self._state.pop_working(section.id, "prep")
         if self._raw_image is not None:
             self._saved_mask = self._load_saved_mask()
@@ -376,35 +337,26 @@ class PrepView(BaseCanvasView):
         section = require(self._section)
         working = self._state.get_working(section.id, "prep")
         mask = working if isinstance(working, np.ndarray) else None
-        changed = mask is not None or self._flip_is_dirty()
         commit_prep_draft(section, mask)
         self._state.pop_working(section.id, "prep")
         if mask is not None:
             self._saved_mask = mask
-        return changed
+        return mask is not None
 
     def _wipe(self) -> None:
-        """Wipe this slice's prep state: mask + flips.
+        """Delete this slice's mask, saved and unsaved. The flips are kept.
 
-        Deletes the on-disk PNG and resets preprocessing to defaults.  If a
-        previously-*saved* flip is thereby removed, the slice's alignment + warp
-        are invalidated (emitted from _after_clear once the wipe has settled).
+        Removing a flip would delete the alignment made on the flipped image;
+        that is done only through the flip checkboxes, which warn first.
         """
         section = require(self._section)
-        baseline = self._saved_state()
-        self._clear_invalidated_alignment = bool(
-            baseline is not None and (baseline.flip_horizontal or baseline.flip_vertical)
-        )
-
         path_str = section.preprocessing.slice_mask_path
         if path_str:
             with contextlib.suppress(OSError):
                 Path(path_str).unlink(missing_ok=True)
 
-        section.preprocessing = Preprocessing()
+        section.preprocessing.slice_mask_path = None
         self._state.pop_working(section.id, "prep")
-        if self._clear_invalidated_alignment:
-            self._wipe_alignment_for_flip()
 
         if self._raw_image is not None:
             self._saved_mask = self._load_saved_mask()
@@ -418,10 +370,6 @@ class PrepView(BaseCanvasView):
 
     def _after_undo_restore(self) -> None:
         self._sync_working()
-
-    def _after_clear(self) -> None:
-        if self._clear_invalidated_alignment:
-            self.alignment_invalidated.emit()
 
     # ------------------------------------------------------------------
     # Prep-specific draft helpers
@@ -454,18 +402,6 @@ class PrepView(BaseCanvasView):
             and np.array_equal(self._current_mask, self._saved_mask)
         )
 
-    def _flip_is_dirty(self) -> bool:
-        if self._section is None:
-            return False
-        baseline = self._saved_state()
-        if baseline is None:
-            return False
-        pp = self._section.preprocessing
-        return (
-            baseline.flip_horizontal != pp.flip_horizontal
-            or baseline.flip_vertical != pp.flip_vertical
-        )
-
     def _load_saved_mask(self) -> np.ndarray | None:
         """Load the last-saved slice mask from disk (or zeros if none).
 
@@ -491,13 +427,6 @@ class PrepView(BaseCanvasView):
             return True
         self._state.show_status("Slice mask can't be read; editing is off for this section")
         return False
-
-    def _wipe_alignment_for_flip(self) -> None:
-        if self._section is None:
-            return
-        from verso.engine.drafts import reset_alignment
-
-        reset_alignment(self._section)
 
     # ------------------------------------------------------------------
     # Display / mask state

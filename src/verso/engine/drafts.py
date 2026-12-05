@@ -6,6 +6,8 @@ This module holds the pure-engine side of the persistent unsaved-edits model:
 - :func:`commit_alignment` / :func:`commit_warp` — promote in-memory align/warp
   edits to their saved state.
 - :func:`reset_alignment` — reset a section's alignment + warp to default.
+- :class:`SavedSteps` — the last-saved alignment and warp of every section,
+  which is what the project file holds while the live ones carry unsaved edits.
 - mask path helpers shared by the GUI and the save path.
 
 None of this imports Qt, so it stays usable from scripts and tests.
@@ -13,14 +15,22 @@ None of this imports Qt, so it stays usable from scripts and tests.
 
 from __future__ import annotations
 
+import copy
+import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from verso.engine.constants import MASKS_DIRNAME
-from verso.engine.model.alignment import AlignmentStatus
-from verso.engine.model.project import Section
+from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
+from verso.engine.model.project import Project, Section, write_project_json
 from verso.engine.preprocessing import save_mask
+
+_log = logging.getLogger(__name__)
+
+# Step name (as in the GUI's edit registry) -> the Section attribute and JSON key.
+_STEP_KEYS = {"align": "alignment", "warp": "warp"}
 
 
 def slice_mask_path_for(section: Section) -> Path:
@@ -52,15 +62,11 @@ def reset_alignment(section: Section) -> None:
 def commit_prep_draft(section: Section, mask: np.ndarray | None) -> None:
     """Write an unsaved slice *mask* to disk and update the preprocessing path.
 
-    ``mask`` is the section's in-progress slice mask (``None`` when only flips
-    changed, in which case there is nothing to write — flips live on
-    ``section.preprocessing`` and are persisted with the project).
+    ``mask`` is the section's in-progress slice mask; ``None`` means there is
+    nothing to write.
 
-    A flip invalidates the alignment **at the moment the user toggles it** (the
-    GUI wipes the alignment + warp then), not here — so committing a prep draft
-    only writes the mask and never touches the alignment.  This keeps an
-    alignment the user (re)did *after* a flip from being clobbered when the flip
-    is later saved.
+    Flips are not drafts and are not handled here: the GUI writes a flip, and
+    wipes the alignment + warp it invalidates, the moment the user confirms it.
     """
     if mask is not None:
         path = slice_mask_path_for(section)
@@ -103,7 +109,90 @@ def commit_warp(section: Section) -> bool:
     return True
 
 
+def _live_steps(section: Section) -> dict[str, Any]:
+    """The section's alignment and warp as they are now, as independent JSON dicts."""
+    return {key: copy.deepcopy(getattr(section, key).to_dict()) for key in _STEP_KEYS.values()}
+
+
+class SavedSteps:
+    """The last-saved alignment and warp of every section of a project.
+
+    The GUI edits sections in place, so the alignment or warp of a section can
+    hold unsaved edits, or a wipe of saved work that was not saved itself. This
+    keeps what was last saved for each section: it is what the project file
+    contains for them (:meth:`save`) and what "Clear edits" returns to
+    (:meth:`alignment`, :meth:`warp`).
+
+    A step is ``"align"`` or ``"warp"``, as in the GUI's edit registry. A
+    section's preprocessing is not kept here: flips and the mask path are
+    written whenever they change, so the live value is always the saved one.
+
+    Args:
+        project: The project as loaded or just written; every section's
+            alignment and warp are taken as saved.
+    """
+
+    def __init__(self, project: Project) -> None:
+        self._steps: dict[str, dict[str, Any]] = {
+            section.id: _live_steps(section) for section in project.sections
+        }
+
+    def record(self, section: Section, *steps: str) -> None:
+        """Take the section's live ``steps`` as its saved ones.
+
+        Args:
+            section: The section whose steps were just saved. A section added
+                to the project is recorded once with both steps.
+            steps: ``"align"`` and/or ``"warp"``; at least one.
+
+        Raises:
+            ValueError: If no step is given.
+        """
+        if not steps:
+            raise ValueError("record() needs at least one step")
+        live = _live_steps(section)
+        saved = self._steps.setdefault(section.id, live)
+        for step in steps:
+            key = _STEP_KEYS[step]
+            saved[key] = live[key]
+
+    def forget(self, section_id: str) -> None:
+        """Drop a section that was removed from the project (its id may be reused)."""
+        self._steps.pop(section_id, None)
+
+    def alignment(self, section: Section) -> Alignment:
+        """A new :class:`Alignment` equal to the section's saved one."""
+        return Alignment.from_dict(copy.deepcopy(self._saved(section)["alignment"]))
+
+    def warp(self, section: Section) -> WarpState:
+        """A new :class:`WarpState` equal to the section's saved one."""
+        return WarpState.from_dict(self._saved(section)["warp"])
+
+    def to_dict(self, project: Project) -> dict[str, Any]:
+        """``project.to_dict()`` with each section's alignment and warp as last saved.
+
+        The returned dict shares the saved step dicts; treat it as read-only.
+        """
+        data = project.to_dict()
+        for section, section_data in zip(project.sections, data["sections"], strict=True):
+            section_data.update(self._saved(section))
+        return data
+
+    def save(self, project: Project, path: Path) -> None:
+        """Write the project file: live settings and metadata, saved alignment and warp."""
+        write_project_json(self.to_dict(project), path)
+
+    def _saved(self, section: Section) -> dict[str, Any]:
+        saved = self._steps.get(section.id)
+        if saved is None:
+            # Never blocks a save: a section nobody recorded is written as it is.
+            _log.warning("Section %s has no saved steps on record; writing it live", section.id)
+            return _live_steps(section)
+        return saved
+
+
 __all__ = [
+    "SavedSteps",
     "commit_alignment",
     "commit_prep_draft",
     "commit_warp",

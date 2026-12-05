@@ -189,7 +189,8 @@ def connect_signals(window: MainWindow) -> None:
     # when the user explicitly saves or clears, triggering re-interpolation.
     window._align.anchoring_changed.connect(window._on_anchoring_changed)
     window._align.alignments_updated.connect(window._on_alignments_updated)
-    window._props.warp.cp.style_changed.connect(window._warp.on_cp_style_changed)
+    window._props.warp.cp.style_changed.connect(window._warp.set_cp_style)
+    window._props.warp.cp.style_changed.connect(window._project.set_cp_style)
     window._props.warp.cp.autogen_requested.connect(window._jobs.auto_generate_warp_cps)
     window._props.warp.cp.edit_params_requested.connect(window._jobs.edit_elastix_params)
 
@@ -227,8 +228,6 @@ def connect_signals(window: MainWindow) -> None:
     window._props.annotate.selected.brush_size_changed.connect(window._annotate.set_brush_size)
     window._annotate.brush_size_changed.connect(window._props.annotate.selected.set_brush_size)
 
-    # A prep save/clear that flips the section invalidates its alignment+warp.
-    window._prep.alignment_invalidated.connect(window._project.on_prep_invalidated_alignment)
     # CP add/delete changes the warp dot even when the dirty flag is unchanged
     # (e.g. removing the last CP → gray).
     window._warp.cp_changed.connect(window._refresh_current_step_dot)
