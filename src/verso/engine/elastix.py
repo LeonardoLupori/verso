@@ -212,9 +212,15 @@ def _make_parameter_map(
 
 
 def _write_point_file(path: Path, points: np.ndarray) -> None:
-    """Write a 2D point set in elastix ``.txt`` 'point' (world-coordinate) format."""
+    """Write a 2D point set in elastix ``.txt`` 'point' (world-coordinate) format.
+
+    Four decimals, as in the benchmark behind the defaults. The precision is
+    far below a pixel, but the optimisation amplifies any difference in the
+    points (a change in the sixth decimal moves the result by about a pixel),
+    so the format is part of what makes a run reproduce the benchmark.
+    """
     lines = ["point", str(len(points))]
-    lines += [f"{float(x)} {float(y)}" for x, y in points]
+    lines += [f"{x:.4f} {y:.4f}" for x, y in points]
     path.write_text("\n".join(lines) + "\n")
 
 

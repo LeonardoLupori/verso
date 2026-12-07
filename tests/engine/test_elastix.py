@@ -320,6 +320,14 @@ def test_manual_points_are_a_term_weighted_relative_to_the_images(
         assert len(m[key]) == n_entries, key
 
 
+def test_the_point_file_has_four_decimals(tmp_path: Path):
+    path = tmp_path / "points.txt"
+
+    elastix._write_point_file(path, np.array([[1.0, 2.123456789], [300.5, 0.00004]]))
+
+    assert path.read_text() == "point\n2\n1.0000 2.1235\n300.5000 0.0000\n"
+
+
 # ---------------------------------------------------------------------------
 # register_section, with elastix replaced by a known deformation
 # ---------------------------------------------------------------------------
