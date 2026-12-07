@@ -16,7 +16,7 @@ their own submodules, e.g.:
 
     from verso.engine.anchoring import rotate_anchoring, propagate_series_anchorings
     from verso.engine.deepslice import run_deepslice_suggestions
-    from verso.engine.elastix import auto_control_points
+    from verso.engine.elastix import register_section
 
 Imports are **lazy** (PEP 562): each name is bound to its submodule the first
 time it is accessed, not at ``import verso.engine``. This keeps the facade from

@@ -1,14 +1,33 @@
 """Automatic non-rigid registration → biologically-meaningful control points.
 
-This module estimates a non-linear (B-spline) deformation between the atlas
-template and a section using ITK-Elastix, then samples that deformation only at
-a curated set of 3D anchor lines so every generated control point lands on a
-named structure (cortex, ventricles, hippocampus, midline, …). The result is a
-set of Delaunay control points ready for the normal VERSO warp pipeline and for
-further manual adjustment.
+This module estimates a non-linear (B-spline) deformation between the atlas and
+a section using ITK-Elastix, then samples that deformation only at a curated
+set of 3D anchor lines so every generated control point lands on a named
+structure (cortex, ventricles, hippocampus, midline, …). The result is a set of
+Delaunay control points ready for the normal VERSO warp pipeline and for further
+manual adjustment.
 
 The affine alignment is already encoded in the section anchoring, so the atlas
-slice arrives pre-aligned; only the residual non-linear deformation is recovered.
+arrives pre-aligned; only the residual non-linear deformation is recovered.
+
+Pipeline (see ``.claude/auto-registration.md`` for the benchmark behind it)
+--------------------------------------------------------------------------
+1. **Registration grid.** Template and annotation are sliced on a grid of fixed
+   physical pixel size (``ElastixParams.registration_um``) and the section is
+   resampled to it, so cost and stiffness do not depend on the project's working
+   resolution (:mod:`verso.engine.registration_images`).
+2. **Images.** One channel of the section, normalised and contrast-equalised
+   like the template.
+3. **Similarity.** Mutual information with the Allen template and, in the same
+   elastix run, with the *region map*: the annotation filled with the section's
+   own median intensity per region. If a run with the region map fails inside
+   elastix, the section is retried with the template only.
+4. **Manual control points** pull the registration toward them through a
+   corresponding-points term whose weight is *relative* to the image terms, so
+   the balance does not depend on the working resolution.
+5. **Control points** at the curated anchor-line crossings, moved by the fitted
+   deformation and filtered so they never crowd, contradict or fold over the
+   manual points (:mod:`verso.engine.auto_points`).
 
 ``itk`` is imported lazily inside the functions that need it: it is a heavy
 import and must load *after* scipy (loading itk first can clash with scipy), so
@@ -16,12 +35,12 @@ deferring it keeps app startup fast and the import order safe.
 
 Coordinate conventions
 ----------------------
-* Control points are normalised ``[0, 1]``: ``src`` = atlas overlay space,
-  ``dst`` = section image space (see :class:`~verso.engine.model.alignment.ControlPoint`).
-* The registration runs in *working-resolution pixel* physical coordinates: when
-  ``registration_scale < 1`` the images are downsampled but the itk pixel spacing
-  is set to ``1/scale`` so the estimated transform is expressed in
-  working-resolution pixels and can be applied directly at working resolution.
+* Control points are in working-resolution pixels: ``src`` = atlas overlay
+  space, ``dst`` = section image space (see
+  :class:`~verso.engine.model.alignment.ControlPoint`).
+* The registration runs on the (usually coarser) registration grid, but the itk
+  pixel spacing is set so that its physical unit is the *working-resolution
+  pixel*: the fitted transform and the manual points need no conversion.
 """
 
 from __future__ import annotations
@@ -30,27 +49,30 @@ import contextlib
 import json
 import logging
 import tempfile
+import time
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
 
-from verso.engine.auto_points import anchor_source_points
+from verso.engine.auto_points import (
+    DroppedPoints,
+    anchor_source_points,
+    filter_auto_points,
+    invert_displacement,
+)
 from verso.engine.cancel import CancelCallback, check_cancelled, kill_on_cancel
 from verso.engine.constants import supported_atlas
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.elastix import ElastixParams
-from verso.engine.preprocessing import morph_mask
 
 _log = logging.getLogger(__name__)
 
-# Weight of the corresponding-points metric relative to the image metric when
-# manual control points are supplied. Pulls the registration toward honoring the
-# user's points. Hard to tune precisely; exposed here as a single knob.
-_CORRESPONDING_POINTS_WEIGHT = "1.0"
+_HISTOGRAM_BINS = 32
 
 
 def auto_cp_unsupported_reason(atlas_name: str) -> str | None:
@@ -76,194 +98,396 @@ def auto_cp_unsupported_reason(atlas_name: str) -> str | None:
     return None
 
 
-def _to_gray(img: np.ndarray) -> np.ndarray:
-    """Reduce an image to a normalised float32 grayscale array in [0, 1].
+# --------------------------------------------------------------------------
+# elastix
+# --------------------------------------------------------------------------
 
-    Averages across channels (works for the RGB template slice and for
-    multi-channel fluorescence sections alike).
+
+class _BSplineDisplacement:
+    """Analytic cubic B-spline displacement ``u(x) = T(x) - x`` of an elastix map.
+
+    Evaluates the fitted transform at points without a transformix pass.
+    Matches ITK: coefficients stored x-block then y-block, x fastest; points
+    outside the support region get zero displacement.
     """
-    arr = np.asarray(img)
-    if arr.ndim == 3:
-        arr = arr.mean(axis=2)
-    arr = arr.astype(np.float32)
-    hi = float(arr.max())
-    if hi > 0:
-        arr = arr / hi
-    return arr
+
+    def __init__(self, parameter_map) -> None:
+        coefficients = np.asarray([float(x) for x in parameter_map["TransformParameters"]])
+        self.nx, self.ny = (int(float(x)) for x in parameter_map["GridSize"])
+        self.origin = np.asarray([float(x) for x in parameter_map["GridOrigin"]])
+        self.spacing = np.asarray([float(x) for x in parameter_map["GridSpacing"]])
+        direction = np.asarray([float(x) for x in parameter_map["GridDirection"]]).reshape(2, 2)
+        if not np.allclose(direction, np.eye(2)):
+            raise ValueError("non-identity B-spline grid direction")
+        n = self.nx * self.ny
+        self.cx = coefficients[:n].reshape(self.ny, self.nx)
+        self.cy = coefficients[n : 2 * n].reshape(self.ny, self.nx)
+
+    @staticmethod
+    def _weights(t: np.ndarray) -> np.ndarray:
+        t2, t3 = t * t, t * t * t
+        return np.stack(
+            [
+                (1 - t) ** 3 / 6.0,
+                (3 * t3 - 6 * t2 + 4) / 6.0,
+                (-3 * t3 + 3 * t2 + 3 * t + 1) / 6.0,
+                t3 / 6.0,
+            ],
+            axis=-1,
+        )
+
+    def __call__(self, points: np.ndarray) -> np.ndarray:
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        index = (points - self.origin) / self.spacing
+        inside = (
+            (index[:, 0] >= 1)
+            & (index[:, 0] < self.nx - 2)
+            & (index[:, 1] >= 1)
+            & (index[:, 1] < self.ny - 2)
+        )
+        out = np.zeros_like(points)
+        if not inside.any():
+            return out
+        index = index[inside]
+        cell = np.floor(index)
+        wx = self._weights(index[:, 0] - cell[:, 0])
+        wy = self._weights(index[:, 1] - cell[:, 1])
+        ix = cell[:, 0].astype(int)[:, None] - 1 + np.arange(4)[None, :]
+        iy = cell[:, 1].astype(int)[:, None] - 1 + np.arange(4)[None, :]
+        weights = wy[:, :, None] * wx[:, None, :]
+        out[inside, 0] = (self.cx[iy[:, :, None], ix[:, None, :]] * weights).sum((1, 2))
+        out[inside, 1] = (self.cy[iy[:, :, None], ix[:, None, :]] * weights).sum((1, 2))
+        return out
 
 
-def _make_parameter_map(params: ElastixParams, with_points: bool):
+def _make_parameter_map(
+    params: ElastixParams, grid_spacing_px: float, n_images: int, with_points: bool
+):
+    """elastix parameter object for one B-spline registration.
+
+    Each of the ``n_images`` (1 or 2) image pairs gets a Mattes
+    mutual-information term. ``with_points`` adds a corresponding-points term
+    for the manual control points; its weight is then *relative* to the image
+    terms (elastix rescales the terms' gradients to the given ratios), because
+    an absolute weight would depend on the working resolution: the points term
+    is measured in working pixels and the image terms are not. The ratios apply
+    to all terms, so ``labels_weight`` is then a gradient ratio too.
+    """
     import itk
 
     po = itk.ParameterObject.New()
-    m = po.GetDefaultParameterMap("bspline", params.n_resolutions)
-    m["FinalGridSpacingInPhysicalUnits"] = [str(params.grid_spacing)]
-    m["MaximumNumberOfIterations"] = [str(params.max_iterations)]
-    m["NumberOfHistogramBins"] = ["32"]
-    m["ImageSampler"] = ["RandomCoordinate"]
-    m["NumberOfSpatialSamples"] = [str(params.n_samples)]
+    m = po.GetDefaultParameterMap("bspline", int(params.n_resolutions))
+    m["FinalGridSpacingInPhysicalUnits"] = [f"{grid_spacing_px:.4f}"]
+    m["MaximumNumberOfIterations"] = [str(int(params.max_iterations))]
+    m["NumberOfSpatialSamples"] = [str(int(params.n_samples))]
+    m["NumberOfHistogramBins"] = [str(_HISTOGRAM_BINS)]
     m["NewSamplesEveryIteration"] = ["true"]
-    m["Interpolator"] = ["BSplineInterpolator"]
-    m["BSplineInterpolationOrder"] = ["1"]
-    m["ResampleInterpolator"] = ["FinalBSplineInterpolator"]
-    m["FinalBSplineInterpolationOrder"] = ["3"]
+    m["MaximumStepLength"] = [str(float(params.max_step))]
+    m["ErodeMask"] = ["false"]
+    m["WriteResultImage"] = ["false"]
 
+    metrics = ["AdvancedMattesMutualInformation"] * n_images
+    weights = [1.0, float(params.labels_weight)][:n_images]
     if with_points:
-        # Add a corresponding-points metric so the registration honors the
-        # user's manually-placed control points.
+        metrics.append("CorrespondingPointsEuclideanDistanceMetric")
+        weights.append(float(params.manual_points_weight))
+    # With two image pairs elastix maps metric k to image pair k and wants one
+    # sampler / interpolator / pyramid per metric; a single pair (with or
+    # without the points term) uses single entries.
+    n_entries = len(metrics) if n_images > 1 else 1
+    m["ImageSampler"] = ["RandomCoordinate"] * n_entries
+    m["Interpolator"] = ["LinearInterpolator"] * n_entries
+    m["Metric"] = metrics
+    if len(metrics) > 1:
         m["Registration"] = ["MultiMetricMultiResolutionRegistration"]
-        m["Metric"] = [
-            "AdvancedMattesMutualInformation",
-            "CorrespondingPointsEuclideanDistanceMetric",
-        ]
-        m["Metric0Weight"] = ["1.0"]
-        m["Metric1Weight"] = [_CORRESPONDING_POINTS_WEIGHT]
-    else:
-        m["Metric"] = ["AdvancedMattesMutualInformation"]
-
+        m["FixedImagePyramid"] = ["FixedSmoothingImagePyramid"] * n_entries
+        m["MovingImagePyramid"] = ["MovingSmoothingImagePyramid"] * n_entries
+        if with_points:
+            m["UseRelativeWeights"] = ["true"]
+        weight_key = "Metric{}RelativeWeight" if with_points else "Metric{}Weight"
+        for i, weight in enumerate(weights):
+            m[weight_key.format(i)] = [f"{weight:.6g}"]
     po.AddParameterMap(m)
     return po
 
 
-def _write_point_file(path: Path, pts: np.ndarray) -> None:
+def _write_point_file(path: Path, points: np.ndarray) -> None:
     """Write a 2D point set in elastix ``.txt`` 'point' (world-coordinate) format."""
-    lines = ["point", str(len(pts))]
-    lines += [f"{float(x)} {float(y)}" for x, y in pts]
+    lines = ["point", str(len(points))]
+    lines += [f"{float(x)} {float(y)}" for x, y in points]
     path.write_text("\n".join(lines) + "\n")
 
 
-def auto_control_points(
-    section_img: np.ndarray,
-    template_img: np.ndarray,
-    anchoring: list[float],
-    atlas_shape: tuple[int, int, int],
-    *,
-    mask: np.ndarray | None = None,
-    manual_cps: list[ControlPoint] | None = None,
-    params: ElastixParams | None = None,
-) -> list[ControlPoint]:
-    """Generate automatic control points for one section via elastix.
+def _register(
+    section: np.ndarray,
+    references: Sequence[np.ndarray],
+    metric_mask: np.ndarray | None,
+    params: ElastixParams,
+    spacing: tuple[float, float],
+    grid_spacing_px: float,
+    pull_points: Sequence[ControlPoint],
+) -> _BSplineDisplacement:
+    """Run elastix; return the section → atlas displacement.
 
     Args:
-        section_img: working-resolution section image ``(H, W)`` or ``(H, W, C)``.
-        template_img: atlas template slice at the same ``(H, W)`` (e.g. from
-            :meth:`AtlasVolume.slice_reference`).
-        anchoring: 9-element section anchoring.
-        atlas_shape: project atlas annotation shape ``(AP, DV, LR)``.
-        mask: optional bool ``(H, W)`` tissue mask (True = tissue). Used to gate
-            the registration metric and where new control points are created.
-        manual_cps: control points the user placed by hand. When non-empty they
-            are fed to elastix as a corresponding-points constraint so the
-            registration works around them. They are *not* returned (the caller
-            keeps them); only freshly generated ``auto=True`` points are returned.
-        params: registration parameters; defaults to :class:`ElastixParams`.
-
-    Returns:
-        New ``auto=True`` control points. May be empty if no curated line crosses
-        the plane inside the mask.
+        section: The fixed image.
+        references: One or two moving images, each matched to ``section`` by its
+            own mutual-information term.
+        metric_mask: Optional bool mask of the section pixels the terms sample.
+        params: Registration parameters.
+        spacing: itk pixel spacing ``(x, y)``: working pixels per grid pixel.
+        grid_spacing_px: B-spline grid spacing in working pixels.
+        pull_points: Manual control points the registration is pulled toward
+            (empty: none).
     """
     import itk
 
-    params = params or ElastixParams()
-    manual_cps = [cp for cp in (manual_cps or []) if not cp.auto]
+    def to_itk(a: np.ndarray, dtype=np.float32):
+        image = itk.image_from_array(np.ascontiguousarray(a, dtype=dtype))
+        image.SetSpacing(spacing)
+        return image
 
-    gray_section = _to_gray(section_img)
-    gray_template = _to_gray(template_img)
-    h, w = gray_section.shape
+    po = _make_parameter_map(params, grid_spacing_px, len(references), bool(pull_points))
+    moving = list(references)
+    if pull_points and len(moving) > 1:
+        # The points term ignores the images, but with several image pairs
+        # elastix still needs one pair per metric: repeat the first.
+        moving.append(moving[0])
+    mask = to_itk(metric_mask, np.uint8) if metric_mask is not None and metric_mask.any() else None
 
-    scale = float(params.registration_scale)
-    if scale <= 0:
-        scale = 1.0
-
-    def _resize(img: np.ndarray) -> np.ndarray:
-        if scale == 1.0:
-            return img
-        import cv2
-
-        return cv2.resize(
-            img, (max(int(w * scale), 1), max(int(h * scale), 1)), interpolation=cv2.INTER_AREA
-        )
-
-    section_small = _resize(gray_section)
-    template_small = _resize(gray_template)
-    spacing = (1.0 / scale, 1.0 / scale)
-
-    fixed_itk = itk.image_from_array(np.ascontiguousarray(section_small, dtype=np.float32))
-    moving_itk = itk.image_from_array(np.ascontiguousarray(template_small, dtype=np.float32))
-    fixed_itk.SetSpacing(spacing)
-    moving_itk.SetSpacing(spacing)
-
-    # Dilated tissue mask gates the image metric so edge tissue still contributes.
-    # A mask with no foreground is dropped rather than attached: an all-empty
-    # fixed mask leaves the sampler with no voxels to draw and elastix aborts with
-    # a generic "Internal elastix error", so register without a mask instead.
-    fixed_mask_itk = None
-    if mask is not None and np.any(mask):
-        reg_mask = morph_mask(mask, params.mask_dilation_register, "expand")
-        reg_mask_small = _resize(reg_mask.astype(np.float32)) > 0.5 if scale != 1.0 else reg_mask
-        if np.any(reg_mask_small):
-            mask_itk = itk.image_from_array(np.ascontiguousarray(reg_mask_small, dtype=np.uint8))
-            mask_itk.SetSpacing(spacing)
-            fixed_mask_itk = mask_itk
-
-    po = _make_parameter_map(params, with_points=bool(manual_cps))
-
-    kwargs: dict = {"log_to_console": False}
-    if fixed_mask_itk is not None:
-        kwargs["fixed_mask"] = fixed_mask_itk
-
+    registration = itk.ElastixRegistrationMethod[itk.Image[itk.F, 2], itk.Image[itk.F, 2]].New()
+    for k, reference in enumerate(moving):
+        if k == 0:
+            registration.SetFixedImage(to_itk(section))
+            registration.SetMovingImage(to_itk(reference))
+            if mask is not None:
+                registration.SetFixedMask(mask)
+        else:
+            registration.AddFixedImage(to_itk(section))
+            registration.AddMovingImage(to_itk(reference))
+            if mask is not None:
+                registration.AddFixedMask(mask)
+    registration.SetParameterObject(po)
+    registration.SetLogToConsole(False)
     with tempfile.TemporaryDirectory() as tmp:
-        if manual_cps:
-            # Same anatomical feature: fixed = section (dst), moving = template (src).
-            # Control points are stored in working-resolution pixels = the registration's
-            # physical space; pass them directly.
-            fixed_pts = np.array([[cp.dst_x, cp.dst_y] for cp in manual_cps])
-            moving_pts = np.array([[cp.src_x, cp.src_y] for cp in manual_cps])
+        registration.SetOutputDirectory(tmp)
+        if pull_points:
+            # Same anatomical feature: fixed = section (dst), moving = atlas (src).
+            # Control points are in working-resolution pixels, the registration's
+            # physical unit, so they are passed as they are.
             fixed_file = Path(tmp) / "fixed_points.txt"
             moving_file = Path(tmp) / "moving_points.txt"
-            _write_point_file(fixed_file, fixed_pts)
-            _write_point_file(moving_file, moving_pts)
-            kwargs["fixed_point_set_file_name"] = str(fixed_file)
-            kwargs["moving_point_set_file_name"] = str(moving_file)
+            _write_point_file(fixed_file, np.array([[cp.dst_x, cp.dst_y] for cp in pull_points]))
+            _write_point_file(moving_file, np.array([[cp.src_x, cp.src_y] for cp in pull_points]))
+            registration.SetFixedPointSetFileName(str(fixed_file))
+            registration.SetMovingPointSetFileName(str(moving_file))
+        registration.UpdateLargestPossibleRegion()
+        transform = registration.GetTransformParameterObject()
+    return _BSplineDisplacement(transform.GetParameterMap(transform.GetNumberOfParameterMaps() - 1))
 
-        _, tp = itk.elastix_registration_method(
-            fixed_itk, moving_itk, parameter_object=po, **kwargs
+
+# --------------------------------------------------------------------------
+# One section
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class RegistrationInfo:
+    """Diagnostics of one section's automatic registration.
+
+    Attributes:
+        grid_w: Registration grid width in pixels.
+        grid_h: Registration grid height in pixels.
+        grid_pixel_um: Size of one registration-grid pixel in µm.
+        pixel_um: Size of one working-resolution pixel in µm.
+        channel: Channel index registered, or ``"mean"``.
+        channel_chosen_by: How it was chosen (see
+            :func:`~verso.engine.registration_images.select_registration_channel`).
+        similarity: The similarity actually used.
+        fell_back: True when the requested similarity failed inside elastix and
+            the section was registered to the template only.
+        skipped: Why nothing was registered (``""`` when it was).
+        candidates: Anchor-line crossings inside the dilated tissue mask.
+        dropped: How many of them each filter rule dropped.
+        register_s: Seconds spent preparing the images and in elastix.
+        total_s: Seconds for the whole section.
+    """
+
+    grid_w: int = 0
+    grid_h: int = 0
+    grid_pixel_um: float = 0.0
+    pixel_um: float = 0.0
+    channel: int | str = 0
+    channel_chosen_by: str = ""
+    similarity: str = ""
+    fell_back: bool = False
+    skipped: str = ""
+    candidates: int = 0
+    dropped: DroppedPoints = field(default_factory=DroppedPoints)
+    register_s: float = 0.0
+    total_s: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        """A JSON-serialisable dict of the diagnostics."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> RegistrationInfo:
+        """Build from :meth:`to_dict` output."""
+        return cls(**{**d, "dropped": DroppedPoints.from_dict(d.get("dropped", {}))})
+
+
+@dataclass
+class AutoCPResult:
+    """The automatic control points of one section and how they came about."""
+
+    control_points: list[ControlPoint] = field(default_factory=list)
+    info: RegistrationInfo = field(default_factory=RegistrationInfo)
+
+    def to_dict(self) -> dict[str, Any]:
+        """A JSON-serialisable dict of the points and the diagnostics."""
+        return {
+            "control_points": [cp.to_dict() for cp in self.control_points],
+            "info": self.info.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> AutoCPResult:
+        """Build from :meth:`to_dict` output."""
+        return cls(
+            control_points=[ControlPoint.from_dict(cp) for cp in d.get("control_points", [])],
+            info=RegistrationInfo.from_dict(d.get("info", {})),
         )
 
-    # Source positions: curated anchor lines crossing the plane, gated by a
-    # (larger) dilated mask so points only appear on/near tissue.
-    cp_mask = morph_mask(mask, params.mask_dilation_cp, "expand") if mask is not None else None
-    src_px = anchor_source_points(anchoring, atlas_shape, w, h, cp_mask=cp_mask)
-    if len(src_px) == 0:
-        return []
 
-    # Destination positions: apply the transform at working resolution to the
-    # identity coordinate ramps, then invert one Newton step: dst ≈ 2·src − T(src).
-    tp.SetParameter(0, "Size", [str(w), str(h)])
-    tp.SetParameter(0, "Spacing", ["1.0", "1.0"])
-    tp.SetParameter(0, "ResampleInterpolator", "FinalLinearInterpolator")
+def register_section(
+    section_img: np.ndarray,
+    template_img: np.ndarray,
+    labels_img: np.ndarray,
+    anchoring: Sequence[float],
+    atlas_shape: Sequence[int],
+    atlas_resolution_um: float,
+    *,
+    mask: np.ndarray | None = None,
+    manual_cps: Sequence[ControlPoint] | None = None,
+    params: ElastixParams | None = None,
+    channel_names: Sequence[str] | None = None,
+) -> AutoCPResult:
+    """Register one section and return its automatic control points.
 
-    x_img = np.tile(np.arange(w, dtype=np.float32)[None, :], (h, 1))
-    y_img = np.tile(np.arange(h, dtype=np.float32)[:, None], (1, w))
-    mapped_x = itk.array_from_image(itk.transformix_filter(itk.image_from_array(x_img), tp))
-    mapped_y = itk.array_from_image(itk.transformix_filter(itk.image_from_array(y_img), tp))
+    Args:
+        section_img: Working-resolution section image ``(H, W)`` or ``(H, W, C)``,
+            in the displayed frame (the frame of the anchoring).
+        template_img: Atlas reference slice of the section plane on the
+            registration grid (:func:`slice_registration_atlas`).
+        labels_img: Atlas annotation slice on the same grid.
+        anchoring: 9-element section anchoring.
+        atlas_shape: Project atlas annotation shape ``(AP, DV, LR)``.
+        atlas_resolution_um: Atlas voxel size in µm.
+        mask: Optional bool ``(H, W)`` tissue mask (True = tissue). Gates the
+            registration metric and where new control points are created. A mask
+            with no tissue means there is nothing to register: no points.
+        manual_cps: The section's control points. The manual ones (``auto`` False)
+            pull the registration toward them and keep automatic points away;
+            they are not returned (the caller keeps them).
+        params: Registration parameters; defaults to :class:`ElastixParams`.
+        channel_names: Names of the section's channels, used to find a nuclear
+            counterstain in a multi-channel section.
 
-    out: list[ControlPoint] = []
-    for cx, cy in src_px:
-        rx = int(np.clip(round(cx), 0, w - 1))
-        ry = int(np.clip(round(cy), 0, h - 1))
-        dst_x = 2.0 * cx - float(mapped_x[ry, rx])
-        dst_y = 2.0 * cy - float(mapped_y[ry, rx])
-        # Drop points the single-step inversion threw outside the image: near
-        # tissue edges or in poorly-registered regions the elastix displacement
-        # can be large and the destination lands far off-section (see module
-        # docstring). Such points are unreliable, so discard rather than clamp.
-        if not (0.0 <= dst_x <= w and 0.0 <= dst_y <= h):
-            continue
-        out.append(
-            ControlPoint(src_x=float(cx), src_y=float(cy), dst_x=dst_x, dst_y=dst_y, auto=True)
+    Returns:
+        The new ``auto=True`` control points with the run's diagnostics. There
+        may be none, if no curated line crosses the plane inside the mask.
+    """
+    # OpenCV (also through registration_images) is imported here, not at module
+    # level: the GUI imports this module at start-up for the worker manager.
+    import cv2
+
+    from verso.engine.registration_images import (
+        equalise,
+        region_map,
+        resize,
+        section_pixel_um,
+        select_registration_channel,
+    )
+
+    started = time.perf_counter()
+    params = params or ElastixParams()
+    manual = [cp for cp in (manual_cps or []) if not cp.auto]
+    section = np.asarray(section_img)
+    h, w = section.shape[:2]
+    grid_h, grid_w = template_img.shape
+    pixel_um = section_pixel_um(anchoring, w, h, atlas_resolution_um)
+    spacing = (w / grid_w, h / grid_h)  # physical unit = working-resolution pixel
+    grid_pixel_um = pixel_um * spacing[0]
+    info = RegistrationInfo(
+        grid_w=grid_w, grid_h=grid_h, grid_pixel_um=grid_pixel_um, pixel_um=pixel_um
+    )
+    if mask is not None and not np.any(mask):
+        info.skipped = "empty tissue mask"
+        return AutoCPResult([], info)
+
+    # Tissue on the grid, and the two dilations of it from one distance transform.
+    tissue = np.ones((grid_h, grid_w), dtype=bool)
+    metric_mask = cp_mask = None
+    if mask is not None:
+        coverage = resize(np.asarray(mask, dtype=np.float32), grid_w, grid_h)
+        tissue = coverage >= 0.5 if (coverage >= 0.5).any() else coverage > 0
+        distance = cv2.distanceTransform((~tissue).astype(np.uint8), cv2.DIST_L2, 5)
+        metric_mask = distance <= params.mask_dilation_register_um / grid_pixel_um
+        cp_mask = distance <= params.mask_dilation_cp_um / grid_pixel_um
+
+    channel, info.channel, info.channel_chosen_by = select_registration_channel(
+        section,
+        choice=params.registration_channel,
+        channel_names=channel_names,
+        template=template_img,
+        mask=None if mask is None else np.asarray(mask, dtype=bool),
+        pixel_um=pixel_um,
+    )
+    fixed = equalise(resize(channel, grid_w, grid_h), params.contrast)
+    template = equalise(template_img, params.contrast)
+
+    def run(similarity: str) -> _BSplineDisplacement:
+        references = [template] if similarity != "labels" else []
+        if similarity != "atlas":
+            references.append(region_map(np.asarray(labels_img), fixed, tissue))
+        return _register(
+            fixed,
+            references,
+            metric_mask,
+            params,
+            spacing,
+            params.grid_spacing_um / pixel_um,
+            manual if params.manual_points_weight > 0 else [],
         )
-    return out
+
+    info.similarity = params.similarity
+    try:
+        displacement = run(params.similarity)
+    except RuntimeError:
+        if params.similarity == "atlas":
+            raise
+        _log.warning(
+            "elastix failed with similarity=%r; retrying with the template only", params.similarity
+        )
+        info.similarity, info.fell_back = "atlas", True
+        displacement = run("atlas")
+    info.register_s = round(time.perf_counter() - started, 3)
+
+    src = anchor_source_points(anchoring, atlas_shape, w, h, cp_mask=cp_mask)
+    info.candidates = len(src)
+    points, info.dropped = filter_auto_points(
+        src,
+        invert_displacement(displacement, src),
+        manual,
+        pixel_um=pixel_um,
+        w=w,
+        h=h,
+        exclusion_radius_um=params.exclusion_radius_um,
+        fold_guard=params.fold_guard,
+    )
+    info.total_s = round(time.perf_counter() - started, 3)
+    return AutoCPResult(points, info)
 
 
 def prepare_registration_inputs(
@@ -272,11 +496,15 @@ def prepare_registration_inputs(
     working_scale: float,
     on_progress: Callable[[int, object], None] | None = None,
     should_cancel: CancelCallback | None = None,
+    *,
+    params: ElastixParams | None = None,
+    masks: Mapping[str, np.ndarray] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Build per-section registration inputs (arrays + metadata), in-process.
 
-    Loads each section's working image, slices the atlas template at its saved
-    anchoring, loads its tissue mask, and collects its manual control points.
+    Loads each section's working image, slices the atlas template and
+    annotation at its saved anchoring directly on the registration grid, loads
+    its tissue mask, and collects its manual control points.
     The image and mask are mirrored into the displayed frame (the section's
     Prep flips), the frame the anchoring and control points live in, so the
     registration and the control points it returns are in display space.
@@ -291,14 +519,22 @@ def prepare_registration_inputs(
     already handled — used to drive a progress dialog. ``should_cancel``, when
     given, is checked before each section and raises :class:`Cancelled`.
 
+    ``params`` gives the registration pixel size (defaults to
+    :class:`ElastixParams`). ``masks`` maps a section id to a tissue mask that
+    replaces the section's saved mask file: an unsaved mask edit, in the same
+    (unflipped) frame as the file.
+
     Returns ``(inputs, errors)`` where each input is a dict with keys
     ``id``, ``anchoring``, ``manual_cps`` (list[ControlPoint]), ``section``
-    (H×W×C array), ``template`` (H×W×3 array), and ``mask`` (bool array or None).
-    Per-section failures are collected rather than raised.
+    (H×W×C array), ``template`` and ``labels`` (registration-grid arrays), and
+    ``mask`` (bool H×W array or None). Per-section failures are collected rather
+    than raised.
     """
     from verso.engine.io.image_io import ensure_working_copy
     from verso.engine.preprocessing import apply_flip, load_mask
+    from verso.engine.registration_images import slice_registration_atlas
 
+    registration_um = (params or ElastixParams()).registration_um
     inputs: list[dict] = []
     errors: list[str] = []
     for done, section in enumerate(sections):
@@ -320,11 +556,13 @@ def prepare_registration_inputs(
                 continue
             image = apply_flip(image, section.preprocessing)
             h, w = image.shape[:2]
-            template = atlas.slice_reference(anchoring, w, h)
-            mask = None
+            template, labels = slice_registration_atlas(atlas, anchoring, w, h, registration_um)
+            mask = (masks or {}).get(section.id)
             mask_path = section.preprocessing.slice_mask_path
-            if mask_path and Path(mask_path).exists():
-                mask = apply_flip(load_mask(mask_path, (h, w)), section.preprocessing)
+            if mask is None and mask_path and Path(mask_path).exists():
+                mask = load_mask(mask_path, (h, w))
+            if mask is not None:
+                mask = apply_flip(mask, section.preprocessing)
             inputs.append(
                 {
                     "id": section.id,
@@ -332,6 +570,7 @@ def prepare_registration_inputs(
                     "manual_cps": [cp for cp in section.warp.control_points if not cp.auto],
                     "section": image,
                     "template": template,
+                    "labels": labels,
                     "mask": mask,
                 }
             )
@@ -408,17 +647,22 @@ class ElastixWorker:
     def generate(
         self,
         inputs: list[dict],
-        atlas_shape: tuple[int, int, int],
+        atlas_shape: Sequence[int],
+        atlas_resolution_um: float,
         params: ElastixParams,
+        channel_names: Sequence[str] = (),
         on_progress: Callable[[int, int, str], None] | None = None,
         should_cancel: CancelCallback | None = None,
-    ) -> tuple[dict[str, list[ControlPoint]], list[str]]:
+    ) -> tuple[dict[str, AutoCPResult], list[str]]:
         """Register ``inputs`` in the warm child process.
 
-        ``inputs`` is the output of :func:`prepare_registration_inputs`. Returns
-        ``(results, errors)`` where ``results`` maps ``section.id`` to its new
-        ``auto=True`` control points. Must be called from a background thread:
-        it blocks until the child finishes.
+        ``inputs`` is the output of :func:`prepare_registration_inputs`;
+        ``atlas_shape`` and ``atlas_resolution_um`` describe the project atlas,
+        and ``channel_names`` are the project's channel names (to find the
+        channel to register). Returns ``(results, errors)`` where ``results``
+        maps ``section.id`` to its new ``auto=True`` control points and the
+        run's diagnostics. Must be called from a background thread: it blocks
+        until the child finishes.
 
         ``on_progress``, when given, is called as
         ``on_progress(done, total, section_id)`` each time the child starts a
@@ -431,7 +675,6 @@ class ElastixWorker:
         (mid-job, it can't be reused; the next call starts a new one).
         """
         import shutil
-        import tempfile
 
         if not inputs:
             return {}, []
@@ -446,6 +689,7 @@ class ElastixWorker:
             for i, inp in enumerate(inputs):
                 np.save(tmp / f"section_{i}.npy", np.asarray(inp["section"]))
                 np.save(tmp / f"template_{i}.npy", np.asarray(inp["template"]))
+                np.save(tmp / f"labels_{i}.npy", np.asarray(inp["labels"]))
                 has_mask = inp["mask"] is not None
                 if has_mask:
                     np.save(tmp / f"mask_{i}.npy", np.asarray(inp["mask"]))
@@ -460,7 +704,9 @@ class ElastixWorker:
                 )
             job = {
                 "atlas_shape": list(atlas_shape),
+                "atlas_resolution_um": float(atlas_resolution_um),
                 "params": params.to_dict(),
+                "channel_names": list(channel_names),
                 "sections": sections_meta,
             }
             (tmp / "job.json").write_text(json.dumps(job))
@@ -499,15 +745,14 @@ class ElastixWorker:
             shutil.rmtree(tmp, ignore_errors=True)
 
     @staticmethod
-    def _read_result(tmp: Path, crashed: bool) -> tuple[dict[str, list[ControlPoint]], list[str]]:
+    def _read_result(tmp: Path, crashed: bool) -> tuple[dict[str, AutoCPResult], list[str]]:
         result_file = tmp / "result.json"
         if not result_file.exists():
             msg = "automatic-registration worker crashed" if crashed else "no result produced"
             return {}, [msg]
         data = json.loads(result_file.read_text())
         results = {
-            sid: [ControlPoint.from_dict(d) for d in cps]
-            for sid, cps in data.get("results", {}).items()
+            sid: AutoCPResult.from_dict(result) for sid, result in data.get("results", {}).items()
         }
         errors = list(data.get("errors", []))
         if crashed:

@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from fakes import CORONAL_25UM, fake_atlas, make_section
 from verso.engine import deepslice
+from verso.engine.elastix import AutoCPResult, RegistrationInfo
 from verso.engine.io import image_io
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
@@ -30,6 +31,11 @@ _PLANE = CORONAL_25UM
 _MANUAL = ControlPoint(1, 2, 3, 4, auto=False)
 _OLD_AUTO = ControlPoint(5, 6, 7, 8, auto=True)
 _NEW_AUTO = [ControlPoint(10, 20, 30, 40, auto=True), ControlPoint(11, 21, 31, 41, auto=True)]
+
+
+def _found(points: list[ControlPoint]) -> AutoCPResult:
+    """What a registration returns for one section."""
+    return AutoCPResult(points, RegistrationInfo())
 
 
 def _section(sid: str, index: int, *, cps=(), saved: bool = True, **kwargs) -> Section:
@@ -223,7 +229,9 @@ def test_batch_auto_points_replace_the_automatic_ones_and_keep_the_manual(monkey
     s2 = _section("s2", 2, cps=[_MANUAL])
     h = _Harness(monkeypatch, s1, s2)
     saved_warp = copy.deepcopy(s1.warp)
-    h.controller._auto_cp_job = h.finished_job({"s1": _NEW_AUTO, "removed-meanwhile": _NEW_AUTO})
+    h.controller._auto_cp_job = h.finished_job(
+        {"s1": _found(_NEW_AUTO), "removed-meanwhile": _found(_NEW_AUTO)}
+    )
 
     h.controller._on_batch_auto_cp_done(1, [])
 
@@ -239,7 +247,7 @@ def test_batch_auto_points_replace_the_automatic_ones_and_keep_the_manual(monkey
 def test_a_section_left_without_any_point_is_not_a_draft(monkeypatch):
     s1 = _section("s1", 1)
     h = _Harness(monkeypatch, s1)
-    h.controller._auto_cp_job = h.finished_job({"s1": []})
+    h.controller._auto_cp_job = h.finished_job({"s1": _found([])})
 
     h.controller._on_batch_auto_cp_done(1, ["s1.tif: registration failed"])
 
@@ -257,7 +265,7 @@ def test_single_section_points_go_to_the_warp_view(monkeypatch):
     s1, s2 = _section("s1", 1), _section("s2", 2)
     h = _Harness(monkeypatch, s1, s2)
     h.state._section_index = 1
-    h.controller._auto_cp_job = h.finished_job({"s2": _NEW_AUTO})
+    h.controller._auto_cp_job = h.finished_job({"s2": _found(_NEW_AUTO)})
 
     h.controller._on_single_auto_cp_done(1, [])
 
@@ -307,7 +315,7 @@ def test_generated_points_land_in_the_real_warp_view_as_an_undoable_draft(main_w
     main_window._state.load_project(project)
     main_window._switch_view(menus.VIEW_WARP)
     jobs = main_window._jobs
-    jobs._auto_cp_job = SimpleNamespace(worker=SimpleNamespace(results={"s001": _NEW_AUTO}))
+    jobs._auto_cp_job = SimpleNamespace(worker=SimpleNamespace(results={"s001": _found(_NEW_AUTO)}))
 
     jobs._on_single_auto_cp_done(1, [])
 

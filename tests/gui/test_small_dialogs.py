@@ -8,7 +8,14 @@ from __future__ import annotations
 
 import pytest
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QLabel
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+)
 
 from verso import __version__
 from verso.engine.export_rules import ExportRules, Step
@@ -166,15 +173,23 @@ def test_elastix_dialog_starts_from_the_defaults(qtbot):
 
 def test_elastix_dialog_round_trips_params_and_restores_defaults(qtbot):
     params = ElastixParams(
-        grid_spacing=64,
+        similarity="labels",
+        labels_weight=0.5,
+        contrast="none",
+        registration_channel="GFP",
+        registration_um=20.0,
+        grid_spacing_um=900.0,
         n_resolutions=3,
         max_iterations=500,
+        max_step=1.5,
         n_samples=4096,
-        registration_scale=0.5,
-        mask_dilation_register=10,
-        mask_dilation_cp=20,
+        mask_dilation_register_um=100.0,
+        mask_dilation_cp_um=200.0,
+        manual_points_weight=0.0,
+        exclusion_radius_um=250.0,
+        fold_guard=False,
     )
-    dlg = ElastixParamsDialog(params)
+    dlg = ElastixParamsDialog(params, channel_names=["DAPI", "GFP"])
     qtbot.addWidget(dlg)
     assert dlg.get_params() == params
 
@@ -182,6 +197,22 @@ def test_elastix_dialog_round_trips_params_and_restores_defaults(qtbot):
     buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
 
     assert dlg.get_params() == ElastixParams()
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("1", 1), (" DAPI ", "DAPI"), ("mean", "mean"), ("", "auto")],
+    ids=["a number is a channel index", "a name", "a mode", "empty is automatic"],
+)
+def test_elastix_dialog_reads_the_registration_channel(qtbot, typed, expected):
+    dlg = ElastixParamsDialog(channel_names=["DAPI", "GFP"])
+    qtbot.addWidget(dlg)
+    (channel,) = [box for box in dlg.findChildren(QComboBox) if box.isEditable()]
+    assert [channel.itemText(i) for i in range(channel.count())] == ["auto", "mean", "DAPI", "GFP"]
+
+    channel.setCurrentText(typed)
+
+    assert dlg.get_params().registration_channel == expected
 
 
 # ---------------------------------------------------------------------------

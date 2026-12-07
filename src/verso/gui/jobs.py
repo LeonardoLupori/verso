@@ -22,13 +22,12 @@ from verso.engine.cancel import Cancelled
 _log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
 
     import numpy as np
 
     from verso.engine.cancel import CancelCallback
-    from verso.engine.elastix import ElastixWorker
-    from verso.engine.model.alignment import ControlPoint
+    from verso.engine.elastix import AutoCPResult, ElastixWorker
     from verso.engine.model.elastix import ElastixParams
     from verso.engine.model.project import Project
 
@@ -169,6 +168,10 @@ class AutoCPWorker(CancellableWorker):
     (:class:`ElastixWorker`) that runs the native registration. Passing arrays
     means the child never reloads the atlas, and keeping it warm means only the
     first run pays the optimizer's cold-start cost.
+
+    ``channel_names`` are the project's channel names (to find the channel to
+    register). ``masks`` maps a section id to an unsaved slice mask to use
+    instead of the section's saved one.
     """
 
     done = pyqtSignal(int, list)
@@ -182,6 +185,8 @@ class AutoCPWorker(CancellableWorker):
         atlas,
         working_scale: float,
         params: ElastixParams,
+        channel_names: Sequence[str] = (),
+        masks: Mapping[str, np.ndarray] | None = None,
     ) -> None:
         super().__init__()
         self._worker = worker
@@ -189,8 +194,11 @@ class AutoCPWorker(CancellableWorker):
         self._atlas = atlas
         self._working_scale = working_scale
         self._params = params
-        # section.id -> list[ControlPoint], drained by the main thread on completion.
-        self.results: dict[str, list[ControlPoint]] = {}
+        self._channel_names = list(channel_names)
+        self._masks = masks
+        # section.id -> its new points and diagnostics, drained by the main
+        # thread on completion.
+        self.results: dict[str, AutoCPResult] = {}
 
     def run(self) -> None:
         from verso.engine.elastix import prepare_registration_inputs
@@ -213,13 +221,17 @@ class AutoCPWorker(CancellableWorker):
                 self._working_scale,
                 on_progress=on_prepare,
                 should_cancel=self.should_cancel,
+                params=self._params,
+                masks=self._masks,
             )
             if inputs:
                 self.progress.emit(0, len(inputs), names.get(inputs[0]["id"], ""))
                 results, gen_errors = self._worker.generate(
                     inputs,
                     self._atlas.shape,
+                    self._atlas.resolution_um,
                     self._params,
+                    channel_names=self._channel_names,
                     on_progress=on_register,
                     should_cancel=self.should_cancel,
                 )
