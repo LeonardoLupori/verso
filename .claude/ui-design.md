@@ -92,6 +92,14 @@ Implemented in `src/verso/gui/views/warp_view.py`.
 - Click empty canvas to place a control point; drag an existing point to
   move it; **Delete** / **Backspace** removes the hovered point.
 - A `_warp_timer` throttles overlay re-warps to ~30 fps during drag.
+- **Auto-generate** (Control points box of the properties panel) replaces the
+  slice's automatic points and keeps the manual ones, as one undo step. Dragging
+  an automatic point makes it manual, so the next run keeps it and registers
+  toward it. The run uses the unsaved control points and slice mask without
+  asking to save; it is refused when the slice's alignment has unsaved edits
+  (registration runs on the saved plane). The status bar says how many points
+  were generated and how many were left out. See
+  [auto-registration.md](auto-registration.md).
 - Control-point edits are drafts; **Save** persists, **Clear edits** reverts
   to the last-saved control points, **Reset** wipes the slice's control points.
 
