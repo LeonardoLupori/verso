@@ -16,12 +16,14 @@ Lifecycle:
   3. A ``QUIT`` line (or EOF) ends the loop.
 
 Job directory contents (written by the parent):
-  - ``job.json``: {"atlas_shape", "params", "sections": [{"id", "index",
-    "anchoring", "manual_cps", "has_mask"}, ...]}
-  - ``section_<i>.npy`` / ``template_<i>.npy`` / ``mask_<i>.npy`` (mask optional)
+  - ``job.json``: {"atlas_shape", "atlas_resolution_um", "params",
+    "channel_names", "sections": [{"id", "index", "anchoring", "manual_cps",
+    "has_mask"}, ...]}
+  - ``section_<i>.npy`` / ``template_<i>.npy`` / ``labels_<i>.npy`` /
+    ``mask_<i>.npy`` (mask optional)
 
 ``result.json`` (written by the child):
-  {"results": {section_id: [ControlPoint dict, ...]}, "errors": [str, ...]}
+  {"results": {section_id: AutoCPResult dict}, "errors": [str, ...]}
 """
 
 from __future__ import annotations
@@ -40,23 +42,31 @@ _log = logging.getLogger("verso.engine._elastix_worker")
 
 
 def _prewarm() -> None:
-    """Run a tiny registration so the native optimizer instantiates up front."""
+    """Run a tiny registration so the native optimizer instantiates up front.
+
+    It has two image terms and a manual point, the fullest registration a real
+    job can ask for.
+    """
     try:
         import numpy as np
 
         from verso.engine.constants import ALLEN_MOUSE_25UM_SHAPE
-        from verso.engine.elastix import auto_control_points
+        from verso.engine.elastix import register_section
+        from verso.engine.model.alignment import ControlPoint
         from verso.engine.model.elastix import ElastixParams
 
         h, w = 64, 64
         yy, xx = np.mgrid[0:h, 0:w]
         img = (np.exp(-(((yy - 32) / 15) ** 2 + ((xx - 32) / 15) ** 2)) * 255).astype(np.float32)
         anchoring = [0.0, 264.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
-        auto_control_points(
+        register_section(
             img,
             img,
+            (img > 100).astype(np.int32),
             anchoring,
             ALLEN_MOUSE_25UM_SHAPE,
+            25.0,
+            manual_cps=[ControlPoint(20.0, 20.0, 22.0, 20.0)],
             params=ElastixParams(n_resolutions=1, max_iterations=5, n_samples=128),
         )
     except Exception:
@@ -69,7 +79,7 @@ def _prewarm() -> None:
 def _process_job(job_dir: Path) -> None:
     import numpy as np
 
-    from verso.engine.elastix import auto_control_points
+    from verso.engine.elastix import register_section
     from verso.engine.model.alignment import ControlPoint
     from verso.engine.model.elastix import ElastixParams
 
@@ -93,20 +103,19 @@ def _process_job(job_dir: Path) -> None:
         )
         sys.stdout.flush()
         try:
-            section = np.load(job_dir / f"section_{i}.npy")
-            template = np.load(job_dir / f"template_{i}.npy")
-            mask = np.load(job_dir / f"mask_{i}.npy") if sec["has_mask"] else None
-            manual = [ControlPoint.from_dict(d) for d in sec["manual_cps"]]
-            cps = auto_control_points(
-                section,
-                template,
+            result = register_section(
+                np.load(job_dir / f"section_{i}.npy"),
+                np.load(job_dir / f"template_{i}.npy"),
+                np.load(job_dir / f"labels_{i}.npy"),
                 sec["anchoring"],
                 atlas_shape,
-                mask=mask,
-                manual_cps=manual,
+                job["atlas_resolution_um"],
+                mask=np.load(job_dir / f"mask_{i}.npy") if sec["has_mask"] else None,
+                manual_cps=[ControlPoint.from_dict(d) for d in sec["manual_cps"]],
                 params=params,
+                channel_names=job["channel_names"],
             )
-            out["results"][name] = [cp.to_dict() for cp in cps]
+            out["results"][name] = result.to_dict()
         except Exception as exc:
             _log.exception("Registration failed for section %s", name)
             out["errors"].append(f"{name}: {exc}")
@@ -120,6 +129,8 @@ def serve() -> None:
 
     configure_logging(process_tag="elastix", console=False)
     _log.info("Elastix worker starting")
+
+    import scipy.spatial  # noqa: F401  (must load before itk, which the warm-up imports)
 
     _prewarm()
     sys.stdout.write(_WORKER_READY + "\n")

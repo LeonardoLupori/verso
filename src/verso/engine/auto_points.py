@@ -27,7 +27,6 @@ import numpy as np
 
 from verso.engine.anchoring import anchoring_to_vectors, project_onto_plane
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.warping import folded_triangles
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -199,6 +198,10 @@ def _without_folds(
     around that fold are not to blame: folded triangles with a manual vertex
     are then left alone.
     """
+    # Imported here: warping loads scipy.spatial and OpenCV, which importing this
+    # module (at application start, through the elastix worker) must not.
+    from verso.engine.warping import folded_triangles
+
     n_manual = len(manual)
     manual_fold = len(folded_triangles(manual[:, 0:2], manual[:, 2:4], w, h)) > 0
     moved = np.linalg.norm(dst - src, axis=1)

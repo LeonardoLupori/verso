@@ -1,12 +1,14 @@
 """Tests for automatic (elastix) control-point generation.
 
 These cover the pure-Python parts: anchor-line loading, plane crossings, the
-control points built from a deformation, input preparation and the parent side
-of the worker protocol. The native elastix registration itself is not exercised
-here — it is slow, needs the atlas, and the optimizer segfaults under pytest's
-output capture (it runs in an isolated subprocess in production; see
-``verso.engine.elastix``). A fake ``itk`` module and a fake child process stand
-in for it; the child's own code is tested in ``test_elastix_worker.py``.
+elastix parameter map, the control points built from a deformation, input
+preparation and the parent side of the worker protocol. The native elastix
+registration is replaced by a known deformation here — it is slow, and the
+optimizer segfaults under pytest's output capture (it runs in an isolated
+subprocess in production; see ``verso.engine.elastix``). It is exercised for
+real, in a subprocess, in ``test_elastix_native.py``. A fake child process
+stands in for the worker; the child's own code is tested in
+``test_elastix_worker.py``.
 """
 
 from __future__ import annotations
@@ -23,11 +25,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from fakes import CORONAL_25UM
+from fakes import CORONAL_25UM, fake_atlas
 from verso.engine import auto_points, elastix
-from verso.engine.auto_points import anchor_source_points, load_anchor_lines
+from verso.engine.auto_points import DroppedPoints, anchor_source_points, load_anchor_lines
 from verso.engine.cancel import Cancelled
-from verso.engine.elastix import auto_cp_unsupported_reason
+from verso.engine.elastix import AutoCPResult, auto_cp_unsupported_reason
 from verso.engine.model.alignment import Alignment, ControlPoint
 from verso.engine.model.elastix import ElastixParams
 from verso.engine.model.project import AtlasRef, Preprocessing, Project
@@ -52,12 +54,50 @@ def test_control_point_auto_round_trip():
 
 
 def test_elastix_params_round_trip_and_partial_defaults():
-    params = ElastixParams(grid_spacing=64, n_resolutions=3, registration_scale=0.5)
-    assert ElastixParams.from_dict(params.to_dict()) == params
-    # Missing keys fall back to defaults.
-    partial = ElastixParams.from_dict({"grid_spacing": 32})
-    assert partial.grid_spacing == 32
-    assert partial.n_resolutions == ElastixParams().n_resolutions
+    params = ElastixParams(
+        similarity="labels",
+        contrast="none",
+        registration_channel=2,
+        grid_spacing_um=900.0,
+        n_resolutions=3,
+        manual_points_weight=0.0,
+        fold_guard=False,
+    )
+    assert ElastixParams.from_dict(json.loads(json.dumps(params.to_dict()))) == params
+    # Missing keys fall back to defaults; unknown keys are ignored.
+    partial = ElastixParams.from_dict({"grid_spacing_um": 800, "no_such_setting": 1})
+    assert partial == ElastixParams(grid_spacing_um=800.0)
+    assert isinstance(partial.grid_spacing_um, float)
+
+
+@pytest.mark.parametrize("channel", ["auto", "mean", "DAPI", 0, 3])
+def test_the_registration_channel_is_a_name_or_an_index(channel):
+    stored = json.loads(json.dumps(ElastixParams(registration_channel=channel).to_dict()))
+    loaded = ElastixParams.from_dict(stored).registration_channel
+    assert loaded == channel and type(loaded) is type(channel)
+
+
+def test_parameters_stored_in_pixels_are_replaced_by_the_defaults(caplog):
+    """The previous schema cannot be converted without each section's pixel size."""
+    stored = {
+        "grid_spacing": 64,
+        "n_resolutions": 4,
+        "max_iterations": 250,
+        "n_samples": 4096,
+        "registration_scale": 0.5,
+        "mask_dilation_register": 50,
+        "mask_dilation_cp": 80,
+    }
+    with caplog.at_level("INFO", logger="verso.engine.model.elastix"):
+        assert ElastixParams.from_dict(stored) == ElastixParams()
+    assert "in pixels" in caplog.text
+
+
+def test_unknown_similarity_or_contrast_is_refused():
+    with pytest.raises(ValueError, match="similarity"):
+        ElastixParams(similarity="template")
+    with pytest.raises(ValueError, match="contrast"):
+        ElastixParams(contrast="gamma")
 
 
 def test_project_elastix_params_round_trip():
@@ -202,36 +242,18 @@ def test_degenerate_anchoring_returns_empty():
 
 
 # ---------------------------------------------------------------------------
-# auto_control_points, on a fake itk
+# The elastix parameter map, on a fake itk
 # ---------------------------------------------------------------------------
 
 
-def _make_fake_itk(offset: float = 0.0) -> types.ModuleType:
-    """A minimal stand-in for the native ``itk`` module.
+@pytest.fixture
+def fake_itk(monkeypatch):
+    """A stand-in for ``itk`` that only builds parameter maps (plain dicts)."""
 
-    Registration does nothing but record what it was given, in
-    ``registrations``: one dict per call with the ``fixed`` and ``moving``
-    images, the parameter ``map``, the keyword arguments and the text of the
-    point files (read during the call; they are temporary).
-
-    Transformix is a *uniform translation*: resampling a coordinate ramp gives
-    the ramp plus ``offset``, i.e. T(p) = p + offset on both axes.
-    """
-    ns = types.ModuleType("itk")
-    ns.registrations = []
-
-    class _Img:
-        def __init__(self, arr):
-            self.array = np.asarray(arr)
-            self.spacing = None
-
-        def SetSpacing(self, spacing):
-            self.spacing = spacing
-
-    class _ParamObj:
+    class _ParameterObject:
         @staticmethod
         def New():
-            return _ParamObj()
+            return _ParameterObject()
 
         def GetDefaultParameterMap(self, name, n):
             return {"default": (name, n)}
@@ -239,45 +261,127 @@ def _make_fake_itk(offset: float = 0.0) -> types.ModuleType:
         def AddParameterMap(self, m):
             self.map = m
 
-    class _Transform:
-        def SetParameter(self, idx, key, val):
-            pass
-
-    def _register(fixed, moving, parameter_object=None, **kwargs):
-        points = {
-            key: Path(kwargs[key]).read_text()
-            for key in ("fixed_point_set_file_name", "moving_point_set_file_name")
-            if key in kwargs
-        }
-        ns.registrations.append(
-            {
-                "fixed": fixed,
-                "moving": moving,
-                "map": parameter_object.map,
-                "kwargs": kwargs,
-                "points": points,
-            }
-        )
-        return None, _Transform()
-
-    ns.ParameterObject = _ParamObj
-    ns.image_from_array = lambda arr: _Img(arr)
-    ns.array_from_image = lambda img: img.array
-    ns.transformix_filter = lambda image, tp: _Img(image.array + offset)
-    ns.elastix_registration_method = _register
-    return ns
-
-
-@pytest.fixture
-def fake_itk(monkeypatch, request):
-    """The fake ``itk`` installed as the module; its offset is the indirect parameter."""
-    fake = _make_fake_itk(getattr(request, "param", 0.0))
+    fake = types.ModuleType("itk")
+    fake.ParameterObject = _ParameterObject
     monkeypatch.setitem(sys.modules, "itk", fake)
     return fake
 
 
-def _blank() -> np.ndarray:
-    return np.zeros((_H, _W), dtype=np.float32)
+_MI = "AdvancedMattesMutualInformation"
+_POINTS = "CorrespondingPointsEuclideanDistanceMetric"
+
+
+def test_the_parameters_reach_elastix(fake_itk):
+    params = ElastixParams(n_resolutions=3, max_iterations=77, n_samples=999, max_step=1.5)
+
+    m = elastix._make_parameter_map(params, 96.2963, n_images=1, with_points=False).map
+
+    assert m["default"] == ("bspline", 3)
+    assert m["FinalGridSpacingInPhysicalUnits"] == ["96.2963"]
+    assert m["MaximumNumberOfIterations"] == ["77"]
+    assert m["NumberOfSpatialSamples"] == ["999"]
+    assert m["MaximumStepLength"] == ["1.5"]
+    assert m["NumberOfHistogramBins"] == ["32"]
+    assert m["Metric"] == [_MI]
+    assert "Registration" not in m  # one term: a plain registration
+
+
+def test_two_references_are_two_terms_with_absolute_weights(fake_itk):
+    params = ElastixParams(labels_weight=0.8)
+
+    m = elastix._make_parameter_map(params, 100.0, n_images=2, with_points=False).map
+
+    assert m["Registration"] == ["MultiMetricMultiResolutionRegistration"]
+    assert m["Metric"] == [_MI, _MI]
+    assert (m["Metric0Weight"], m["Metric1Weight"]) == (["1"], ["0.8"])
+    assert "UseRelativeWeights" not in m
+    # One sampler, interpolator and pyramid per image pair.
+    for key in ("ImageSampler", "Interpolator", "FixedImagePyramid", "MovingImagePyramid"):
+        assert len(m[key]) == 2, key
+
+
+@pytest.mark.parametrize(
+    ("n_images", "weights", "n_entries"),
+    [(1, ["1", "0.25"], 1), (2, ["1", "0.8", "0.25"], 3)],
+    ids=["one reference", "two references"],
+)
+def test_manual_points_are_a_term_weighted_relative_to_the_images(
+    fake_itk, n_images, weights, n_entries
+):
+    params = ElastixParams(labels_weight=0.8, manual_points_weight=0.25)
+
+    m = elastix._make_parameter_map(params, 100.0, n_images=n_images, with_points=True).map
+
+    assert m["Metric"] == [_MI] * n_images + [_POINTS]
+    assert m["UseRelativeWeights"] == ["true"]
+    assert [m[f"Metric{i}RelativeWeight"] for i in range(len(weights))] == [[w] for w in weights]
+    assert not any(key.endswith("Weight") and "Relative" not in key for key in m)
+    for key in ("ImageSampler", "Interpolator", "FixedImagePyramid", "MovingImagePyramid"):
+        assert len(m[key]) == n_entries, key
+
+
+# ---------------------------------------------------------------------------
+# register_section, with elastix replaced by a known deformation
+# ---------------------------------------------------------------------------
+
+# The plane of ``three_lines`` is 5000 x 8000 µm drawn 400 x 200: 12.5 and 40 µm
+# pixels, 26.25 µm on average.
+_PIXEL_UM = 26.25
+
+
+@pytest.fixture
+def registered(monkeypatch):
+    """Replace ``_register`` by a uniform shift; records what it was asked to do.
+
+    The fake transform maps a section point to ``point + shift`` in the atlas,
+    so an atlas point ends ``shift`` pixels the other way in the section. Set
+    ``registered.shift``; ``registered.fail_on`` names the numbers of reference
+    images for which elastix "fails", for the first ``registered.calls_before_success``
+    calls.
+    """
+    state = SimpleNamespace(calls=[], shift=0.0, fail_on=(), calls_before_success=99)
+
+    def fake_register(
+        section, references, metric_mask, params, spacing, grid_spacing_px, pull_points
+    ):
+        state.calls.append(
+            SimpleNamespace(
+                section=section,
+                references=list(references),
+                metric_mask=metric_mask,
+                params=params,
+                spacing=spacing,
+                grid_spacing_px=grid_spacing_px,
+                pull_points=list(pull_points),
+            )
+        )
+        if len(references) in state.fail_on and len(state.calls) <= state.calls_before_success:
+            raise RuntimeError("Internal elastix error")
+        return lambda points: np.full_like(points, state.shift)
+
+    monkeypatch.setattr(elastix, "_register", fake_register)
+    return state
+
+
+def _section_image() -> np.ndarray:
+    rng = np.random.default_rng(0)
+    return rng.uniform(1.0, 200.0, size=(_H, _W)).astype(np.float32)
+
+
+def _register_section(*, grid=(_H, _W), image=None, **kwargs):
+    """Register the ``three_lines`` plane; template and labels on a ``grid``."""
+    template = np.linspace(1.0, 255.0, grid[0] * grid[1], dtype=np.float32).reshape(grid)
+    labels = np.ones(grid, dtype=np.int32)
+    labels[:, grid[1] // 2 :] = 2
+    return elastix.register_section(
+        _section_image() if image is None else image,
+        template,
+        labels,
+        _WINDOW_25UM,
+        _SHAPE_25UM,
+        25.0,
+        **kwargs,
+    )
 
 
 def _auto(src_x, src_y, dst_x, dst_y) -> ControlPoint:
@@ -285,96 +389,182 @@ def _auto(src_x, src_y, dst_x, dst_y) -> ControlPoint:
 
 
 @pytest.mark.parametrize(
-    ("fake_itk", "expected"),
+    ("shift", "expected", "left_image"),
     [
         # No deformation: each point stays on its source.
-        (0.0, [_auto(100.0, 150.0, 100.0, 150.0), _auto(300.0, 50.0, 300.0, 50.0)]),
-        # T(src) = src + 3, and dst = 2·src − T(src) undoes it: 3 px the other way.
-        (3.0, [_auto(100.0, 150.0, 97.0, 147.0), _auto(300.0, 50.0, 297.0, 47.0)]),
-        # dst = src − 60 leaves the image for the second point only (y = −10).
-        (60.0, [_auto(100.0, 150.0, 40.0, 90.0)]),
-        # A displacement throwing every destination off the section drops them all.
-        (4000.0, []),
+        (0.0, [_auto(100.0, 150.0, 100.0, 150.0), _auto(300.0, 50.0, 300.0, 50.0)], 0),
+        # The atlas is 3 px further: the points sit 3 px the other way.
+        (3.0, [_auto(100.0, 150.0, 97.0, 147.0), _auto(300.0, 50.0, 297.0, 47.0)], 0),
+        # 52 px up (1.4 mm): the second point leaves the image (y = -2).
+        ((0.0, 52.0), [_auto(100.0, 150.0, 100.0, 98.0)], 1),
     ],
-    indirect=["fake_itk"],
-    ids=["identity", "shift_3px", "one_leaves_the_image", "all_leave_the_image"],
+    ids=["identity", "shift_3px", "one_leaves_the_image"],
 )
-def test_auto_cps_sit_on_the_lines_and_follow_the_deformation(three_lines, fake_itk, expected):
-    cps = elastix.auto_control_points(_blank(), _blank(), _WINDOW_25UM, _SHAPE_25UM)
+def test_auto_cps_sit_on_the_lines_and_follow_the_deformation(
+    three_lines, registered, shift, expected, left_image
+):
+    registered.shift = shift
 
-    assert cps == expected
+    result = _register_section()
+
+    assert result.control_points == expected
+    assert result.info.candidates == 2
+    assert result.info.dropped == DroppedPoints(left_image=left_image)
 
 
-def test_auto_cps_are_created_only_near_the_tissue_mask(three_lines, fake_itk):
+def test_the_run_reports_how_it_registered(three_lines, registered):
+    result = _register_section(grid=(_H // 2, _W // 2))
+
+    info = result.info
+    assert (info.grid_w, info.grid_h) == (_W // 2, _H // 2)
+    assert info.pixel_um == pytest.approx(_PIXEL_UM)
+    assert info.grid_pixel_um == pytest.approx(2 * _PIXEL_UM)
+    assert (info.channel, info.channel_chosen_by) == (0, "single")
+    assert (info.similarity, info.fell_back, info.skipped) == ("atlas+labels", False, "")
+    assert info.total_s >= info.register_s >= 0.0
+    assert AutoCPResult.from_dict(json.loads(json.dumps(result.to_dict()))) == result
+
+
+def test_elastix_registers_on_the_grid_in_working_pixel_units(three_lines, registered):
+    params = ElastixParams(grid_spacing_um=1050.0)
+
+    result = _register_section(grid=(_H // 2, _W // 2), params=params)
+
+    (call,) = registered.calls
+    assert call.section.shape == (_H // 2, _W // 2)
+    assert [r.shape for r in call.references] == [(_H // 2, _W // 2)] * 2
+    assert call.spacing == (2.0, 2.0)  # working pixels per grid pixel
+    assert call.grid_spacing_px == pytest.approx(1050.0 / _PIXEL_UM)  # in working pixels
+    # The points come back at working resolution.
+    assert result.control_points == [
+        _auto(100.0, 150.0, 100.0, 150.0),
+        _auto(300.0, 50.0, 300.0, 50.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("similarity", "n_references"), [("atlas+labels", 2), ("atlas", 1), ("labels", 1)]
+)
+def test_the_similarity_chooses_the_references(three_lines, registered, similarity, n_references):
+    result = _register_section(params=ElastixParams(similarity=similarity, contrast="none"))
+
+    (call,) = registered.calls
+    assert len(call.references) == n_references
+    # The region map has one value per region; the template has many.
+    is_region_map = [len(np.unique(r)) == 2 for r in call.references]
+    assert (
+        is_region_map
+        == {
+            "atlas+labels": [False, True],
+            "atlas": [False],
+            "labels": [True],
+        }[similarity]
+    )
+    assert result.info.similarity == similarity
+
+
+def test_a_failed_two_reference_run_is_retried_with_the_template_only(three_lines, registered):
+    registered.fail_on = (2,)
+
+    manual = ControlPoint(200.0, 100.0, 203.0, 100.0)
+
+    result = _register_section(manual_cps=[manual])
+
+    assert [len(call.references) for call in registered.calls] == [2, 1]
+    assert [call.pull_points for call in registered.calls] == [[manual], [manual]]
+    assert (result.info.similarity, result.info.fell_back) == ("atlas", True)
+    assert len(result.control_points) == 2
+
+
+def test_a_failed_region_map_run_is_retried_with_the_template(three_lines, registered):
+    registered.fail_on = (1,)
+    registered.calls_before_success = 1
+
+    result = _register_section(params=ElastixParams(similarity="labels"))
+
+    assert len(registered.calls) == 2
+    assert (result.info.similarity, result.info.fell_back) == ("atlas", True)
+
+
+def test_a_failed_template_only_run_is_an_error(three_lines, registered):
+    registered.fail_on = (1,)
+
+    with pytest.raises(RuntimeError, match="Internal elastix error"):
+        _register_section(params=ElastixParams(similarity="atlas"))
+
+
+def test_an_empty_tissue_mask_is_not_registered(three_lines, registered):
+    result = _register_section(mask=np.zeros((_H, _W), dtype=bool))
+
+    assert registered.calls == []
+    assert result.control_points == []
+    assert result.info.skipped == "empty tissue mask"
+
+
+def test_the_tissue_mask_gates_the_metric_and_where_points_are_created(three_lines, registered):
     mask = np.zeros((_H, _W), dtype=bool)
     mask[45:55, 295:305] = True  # around the second crossing
+    params = ElastixParams(mask_dilation_register_um=10 * _PIXEL_UM, mask_dilation_cp_um=130.0)
 
-    cps = elastix.auto_control_points(
-        _blank(),
-        _blank(),
-        _WINDOW_25UM,
-        _SHAPE_25UM,
-        mask=mask,
-        params=ElastixParams(mask_dilation_cp=5),
-    )
+    result = _register_section(mask=mask, params=params)
 
-    assert cps == [_auto(300.0, 50.0, 300.0, 50.0)]
-
-
-def test_empty_mask_is_not_passed_to_elastix(fake_itk):
-    # An all-empty fixed mask makes the real elastix sampler abort with a generic
-    # "Internal elastix error"; the guard must register without a mask instead of
-    # attaching one. A non-empty mask is still attached.
-    empty_mask = np.zeros((_H, _W), dtype=bool)
-    elastix.auto_control_points(_blank(), _blank(), CORONAL_25UM, _SHAPE_25UM, mask=empty_mask)
-    assert "fixed_mask" not in fake_itk.registrations[-1]["kwargs"]
-
-    tissue_mask = np.zeros((_H, _W), dtype=bool)
-    tissue_mask[40:60, 50:70] = True
-    elastix.auto_control_points(_blank(), _blank(), CORONAL_25UM, _SHAPE_25UM, mask=tissue_mask)
-    assert fake_itk.registrations[-1]["kwargs"]["fixed_mask"].array.any()
+    (call,) = registered.calls
+    # The metric mask is the tissue dilated by 10 px ...
+    assert call.metric_mask[50, 285] and call.metric_mask[50, 314]
+    assert not call.metric_mask[50, 283] and not call.metric_mask[50, 316]
+    # ... and only the crossing within 130 µm (5 px) of the tissue gets a point.
+    assert result.control_points == [_auto(300.0, 50.0, 300.0, 50.0)]
+    assert result.info.candidates == 1
 
 
-def test_params_reach_elastix_and_points_stay_at_working_resolution(three_lines, fake_itk):
-    params = ElastixParams(
-        grid_spacing=64, n_resolutions=3, max_iterations=77, n_samples=999, registration_scale=0.5
-    )
+def test_without_a_mask_the_whole_section_is_registered(three_lines, registered):
+    result = _register_section()
 
-    cps = elastix.auto_control_points(_blank(), _blank(), _WINDOW_25UM, _SHAPE_25UM, params=params)
-
-    (call,) = fake_itk.registrations
-    assert call["map"]["default"] == ("bspline", 3)
-    assert call["map"]["FinalGridSpacingInPhysicalUnits"] == ["64"]
-    assert call["map"]["MaximumNumberOfIterations"] == ["77"]
-    assert call["map"]["NumberOfSpatialSamples"] == ["999"]
-    assert call["map"]["Metric"] == ["AdvancedMattesMutualInformation"]
-    assert call["points"] == {}
-    # Registered at half size, in working-resolution pixel units.
-    for image in (call["fixed"], call["moving"]):
-        assert image.array.shape == (_H // 2, _W // 2)
-        assert image.spacing == (2.0, 2.0)
-    assert cps == [_auto(100.0, 150.0, 100.0, 150.0), _auto(300.0, 50.0, 300.0, 50.0)]
+    assert registered.calls[0].metric_mask is None
+    assert len(result.control_points) == 2
 
 
-def test_manual_points_constrain_the_registration_and_auto_ones_do_not(fake_itk):
+def test_manual_points_pull_the_registration_and_automatic_ones_do_not(three_lines, registered):
     manual = ControlPoint(10.0, 20.0, 30.0, 40.0)
     stale_auto = _auto(1.0, 2.0, 3.0, 4.0)
 
-    elastix.auto_control_points(
-        _blank(), _blank(), CORONAL_25UM, _SHAPE_25UM, manual_cps=[manual, stale_auto]
+    _register_section(manual_cps=[manual, stale_auto])
+
+    assert registered.calls[0].pull_points == [manual]
+
+
+def test_a_zero_weight_keeps_manual_points_out_of_elastix_but_not_out_of_the_filter(
+    three_lines, registered
+):
+    near_second_crossing = ControlPoint(290.0, 50.0, 290.0, 50.0)  # 10 px = 262 µm away
+    params = ElastixParams(manual_points_weight=0.0)
+
+    result = _register_section(manual_cps=[near_second_crossing], params=params)
+
+    assert registered.calls[0].pull_points == []
+    assert result.control_points == [_auto(100.0, 150.0, 100.0, 150.0)]
+    assert result.info.dropped == DroppedPoints(excluded=1)
+
+
+def test_the_point_of_a_dragged_automatic_point_is_not_created_again(three_lines, registered):
+    dragged = ControlPoint(300.0, 50.0, 330.0, 90.0)  # the second crossing, moved 1.3 mm
+    params = ElastixParams(exclusion_radius_um=0.0)
+
+    result = _register_section(manual_cps=[dragged], params=params)
+
+    assert result.control_points == [_auto(100.0, 150.0, 100.0, 150.0)]
+    assert result.info.dropped == DroppedPoints(same_crossing=1)
+
+
+def test_the_named_nuclear_channel_is_registered(three_lines, registered):
+    image = np.dstack([np.full((_H, _W), 9.0, np.float32), _section_image()])
+
+    result = _register_section(
+        image=image, channel_names=["GFP", "DAPI"], params=ElastixParams(contrast="none")
     )
 
-    (call,) = fake_itk.registrations
-    # Fixed image = section (dst), moving image = template (src).
-    assert call["points"] == {
-        "fixed_point_set_file_name": "point\n1\n30.0 40.0\n",
-        "moving_point_set_file_name": "point\n1\n10.0 20.0\n",
-    }
-    assert call["map"]["Registration"] == ["MultiMetricMultiResolutionRegistration"]
-    assert call["map"]["Metric"] == [
-        "AdvancedMattesMutualInformation",
-        "CorrespondingPointsEuclideanDistanceMetric",
-    ]
+    assert (result.info.channel, result.info.channel_chosen_by) == (1, "nuclear name")
+    np.testing.assert_allclose(registered.calls[0].section, image[..., 1] / image[..., 1].max())
 
 
 # ---------------------------------------------------------------------------
@@ -425,26 +615,24 @@ def test_prepare_registration_inputs_refuses_proposals_and_unsaved_plane_edits()
     ]
 
 
-class _FakeAtlas:
-    """Records what it was asked to slice and returns a recognisable template."""
-
-    def __init__(self):
-        self.sliced: list[tuple[list[float], int, int]] = []
-        self.template = np.full((4, 6, 3), 7, dtype=np.uint8)
-
-    def slice_reference(self, anchoring, w, h):
-        self.sliced.append((list(anchoring), w, h))
-        return self.template
+def _atlas():
+    """A 25 µm atlas whose template grows along LR and whose labels are all 3."""
+    shape = (528, 320, 456)
+    reference = np.broadcast_to(np.arange(shape[2], dtype=np.uint16), shape)
+    return fake_atlas(np.full(shape, 3, dtype=np.int32), reference=reference, resolution_um=25.0)
 
 
-def _aligned_section(tmp_path: Path, monkeypatch, *, flip_h=False, flip_v=False, cps=()):
-    """A saved section whose 6×4 working image and mask are marked at the top-left."""
+def _aligned_section(
+    tmp_path: Path, monkeypatch, *, flip_h=False, flip_v=False, cps=(), size=(6, 4)
+):
+    """A saved section whose working image (6×4 by default) and mask are marked top-left."""
     from verso.engine.io import image_io
     from verso.engine.preprocessing import save_mask
 
-    image = np.zeros((4, 6, 1), dtype=np.uint8)
+    w, h = size
+    image = np.zeros((h, w, 1), dtype=np.uint8)
     image[0, 0, 0] = 200
-    mask = np.zeros((4, 6), dtype=bool)
+    mask = np.zeros((h, w), dtype=bool)
     mask[0, 0] = True
     mask_path = tmp_path / "m.png"
     save_mask(mask, mask_path)
@@ -476,7 +664,7 @@ def test_prepare_registration_inputs_uses_displayed_frame(
     """Elastix registers the flipped image and mask, the frame the template is in (#73)."""
     section = _aligned_section(tmp_path, monkeypatch, flip_h=flip_h, flip_v=flip_v)
 
-    inputs, errors = elastix.prepare_registration_inputs([section], _FakeAtlas(), 1.0)
+    inputs, errors = elastix.prepare_registration_inputs([section], _atlas(), 1.0)
 
     assert errors == []
     (prepared,) = inputs
@@ -490,17 +678,46 @@ def test_prepare_registration_inputs_slices_the_saved_plane_and_keeps_manual_poi
     manual = ControlPoint(1.0, 2.0, 3.0, 4.0)
     stale_auto = ControlPoint(5.0, 6.0, 7.0, 8.0, auto=True)
     section = _aligned_section(tmp_path, monkeypatch, cps=[manual, stale_auto])
-    atlas = _FakeAtlas()
 
-    inputs, errors = elastix.prepare_registration_inputs([section], atlas, 1.0)
+    inputs, errors = elastix.prepare_registration_inputs([section], _atlas(), 1.0)
 
     assert errors == []
     (prepared,) = inputs
     assert prepared["id"] == "s"
     assert prepared["anchoring"] == CORONAL_25UM
-    assert atlas.sliced == [(CORONAL_25UM, 6, 4)]  # the template is image-sized
-    assert prepared["template"] is atlas.template
     assert prepared["manual_cps"] == [manual]
+    # CORONAL_25UM spans the 456 LR voxels: the 6 columns are 76 voxels apart.
+    assert prepared["template"].shape == prepared["labels"].shape == (4, 6)
+    assert np.all(np.diff(prepared["template"][0]) > 0)
+    assert np.all(prepared["labels"] == 3)
+
+
+@pytest.mark.parametrize("working_scale", [1, 2])
+def test_the_atlas_is_sliced_on_the_same_grid_at_any_working_resolution(
+    monkeypatch, tmp_path: Path, working_scale
+):
+    """456 x 320 px of 25 µm, or 912 x 640 px of 12.5 µm: a 228 x 160 grid at 50 µm."""
+    size = (456 * working_scale, 320 * working_scale)
+    section = _aligned_section(tmp_path, monkeypatch, size=size)
+
+    (prepared,), _errors = elastix.prepare_registration_inputs(
+        [section], _atlas(), 1.0, params=ElastixParams(registration_um=50.0)
+    )
+
+    assert prepared["template"].shape == prepared["labels"].shape == (160, 228)
+    assert prepared["section"].shape[:2] == size[::-1]  # the image stays at working resolution
+
+
+def test_an_unsaved_mask_replaces_the_saved_one(monkeypatch, tmp_path: Path):
+    section = _aligned_section(tmp_path, monkeypatch, flip_h=True)
+    unsaved = np.zeros((4, 6), dtype=bool)
+    unsaved[3, 0] = True  # bottom-left, in the same unflipped frame as the mask file
+
+    (prepared,), _errors = elastix.prepare_registration_inputs(
+        [section], _atlas(), 1.0, masks={"s": unsaved, "another": unsaved}
+    )
+
+    assert np.argwhere(prepared["mask"]).tolist() == [[3, 5]]  # mirrored like the image
 
 
 def test_prepare_registration_inputs_reports_an_unreadable_image(monkeypatch, tmp_path: Path):
@@ -509,7 +726,7 @@ def test_prepare_registration_inputs_reports_an_unreadable_image(monkeypatch, tm
     section = _aligned_section(tmp_path, monkeypatch)
     monkeypatch.setattr(image_io, "ensure_working_copy", lambda section, scale: None)
 
-    inputs, errors = elastix.prepare_registration_inputs([section], _FakeAtlas(), 1.0)
+    inputs, errors = elastix.prepare_registration_inputs([section], _atlas(), 1.0)
 
     assert inputs == []
     assert errors == ["s.tif: no readable image"]
@@ -568,12 +785,13 @@ for line in sys.stdin:
                 "src_x": float(np.load(job_dir / f"section_{{i}}.npy").sum()),
                 "src_y": float(np.load(job_dir / f"template_{{i}}.npy").sum()),
                 "dst_x": float(mask),
-                "dst_y": 0.0,
+                "dst_y": float(np.load(job_dir / f"labels_{{i}}.npy").sum()),
             }}
             seen = {{k: s[k] for k in ("anchoring", "manual_cps")}}
-            seen.update(atlas_shape=job["atlas_shape"], params=job["params"])
+            seen.update({{k: job[k] for k in job if k != "sections"}})
             out["errors"].append(json.dumps(seen))
-        out["results"][s["id"]] = [point]
+        info = {{"similarity": "atlas", "candidates": 3, "dropped": {{"excluded": 2}}}}
+        out["results"][s["id"]] = {{"control_points": [point], "info": info}}
         (job_dir / "result.json").write_text(json.dumps(out))
     print({elastix._WORKER_DONE!r}, flush=True)
 """
@@ -595,7 +813,8 @@ def _input(sid: str = "s1", **overrides) -> dict:
         "anchoring": list(CORONAL_25UM),
         "manual_cps": [],
         "section": np.zeros((4, 4, 1)),
-        "template": np.zeros((4, 4, 3)),
+        "template": np.zeros((2, 2)),
+        "labels": np.zeros((2, 2), dtype=np.int32),
         "mask": None,
     }
     return prepared | overrides
@@ -603,19 +822,22 @@ def _input(sid: str = "s1", **overrides) -> dict:
 
 def _child_pid(worker, **kwargs) -> int:
     """Run a one-section job and return the process id of the child that did it."""
-    results, errors = worker.generate([_input()], _ATLAS_SHAPE, ElastixParams(), **kwargs)
+    results, errors = worker.generate([_input()], _ATLAS_SHAPE, 25.0, ElastixParams(), **kwargs)
     assert errors == []
-    (point,) = results["s1"]
+    (point,) = results["s1"].control_points
     return point.src_x
 
 
 def test_generate_returns_the_child_results_and_reuses_the_warm_child(fake_worker):
-    results, errors = fake_worker.generate([_input()], _ATLAS_SHAPE, ElastixParams())
+    results, errors = fake_worker.generate([_input()], _ATLAS_SHAPE, 25.0, ElastixParams())
 
     assert errors == []
     assert list(results) == ["s1"]
-    (point,) = results["s1"]
+    (point,) = results["s1"].control_points
     assert isinstance(point, ControlPoint) and point.auto
+    # The run's diagnostics come back with the points.
+    info = results["s1"].info
+    assert (info.similarity, info.candidates, info.dropped.excluded) == ("atlas", 3, 2)
     assert _child_pid(fake_worker) == point.src_x  # the same child ran the next job
 
 
@@ -625,21 +847,26 @@ def test_generate_hands_the_child_the_arrays_and_settings_to_register_with(fake_
     prepared = _input(
         "echo",
         section=np.full((4, 4, 1), 2.0),
-        template=np.ones((4, 4, 3)),
+        template=np.full((2, 2), 12.0),
+        labels=np.full((2, 2), 5, dtype=np.int32),
         mask=mask,
         manual_cps=[ControlPoint(1.0, 2.0, 3.0, 4.0)],
     )
-    params = ElastixParams(grid_spacing=64)
+    params = ElastixParams(grid_spacing_um=900.0)
 
-    results, errors = fake_worker.generate([_input(), prepared], _ATLAS_SHAPE, params)
+    results, errors = fake_worker.generate(
+        [_input(), prepared], _ATLAS_SHAPE, 10.0, params, channel_names=["DAPI", "GFP"]
+    )
 
-    # Sums of the arrays saved for *this* section (index 1): 16·2, 48·1, 3 True.
-    assert results["echo"] == [ControlPoint(32.0, 48.0, 3.0, 0.0)]
+    # Sums of the arrays saved for *this* section (index 1): 16·2, 4·12, 3 True, 4·5.
+    assert results["echo"].control_points == [ControlPoint(32.0, 48.0, 3.0, 20.0)]
     (echoed,) = errors
     seen = json.loads(echoed)
     assert seen["anchoring"] == CORONAL_25UM
     assert seen["manual_cps"] == [{"src_x": 1.0, "src_y": 2.0, "dst_x": 3.0, "dst_y": 4.0}]
     assert seen["atlas_shape"] == [8, 6, 10]
+    assert seen["atlas_resolution_um"] == 10.0
+    assert seen["channel_names"] == ["DAPI", "GFP"]
     assert ElastixParams(**seen["params"]) == params
 
 
@@ -649,6 +876,7 @@ def test_generate_reports_each_section_the_child_starts(fake_worker):
     fake_worker.generate(
         [_input("s1"), _input("s2")],
         _ATLAS_SHAPE,
+        25.0,
         ElastixParams(),
         on_progress=lambda done, total, sid: seen.append((done, total, sid)),
     )
@@ -659,7 +887,7 @@ def test_generate_reports_each_section_the_child_starts(fake_worker):
 def test_generate_without_inputs_starts_no_child(fake_worker, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("started a child"))
 
-    assert fake_worker.generate([], _ATLAS_SHAPE, ElastixParams()) == ({}, [])
+    assert fake_worker.generate([], _ATLAS_SHAPE, 25.0, ElastixParams()) == ({}, [])
 
 
 @pytest.mark.parametrize(
@@ -680,7 +908,7 @@ def test_a_child_crash_is_contained_and_the_next_job_gets_a_new_child(
     first_pid = _child_pid(fake_worker)
 
     results, errors = fake_worker.generate(
-        [_input(sid) for sid in section_ids], _ATLAS_SHAPE, ElastixParams()
+        [_input(sid) for sid in section_ids], _ATLAS_SHAPE, 25.0, ElastixParams()
     )
 
     assert list(results) == finished  # what the child had written before it died
@@ -697,6 +925,7 @@ def test_generate_kills_the_child_when_cancelled_mid_job(fake_worker):
         fake_worker.generate(
             [_input("slow")],
             _ATLAS_SHAPE,
+            25.0,
             ElastixParams(),
             on_progress=lambda *_: running.set(),
             should_cancel=running.is_set,
@@ -712,7 +941,11 @@ def test_a_cancel_before_the_job_is_sent_keeps_the_warm_child(fake_worker):
 
     with pytest.raises(Cancelled):
         fake_worker.generate(
-            [_input()], _ATLAS_SHAPE, ElastixParams(), should_cancel=lambda: next(answers, True)
+            [_input()],
+            _ATLAS_SHAPE,
+            25.0,
+            ElastixParams(),
+            should_cancel=lambda: next(answers, True),
         )
 
     assert _child_pid(fake_worker) == first_pid
@@ -722,7 +955,9 @@ def test_generate_starts_nothing_when_already_cancelled(fake_worker, monkeypatch
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("started a child"))
 
     with pytest.raises(Cancelled):
-        fake_worker.generate([_input()], _ATLAS_SHAPE, ElastixParams(), should_cancel=lambda: True)
+        fake_worker.generate(
+            [_input()], _ATLAS_SHAPE, 25.0, ElastixParams(), should_cancel=lambda: True
+        )
 
 
 def test_a_late_cancel_does_not_touch_the_next_job(fake_worker):

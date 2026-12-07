@@ -1,8 +1,8 @@
 """Tests for the elastix child process (``verso.engine._elastix_worker``).
 
 The worker's own code runs here in-process: reading a job directory, calling
-``auto_control_points`` per section, writing ``result.json`` and speaking the
-line protocol on stdout. ``auto_control_points`` is replaced by a stub (the
+``register_section`` per section, writing ``result.json`` and speaking the
+line protocol on stdout. ``register_section`` is replaced by a stub (the
 native optimizer cannot run under pytest; what that function computes is
 covered in ``test_elastix.py``). The stub binds each call to the real
 signature, so a call the real function would reject fails here too.
@@ -23,18 +23,29 @@ import pytest
 from fakes import CORONAL_25UM
 from verso.engine import _elastix_worker as worker
 from verso.engine import elastix
+from verso.engine.elastix import AutoCPResult, RegistrationInfo
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.elastix import ElastixParams
 
 _POINT = {"src_x": 1.0, "src_y": 2.0, "dst_x": 3.0, "dst_y": 4.0, "auto": True}
+_PARAMS = ElastixParams(grid_spacing_um=900.0)
+
+
+def _registered() -> AutoCPResult:
+    """What the stub registration returns for every section."""
+    return AutoCPResult([ControlPoint.from_dict(_POINT)], RegistrationInfo(similarity="atlas"))
+
+
+# The same, as the worker writes it to ``result.json``.
+_STORED = _registered().to_dict()
 # A section with this anchoring makes the stub registration fail.
 _FAILING = [-1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 
 @pytest.fixture
 def registrations(monkeypatch) -> list[dict]:
-    """Stub ``auto_control_points``; returns the arguments of each call, by name."""
-    signature = inspect.signature(elastix.auto_control_points)
+    """Stub ``register_section``; returns the arguments of each call, by name."""
+    signature = inspect.signature(elastix.register_section)
     calls: list[dict] = []
 
     def stub(*args, **kwargs):
@@ -42,9 +53,9 @@ def registrations(monkeypatch) -> list[dict]:
         calls.append(arguments)
         if list(arguments["anchoring"]) == _FAILING:
             raise ValueError("boom")
-        return [ControlPoint.from_dict(_POINT)]
+        return _registered()
 
-    monkeypatch.setattr(elastix, "auto_control_points", stub)
+    monkeypatch.setattr(elastix, "register_section", stub)
     return calls
 
 
@@ -52,14 +63,15 @@ def _write_job(job_dir: Path, sections: list[dict]) -> Path:
     """Write a job directory as ``ElastixWorker.generate`` does.
 
     Each section dict has ``id`` and may have ``anchoring``, ``mask`` and
-    ``manual_cps``; section ``i`` gets an image filled with ``i + 1`` and a
-    template filled with ``10 * (i + 1)``.
+    ``manual_cps``; section ``i`` gets an image filled with ``i + 1``, a
+    template filled with ``10 * (i + 1)`` and labels filled with ``100 * (i + 1)``.
     """
     job_dir.mkdir()
     meta = []
     for i, section in enumerate(sections):
         np.save(job_dir / f"section_{i}.npy", np.full((2, 3), i + 1))
         np.save(job_dir / f"template_{i}.npy", np.full((2, 3), 10 * (i + 1)))
+        np.save(job_dir / f"labels_{i}.npy", np.full((2, 3), 100 * (i + 1)))
         if "mask" in section:
             np.save(job_dir / f"mask_{i}.npy", section["mask"])
         meta.append(
@@ -73,7 +85,9 @@ def _write_job(job_dir: Path, sections: list[dict]) -> Path:
         )
     job = {
         "atlas_shape": [8, 6, 10],
-        "params": ElastixParams(grid_spacing=64).to_dict(),
+        "atlas_resolution_um": 10.0,
+        "params": _PARAMS.to_dict(),
+        "channel_names": ["DAPI", "GFP"],
         "sections": meta,
     }
     (job_dir / "job.json").write_text(json.dumps(job))
@@ -104,17 +118,21 @@ def test_process_job_registers_each_section_with_its_own_inputs(tmp_path, regist
     first, second = registrations
     assert first["section_img"].tolist() == [[1, 1, 1], [1, 1, 1]]
     assert first["template_img"].tolist() == [[10, 10, 10], [10, 10, 10]]
+    assert first["labels_img"].tolist() == [[100, 100, 100], [100, 100, 100]]
     assert first["mask"] is None
     assert first["manual_cps"] == []
     assert second["section_img"].tolist() == [[2, 2, 2], [2, 2, 2]]
     assert second["template_img"].tolist() == [[20, 20, 20], [20, 20, 20]]
+    assert second["labels_img"].tolist() == [[200, 200, 200], [200, 200, 200]]
     assert second["mask"].tolist() == mask.tolist()
     assert second["manual_cps"] == [ControlPoint(5.0, 6.0, 7.0, 8.0)]
     for call in registrations:
         assert call["anchoring"] == CORONAL_25UM
         assert call["atlas_shape"] == (8, 6, 10)
-        assert call["params"] == ElastixParams(grid_spacing=64)
-    assert _result(job_dir) == {"results": {"a": [_POINT], "b": [_POINT]}, "errors": []}
+        assert call["atlas_resolution_um"] == 10.0
+        assert call["params"] == _PARAMS
+        assert call["channel_names"] == ["DAPI", "GFP"]
+    assert _result(job_dir) == {"results": {"a": _STORED, "b": _STORED}, "errors": []}
     assert _progress(capsys.readouterr().out) == [
         {"done": 0, "total": 2, "id": "a"},
         {"done": 1, "total": 2, "id": "b"},
@@ -128,7 +146,7 @@ def test_a_failing_section_is_reported_and_the_others_still_run(tmp_path, regist
 
     worker._process_job(job_dir)
 
-    assert _result(job_dir) == {"results": {"a": [_POINT], "c": [_POINT]}, "errors": ["bad: boom"]}
+    assert _result(job_dir) == {"results": {"a": _STORED, "c": _STORED}, "errors": ["bad: boom"]}
 
 
 def test_results_are_on_disk_before_the_next_section_starts(tmp_path, monkeypatch):
@@ -138,15 +156,15 @@ def test_results_are_on_disk_before_the_next_section_starts(tmp_path, monkeypatc
 
     def stub(*args, **kwargs):
         on_disk.append(_result(job_dir))
-        return [ControlPoint.from_dict(_POINT)]
+        return _registered()
 
-    monkeypatch.setattr(elastix, "auto_control_points", stub)
+    monkeypatch.setattr(elastix, "register_section", stub)
 
     worker._process_job(job_dir)
 
     assert on_disk == [
         {"results": {}, "errors": []},
-        {"results": {"a": [_POINT]}, "errors": []},
+        {"results": {"a": _STORED}, "errors": []},
     ]
 
 
@@ -167,7 +185,7 @@ def test_serve_answers_every_job_and_stops_at_quit(tmp_path, registrations, monk
         elastix._WORKER_DONE,
         elastix._WORKER_DONE,
     ]
-    assert _result(good) == {"results": {"a": [_POINT]}, "errors": []}
+    assert _result(good) == {"results": {"a": _STORED}, "errors": []}
     # The parent always finds a result file, even for a job that could not start.
     failed = _result(broken)
     assert failed["results"] == {}
@@ -180,7 +198,7 @@ def test_serve_is_ready_even_when_the_warm_up_registration_fails(monkeypatch, ca
     def failing(*args, **kwargs):
         raise RuntimeError("no optimizer")
 
-    monkeypatch.setattr(elastix, "auto_control_points", failing)
+    monkeypatch.setattr(elastix, "register_section", failing)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
 
     worker.serve()

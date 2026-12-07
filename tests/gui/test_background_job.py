@@ -411,6 +411,52 @@ def test_deepslice_worker_ends_quietly_when_cancelled(monkeypatch):
     assert sent == []
 
 
+def test_auto_cp_worker_passes_its_settings_to_both_registration_steps(monkeypatch):
+    from verso.engine import elastix
+    from verso.engine.model.elastix import ElastixParams
+
+    section = SimpleNamespace(id="s1", original_path="s1.tif")
+    atlas = SimpleNamespace(shape=(8, 6, 10), resolution_um=10.0)
+    params = ElastixParams(similarity="labels")
+    masks = {"s1": np.ones((2, 2), dtype=bool)}
+    prepared: dict = {}
+    generated: dict = {}
+
+    def prepare_registration_inputs(sections, atlas, working_scale, **kwargs):
+        prepared.update(kwargs, sections=sections, atlas=atlas, working_scale=working_scale)
+        return [{"id": "s1"}], ["s0.tif: no readable image"]
+
+    class Elastix:
+        def generate(self, inputs, atlas_shape, atlas_resolution_um, params, **kwargs):
+            generated.update(
+                kwargs,
+                inputs=inputs,
+                atlas_shape=atlas_shape,
+                atlas_resolution_um=atlas_resolution_um,
+                params=params,
+            )
+            return {"s1": "the result"}, ["s1.tif: failed"]
+
+    monkeypatch.setattr(elastix, "prepare_registration_inputs", prepare_registration_inputs)
+    worker = AutoCPWorker(Elastix(), [section], atlas, 0.5, params, ["DAPI", "GFP"], masks)
+    done: list[tuple] = []
+    worker.done.connect(lambda *args: done.append(args))
+
+    worker.run()
+
+    assert (prepared["sections"], prepared["atlas"], prepared["working_scale"]) == (
+        [section],
+        atlas,
+        0.5,
+    )
+    assert prepared["params"] is params and prepared["masks"] is masks
+    assert generated["inputs"] == [{"id": "s1"}]
+    assert (generated["atlas_shape"], generated["atlas_resolution_um"]) == ((8, 6, 10), 10.0)
+    assert generated["params"] is params and generated["channel_names"] == ["DAPI", "GFP"]
+    assert worker.results == {"s1": "the result"}
+    assert done == [(1, ["s0.tif: no readable image", "s1.tif: failed"])]
+
+
 def test_auto_cp_worker_ends_quietly_when_cancelled(monkeypatch):
     from verso.engine import elastix
 

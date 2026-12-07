@@ -387,7 +387,9 @@ class JobController:
         project = self._state.project
         if project is None:
             return
-        dialog = ElastixParamsDialog(self._resolve_elastix_params(), self._window)
+        dialog = ElastixParamsDialog(
+            self._resolve_elastix_params(), [c.name for c in project.channels], self._window
+        )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             project.elastix_params = dialog.get_params()
             self._project.write_project()
@@ -486,6 +488,7 @@ class JobController:
                 atlas,
                 project.working_scale,
                 self._resolve_elastix_params(),
+                channel_names=[c.name for c in project.channels],
             ),
             title="Automatic control points",
             message=message,
@@ -499,8 +502,9 @@ class JobController:
         section = self._state.current_section
         n = 0
         if worker is not None and section is not None:
-            cps = worker.results.get(section.id)
-            if cps is not None:
+            result = worker.results.get(section.id)
+            if result is not None:
+                cps = result.control_points
                 n = len(cps)
                 # Deliver the result into the active Warp view's editing session
                 # (undo stack + dirty draft): the one place this controller drives
@@ -522,10 +526,11 @@ class JobController:
         total = 0
         if worker is not None and project is not None:
             by_id = {s.id: s for s in project.sections}
-            for sid, cps in worker.results.items():
+            for sid, result in worker.results.items():
                 section = by_id.get(sid)
                 if section is None:
                     continue
+                cps = result.control_points
                 # Snapshot the last-saved warp before mutating so "Clear edits" /
                 # "Discard all" can revert to the genuine baseline - this should work
                 # as with the DeepSlice/batch worflows
