@@ -100,10 +100,11 @@ class WarpView(BaseCanvasView):
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(self._delete_hovered_cp)
 
-        # Ctrl+Z undo — scoped to this view and its children (the reparented
-        # canvas panel) so it only fires while the Warp view is active.
+        # Ctrl+Z undo — window-wide, so it also works after a click in the
+        # properties panel (e.g. Auto-generate). Qt only fires a shortcut whose
+        # parent is visible, so it is off while another view is shown.
         undo = QShortcut(QKeySequence.StandardKey.Undo, self)
-        undo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        undo.setContext(Qt.ShortcutContext.WindowShortcut)
         undo.activated.connect(self.undo)
         self._undo_shortcut = undo
 

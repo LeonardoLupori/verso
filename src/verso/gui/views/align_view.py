@@ -113,11 +113,12 @@ class AlignView(BaseCanvasView):
     def _wire_shortcuts(self) -> None:
         """Install the Ctrl+Z undo shortcut.
 
-        Scoped to this view and its children (the reparented canvas panel and
-        navigator) so it only fires while the Align view is active.
+        Window-wide, so it also works after a click in the properties panel. Qt
+        only fires a shortcut whose parent is visible, so it is off while another
+        view is shown.
         """
         undo = QShortcut(QKeySequence.StandardKey.Undo, self)
-        undo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        undo.setContext(Qt.ShortcutContext.WindowShortcut)
         undo.activated.connect(self.undo)
         self._undo_shortcut = undo
 
