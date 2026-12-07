@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,8 +39,21 @@ AXIS_TO_SLICING_ORIENTATION: dict[str, str] = {v: k for k, v in SLICING_ORIENTAT
 
 
 def write_project_json(data: dict[str, Any], path: Path) -> None:
-    """Write a project dict (the output of :meth:`Project.to_dict`) to ``path``."""
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    """Write a project dict (the output of :meth:`Project.to_dict`) to ``path``.
+
+    The text goes to a temporary file next to ``path`` that then replaces it, so
+    a write that fails leaves the previous file as it was.
+    """
+    text = json.dumps(data, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())  # on disk before it replaces the good file
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _default(cls: type, name: str) -> Any:

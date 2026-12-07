@@ -144,6 +144,25 @@ def test_project_save_load_round_trip(tmp_path: Path):
     assert Project.load(json_path) == project
 
 
+def test_failed_save_leaves_the_previous_project_file(tmp_path: Path, monkeypatch):
+    """A write that fails must not damage the file that is already there (#106)."""
+    json_path = tmp_path / "project.json"
+    project = _full_project()
+    project.save(json_path)
+    saved = json_path.read_text(encoding="utf-8")
+
+    def fail(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", fail)
+    project.name = "changed"
+    with pytest.raises(OSError, match="disk full"):
+        project.save(json_path)
+
+    assert json_path.read_text(encoding="utf-8") == saved
+    assert [p.name for p in tmp_path.iterdir()] == ["project.json"]
+
+
 # ---------------------------------------------------------------------------
 # Thumbnail and slice-mask paths: those of the project's folder, never stored
 # ---------------------------------------------------------------------------
