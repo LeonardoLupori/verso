@@ -55,11 +55,11 @@ from verso.engine.project_setup import (
     project_paths,
     seed_slice_indices,
 )
-from verso.engine.sections import natural_name_key
+from verso.engine.sections import ImageNameConflictError, natural_name_key, unique_new_images
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.jobs import BackgroundJob, FunctionWorker
-from verso.gui.utils import require
+from verso.gui.utils import require, warn_images_not_added
 
 _log = logging.getLogger(__name__)
 
@@ -479,15 +479,18 @@ class NewProjectDialog(ProjectCreationDialog):
         return out
 
     def _add_paths(self, paths: list[str]) -> None:
-        """Merge ``paths`` (expanded into scenes) into the table, skipping duplicates."""
-        current = self._current_entries()
-        seen = {(p, s) for p, s, _, _ in current}
-        merged: list[tuple[str, int, str]] = [(p, s, d) for p, s, d, _ in current]
-        for path, scene_index, display in self._expand_scenes(paths):
-            if (path, scene_index) not in seen:
-                merged.append((path, scene_index, display))
-                seen.add((path, scene_index))
-        self._set_seeded(merged)
+        """Merge ``paths`` (expanded into scenes) into the table, skipping duplicates.
+
+        Nothing is added when one of them has the name of another image.
+        """
+        current = [(p, s, d) for p, s, d, _ in self._current_entries()]
+        display = {(p, s): d for p, s, d in self._expand_scenes(paths)}
+        try:
+            new, _duplicates = unique_new_images(list(display), [(p, s) for p, s, _ in current])
+        except ImageNameConflictError as exc:
+            warn_images_not_added(self, exc)
+            return
+        self._set_seeded(current + [(p, s, display[p, s]) for p, s in new])
 
     def _set_seeded(self, entries: list[tuple[str, int, str]]) -> None:
         """Seed slice indices for scene entries and rebuild the table."""

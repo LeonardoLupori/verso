@@ -225,9 +225,10 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   `scene_index`, so sections from one multi-scene CZI can overwrite each
   other's output files.~~ **Solved:** `image_file_stem` / `Section.file_stem`
   is the one definition; thumbnails, slice masks, `image_key`, QuickNII/VisuAlign
-  PNGs, overlay exports and quantification folders all use it. Left open:
-  images with the same file stem still share names
-  ([#99](https://github.com/LeonardoLupori/verso/issues/99)), GUI labels don't
+  PNGs, overlay exports and quantification folders all use it. Images with
+  the same file stem are now refused when they are added
+  ([#99](https://github.com/LeonardoLupori/verso/issues/99), **solved:**
+  `unique_new_images` in `engine/sections.py`). Left open: GUI labels don't
   show the scene ([#100](https://github.com/LeonardoLupori/verso/issues/100)),
   "Reorder slices based on filename" and import guess slice indices differently
   for multi-scene files, and QuickNII/VisuAlign re-import against the original

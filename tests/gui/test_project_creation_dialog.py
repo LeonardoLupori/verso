@@ -35,6 +35,32 @@ def _signals(dlg: NewProjectDialog) -> list[str]:
     return seen
 
 
+def test_a_pick_with_a_name_conflict_adds_none_of_it_and_names_both_files(
+    qtbot, tmp_path, monkeypatch
+):
+    dlg = _dialog(qtbot, tmp_path)
+    first = tmp_path / "a.tif"
+    fine = tmp_path / "b.tif"
+    clash = tmp_path / "other" / "a.tif"
+    clash.parent.mkdir()
+    for image in (fine, clash):
+        tifffile.imwrite(image, np.zeros((8, 8), dtype=np.uint8))
+    boxes = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: boxes.append(args[1:3]))
+
+    # The same file under another spelling is the image already listed, not a conflict.
+    dlg._add_paths([f"{tmp_path}/./a.tif"])
+    assert not boxes
+
+    dlg._add_paths([str(fine), str(clash)])
+
+    ((title, text),) = boxes
+    assert title == "No images were added"
+    assert text.startswith("None of the selected images were added.")
+    assert f"{clash}\n    same name as {first} (already added)" in text
+    assert [Path(row[0]) for row in dlg._current_entries()] == [first]  # not even b.tif
+
+
 def test_atlas_picker_offers_only_supported_atlases(qtbot, tmp_path, monkeypatch):
     received: list[str] = []
 
