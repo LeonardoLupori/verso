@@ -10,13 +10,15 @@ project; anything that would lose drafts first asks Save / Discard / Cancel
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import QMessageBox
 
 from fakes import fake_atlas, make_section
-from verso.engine import deepslice
+from verso.engine import deepslice, drafts
 from verso.engine.drafts import SavedSteps
 from verso.engine.export_rules import ExportRules
 from verso.engine.io import image_io
@@ -27,6 +29,7 @@ from verso.gui import file_dialogs, menus
 from verso.gui import main_window as main_window_module
 from verso.gui.controllers import job_controller, project_controller
 from verso.gui.dialogs.export_rules import ExportRulesDialog
+from verso.gui.dialogs.new_project import SaveProjectAsDialog
 
 _SHAPE = (40, 30, 20)  # (AP, DV, LR)
 _PLANE = [0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]  # coronal, inside _SHAPE
@@ -513,40 +516,104 @@ def test_save_all_without_a_project_saves_nothing(main_window):
 # ----------------------------------------------------------------------
 
 
-def _pick_save_path(monkeypatch, path) -> None:
-    """Answer the "Save Project As" file picker with ``path`` ("" cancels it)."""
-    monkeypatch.setattr(file_dialogs, "save_file", lambda *_args, **_kwargs: str(path))
+def _answer_save_as(monkeypatch, name: str, location) -> None:
+    """Fill in and accept the "Save Project As" dialog (``name=""`` cancels it)."""
+
+    def exec_(dlg) -> SaveProjectAsDialog.DialogCode:
+        if not name:
+            return SaveProjectAsDialog.DialogCode.Rejected
+        dlg._name_edit.setText(name)
+        dlg._location_edit.setText(str(location))
+        dlg._on_accept()
+        return SaveProjectAsDialog.DialogCode(dlg.result())
+
+    monkeypatch.setattr(SaveProjectAsDialog, "exec", exec_)
 
 
-def test_save_as_saves_every_draft_into_the_new_file_only(opened, monkeypatch, tmp_path):
+def _save_as(qtbot, window) -> None:
+    """Run Save project as to its end (the copy is made on a worker thread)."""
+    window._project.save_project_as()
+    qtbot.waitUntil(lambda: window._project._save_as_job is None, timeout=5000)
+
+
+def test_save_as_makes_a_copy_of_the_project_and_continues_in_it(
+    opened, qtbot, monkeypatch, tmp_path
+):
+    """The copy shares no file with the project it was saved from (#78, #136)."""
     window, path = opened
-    s2 = window._state.project.sections[1]
+    s1, s2, _s3 = window._state.project.sections
+    for relative in ("masks/s001-slice-mask.png", "annotations/cells/points.csv", "exports/x.csv"):
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(relative)
     edited = _edit_plane(window, s2)  # a draft on a section that is not the visible one
     old_file = path.read_text(encoding="utf-8")
-    copy = tmp_path / "elsewhere" / "copy.json"
-    _pick_save_path(monkeypatch, copy)
+    _answer_save_as(monkeypatch, "Copy", tmp_path / "elsewhere")
 
-    assert window._project.save_project_as() is True
+    _save_as(qtbot, window)
 
-    assert window._state.project_path == copy
+    copy = tmp_path / "elsewhere" / "Copy"
+    assert window._state.project_path == copy / "Copy_verso.json"
+    assert window._state.project.name == "Copy" == window._project_label.text()
     assert not window._state.any_dirty()
-    assert Project.load(copy).sections[1].alignment.stored_anchoring == edited
+    # The project now uses the copied files...
+    assert s1.preprocessing.slice_mask_path == str(copy / "masks" / "s001-slice-mask.png")
+    assert all(Path(s.thumbnail_path).parent == copy / "thumbnails" for s in (s1, s2))
+    assert (copy / "annotations" / "cells" / "points.csv").is_file()
+    assert not (copy / "exports").exists()
+    # ... the draft went into the copy only, and the original is as it was saved.
+    in_copy = Project.load(copy / "Copy_verso.json")
+    assert in_copy.name == "Copy"
+    assert in_copy.sections[1].alignment.stored_anchoring == edited
     assert path.read_text(encoding="utf-8") == old_file
+    assert (tmp_path / "masks" / "s001-slice-mask.png").is_file()
 
 
-def test_a_failed_save_as_keeps_the_project_path(opened, monkeypatch, tmp_path):
+def test_a_cancelled_save_as_changes_nothing(opened, monkeypatch, tmp_path):
     window, path = opened
-    in_the_way = tmp_path / "a-file"
-    in_the_way.write_text("not a folder")
-    _pick_save_path(monkeypatch, in_the_way / "copy.json")
+    _answer_save_as(monkeypatch, "", tmp_path)
+
+    window._project.save_project_as()
+
+    assert window._project._save_as_job is None
+    assert window._state.project_path == path and window._state.project.name == "p"
+
+
+def test_save_as_refuses_a_folder_that_is_not_empty(opened, monkeypatch, tmp_path):
+    window, path = opened
+    (tmp_path / "elsewhere" / "Copy").mkdir(parents=True)
+    (tmp_path / "elsewhere" / "Copy" / "in-the-way.txt").write_text("x")
+    warned: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, _text: warned.append(title))
+    _answer_save_as(monkeypatch, "Copy", tmp_path / "elsewhere")
+
+    window._project.save_project_as()
+
+    assert warned == ["Folder already exists"]
+    assert window._project._save_as_job is None and window._state.project_path == path
+
+
+def test_a_failed_save_as_keeps_the_project_and_removes_the_copy(
+    opened, qtbot, monkeypatch, tmp_path
+):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    thumbnail = s1.thumbnail_path
+    _answer_save_as(monkeypatch, "Copy", tmp_path / "elsewhere")
     reported: list[str] = []
     monkeypatch.setattr(
         project_controller.QMessageBox, "critical", lambda _p, title, _text: reported.append(title)
     )
 
-    assert window._project.save_project_as() is False
+    def fail(_data, _path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(drafts, "write_project_json", fail)
+
+    _save_as(qtbot, window)
 
     assert reported == ["Cannot save project"]
+    assert window._state.project.name == "p" and s1.thumbnail_path == thumbnail
+    assert not (tmp_path / "elsewhere" / "Copy").exists()
     assert window._state.project_path == path
 
 
@@ -555,7 +622,7 @@ def test_cancelling_the_file_prompt_of_a_project_without_a_file_saves_nothing(op
     window._state._project_path = None
     s2 = window._state.project.sections[1]
     _edit_plane(window, s2)
-    _pick_save_path(monkeypatch, "")
+    monkeypatch.setattr(file_dialogs, "save_file", lambda *_args, **_kwargs: "")
 
     assert window._project.save_all() is False
 

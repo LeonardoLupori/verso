@@ -191,6 +191,13 @@ checkable pill buttons. Right-aligned: the current project name.
 
 - **File** — New / Open / Import (QuickNII, VisuAlign) / Import settings /
   Save all / Save project as… / Export (XML, QuickNII JSON, VisuAlign JSON) / Quit.
+  - **Save project as…** asks for a name and a location (`SaveProjectAsDialog`,
+    the same fields and folder preview as New Project; a non-empty folder is
+    refused) and makes an independent copy: the project's thumbnails, slice
+    masks and annotations are copied behind a cancellable progress dialog,
+    every unsaved edit is saved into the copy, and VERSO continues in it. The
+    original keeps its last saved state. Exports and original images are not
+    copied. A cancelled or failed copy leaves no folder behind.
 - **Image** — Channels… (opens the global Channel settings dialog:
   per-channel visibility, name, color, and brightness; all project-wide,
   not per-section).

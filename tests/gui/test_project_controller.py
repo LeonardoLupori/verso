@@ -261,24 +261,8 @@ def test_a_cancelled_file_picker_adds_nothing(harness):
 
 
 # ---------------------------------------------------------------------------
-# Save As
+# Writing the project file (Save project as is in test_save_policy.py)
 # ---------------------------------------------------------------------------
-
-
-def test_save_as_writes_the_new_file_and_makes_it_the_project_path(harness, tmp_path):
-    harness.picked = str(tmp_path / "elsewhere" / "copy")  # no extension typed
-
-    harness.controller.save_project_as()
-
-    copy = tmp_path / "elsewhere" / "copy.json"
-    assert harness.state.project_path == copy
-    assert [s.id for s in Project.load(copy).sections] == ["s1", "s2", "s3"]
-
-
-def test_a_cancelled_save_as_keeps_the_project_path(harness):
-    harness.controller.save_project_as()
-
-    assert harness.state.project_path == harness.path
 
 
 def test_a_failed_write_is_reported(harness, monkeypatch):

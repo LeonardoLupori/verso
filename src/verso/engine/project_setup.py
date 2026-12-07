@@ -30,8 +30,8 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from verso.engine.cancel import CancelCallback
-from verso.engine.constants import THUMBNAILS_DIRNAME
+from verso.engine.cancel import CancelCallback, check_cancelled
+from verso.engine.constants import ANNOTATIONS_DIRNAME, MASKS_DIRNAME, THUMBNAILS_DIRNAME
 from verso.engine.io.annotation_io import slugify
 from verso.engine.io.image_io import (
     compute_working_scale,
@@ -283,15 +283,87 @@ def _finish(
             raise FileNotFoundError(f"Cannot read the image size of: {names}")
         project.save(project_file)
     except BaseException:
-        if created_folder:
-            shutil.rmtree(folder, ignore_errors=True)
-        else:
-            for child in folder.iterdir():
-                if child.is_dir():
-                    shutil.rmtree(child, ignore_errors=True)
-                else:
-                    child.unlink(missing_ok=True)
+        _remove_written(folder, created_folder)
         raise
+
+
+def _remove_written(folder: Path, created_folder: bool) -> None:
+    """Undo a failed or cancelled write into a new project ``folder``.
+
+    Removes the folder itself when the caller created it, only its contents when
+    it was already there (empty).
+    """
+    if created_folder:
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    for child in folder.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
+
+
+#: The subfolders a project owns and "Save project as" copies. ``exports/`` is
+#: left out: it can be large, and everything in it can be exported again.
+_COPIED_DIRNAMES = (THUMBNAILS_DIRNAME, MASKS_DIRNAME, ANNOTATIONS_DIRNAME)
+
+
+def copy_project_files(
+    source_folder: str | Path,
+    name: str,
+    location: str | Path,
+    *,
+    on_progress: ProgressCallback | None = None,
+    should_cancel: CancelCallback | None = None,
+) -> tuple[Path, Path]:
+    """Copy the files a project owns into a new project folder ("Save project as").
+
+    Copies the thumbnails, slice masks and annotations of the project in
+    ``source_folder`` (not its exports, and not the original images, which stay
+    where they are). The project file itself is not written: the caller points
+    the project at the new folder (:meth:`Project.use_folder`) and saves it
+    there, so the copy is a project of its own that shares no file with its
+    source.
+
+    Args:
+        source_folder: The folder of the project being copied.
+        name: Name of the new project; its slug names the folder and the file.
+        location: Folder the new project folder is created in.
+        on_progress: Called as ``(done, total, file_name)`` before each file.
+        should_cancel: Asked before each file; see :mod:`verso.engine.cancel`.
+
+    Returns:
+        ``(folder, project_file)`` of the new project.
+
+    Raises:
+        ProjectFolderNotEmptyError: If the new project folder exists and is not
+            empty. Nothing has been written then.
+        Cancelled: If ``should_cancel`` asked to stop. What was copied is removed.
+        OSError: If a file cannot be copied. What was copied is removed.
+    """
+    source_folder = Path(source_folder)
+    folder, project_file = _free_project_paths(location, name)
+    files = [
+        path
+        for dirname in _COPIED_DIRNAMES
+        if (source_folder / dirname).is_dir()
+        for path in sorted((source_folder / dirname).rglob("*"))
+        if path.is_file()
+    ]
+    created_folder = not folder.exists()
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        for done, source in enumerate(files):
+            check_cancelled(should_cancel)
+            if on_progress is not None:
+                on_progress(done, len(files), source.name)
+            target = folder / source.relative_to(source_folder)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    except BaseException:
+        _remove_written(folder, created_folder)
+        raise
+    return folder, project_file
 
 
 def create_project(

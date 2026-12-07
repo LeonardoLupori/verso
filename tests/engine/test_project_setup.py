@@ -10,12 +10,14 @@ import pytest
 import tifffile
 from PIL import Image
 
+from verso.engine.cancel import Cancelled
 from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.io.quint_import import match_registration_images
 from verso.engine.model.project import Project
 from verso.engine.project_setup import (
     ProjectFolderNotEmptyError,
+    copy_project_files,
     create_project,
     create_project_from_quint,
     default_channel_specs,
@@ -330,6 +332,85 @@ def test_create_project_writes_nothing_when_atlas_is_unavailable(tmp_path: Path,
             atlas_name="allen_mouse_25um",
         )
     assert not (tmp_path / "p").exists()
+
+
+# --- copy_project_files ("Save project as") -------------------------------------
+
+
+def _source_project(tmp_path: Path) -> Path:
+    """A project folder with one file of every kind; returns the folder."""
+    source = tmp_path / "source"
+    for relative in (
+        "source_verso.json",
+        "thumbnails/s1-thumb.ome.tif",
+        "masks/s1-slice-mask.png",
+        "annotations/cells/points.csv",
+        "exports/overlay/s1.png",
+    ):
+        (source / relative).parent.mkdir(parents=True, exist_ok=True)
+        (source / relative).write_text(relative)
+    return source
+
+
+def _files(folder: Path) -> list[str]:
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+
+def test_copy_project_files_copies_what_the_project_owns_but_not_its_exports(tmp_path: Path):
+    source = _source_project(tmp_path)
+    progress: list[tuple[int, int, str]] = []
+
+    folder, project_file = copy_project_files(
+        source, "My copy", tmp_path / "out", on_progress=lambda *step: progress.append(step)
+    )
+
+    assert folder == tmp_path / "out" / "My_copy"
+    assert project_file == folder / "My_copy_verso.json"
+    # The project file is the caller's to write, once the project points at the copy.
+    assert _files(folder) == [
+        "annotations/cells/points.csv",
+        "masks/s1-slice-mask.png",
+        "thumbnails/s1-thumb.ome.tif",
+    ]
+    assert (folder / "masks" / "s1-slice-mask.png").read_text() == "masks/s1-slice-mask.png"
+    assert [(done, total) for done, total, _name in progress] == [(0, 3), (1, 3), (2, 3)]
+    assert len(_files(source)) == 5  # the source is left as it was
+
+
+def test_copy_project_files_refuses_a_non_empty_folder(tmp_path: Path):
+    source = _source_project(tmp_path)
+    taken = tmp_path / "out" / "copy"
+    taken.mkdir(parents=True)
+    (taken / "something.txt").write_text("in the way")
+
+    with pytest.raises(ProjectFolderNotEmptyError):
+        copy_project_files(source, "copy", tmp_path / "out")
+
+    assert _files(taken) == ["something.txt"]
+
+
+def test_a_cancelled_copy_leaves_no_folder_behind(tmp_path: Path):
+    source = _source_project(tmp_path)
+    asked: list[None] = []
+
+    def cancel_before_the_second_file() -> bool:
+        asked.append(None)
+        return len(asked) > 1
+
+    with pytest.raises(Cancelled):
+        copy_project_files(
+            source, "copy", tmp_path / "out", should_cancel=cancel_before_the_second_file
+        )
+
+    assert not (tmp_path / "out" / "copy").exists()
+
+
+def test_a_project_with_no_files_yet_is_copied_as_an_empty_folder(tmp_path: Path):
+    (tmp_path / "bare").mkdir()
+
+    folder, _project_file = copy_project_files(tmp_path / "bare", "copy", tmp_path / "out")
+
+    assert folder.is_dir() and _files(folder) == []
 
 
 # --- create_project_from_quint ------------------------------------------------
