@@ -9,7 +9,9 @@ This file provides guidance to Claude Code when working on the VERSO codebase.
 ```bash
 uv sync                              # install all dependencies
 uv run python -m verso               # launch GUI
-uv run pytest                        # run all tests
+uv run pytest                        # run all tests but the slow ones
+uv run pytest -m slow                # slow tests: real elastix (~40 s); run after changing engine/elastix.py
+uv run pytest -m ""                  # every test
 uv run pytest tests/engine/          # engine tests only (no display needed)
 uv run pytest tests/test_file.py::test_name  # single test
 uv run pytest --cov                  # tests with coverage report
@@ -125,6 +127,7 @@ Key points:
   atlases and sections with `tests/fakes.py` (`from fakes import fake_atlas,
   make_section`) instead of a per-file helper
 - Every engine function gets a unit test before moving on
+- A test that takes tens of seconds is marked `@pytest.mark.slow`; those are skipped by default
 
 ### Git
 

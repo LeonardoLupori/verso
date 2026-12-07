@@ -53,7 +53,7 @@ Implementation:
 The elastix optimizer segfaults inside a host worker thread and under pytest's
 output capture, so it runs in a warm child process (`ElastixWorker`); the tests
 replace `_register` by a known deformation, and `tests/engine/test_elastix_native.py`
-runs the real library in a subprocess.
+runs the real library in a subprocess (marked `slow`: `uv run pytest -m slow`).
 
 ## Parameters (`ElastixParams`)
 

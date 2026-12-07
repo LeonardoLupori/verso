@@ -5,7 +5,9 @@ registers a synthetic section, which checks what a fake cannot: that elastix
 accepts the parameter map (two image terms and the manual-point term), and that
 the fitted transform is read back with the right sign and axes. It runs in a
 subprocess because the optimizer segfaults under pytest's output capture, and
-once for all cases because loading elastix takes about half a minute.
+once for all cases because loading elastix takes about half a minute. For that
+reason it is marked ``slow`` and skipped by default: run it with
+``uv run pytest -m slow`` whenever ``engine/elastix.py`` changes.
 """
 
 from __future__ import annotations
@@ -78,6 +80,7 @@ print("RESULT" + json.dumps(
 """
 
 
+@pytest.mark.slow
 def test_real_elastix_recovers_a_known_shift_with_every_similarity():
     pytest.importorskip("itk")
 
