@@ -51,6 +51,10 @@ dev = [
 testpaths = ["tests"]
 # Shared test builders live in tests/fakes.py (`from fakes import ...`).
 pythonpath = ["tests"]
+# Slow tests are skipped by default: `uv run pytest -m slow` runs only them,
+# `uv run pytest -m ""` runs everything.
+markers = ["slow: takes tens of seconds (the real elastix library)"]
+addopts = "-m 'not slow'"
 
 # Run with `uv run pytest --cov`.
 [tool.coverage.run]
