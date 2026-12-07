@@ -182,6 +182,14 @@ class BaseCanvasView(QWidget):
     # Optional hooks — default no-ops
     # ------------------------------------------------------------------
 
+    def has_unsaved_proposal(self) -> bool:
+        """Whether the section shows an automatic proposal that Save would accept.
+
+        Such a section has no unsaved edits, so only this view's Save button
+        saves it; Save all leaves it a proposal.
+        """
+        return False
+
     def _end_edit_gesture(self) -> None:
         """Close any in-progress drag gesture before an undo / reset."""
 

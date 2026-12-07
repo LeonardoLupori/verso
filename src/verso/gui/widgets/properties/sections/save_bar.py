@@ -4,7 +4,8 @@ Local edits in a view (Prep / Align / Warp) are drafts — they only become
 part of the slice's persistent state when the user clicks **Save** here (or
 hits Ctrl+S).  Three buttons act on the current slice/view:
 
-- **Save** — commit the unsaved edits to disk.
+- **Save** — commit the unsaved edits to disk. Also enabled on an untouched
+  automatic proposal (Align), which it accepts as shown.
 - **Clear edits** — revert the unsaved edits back to the last-saved version
   (or to default if this slice/view was never saved); the saved file is left
   untouched.
@@ -29,6 +30,7 @@ class SaveBarBox(QGroupBox):
 
         self._dirty = False
         self._has_persisted = False
+        self._proposal = False
 
         self._save_btn = QPushButton("Save")
         self._save_btn.setIcon(colored_icon("save.svg", "#ffffff"))
@@ -67,9 +69,22 @@ class SaveBarBox(QGroupBox):
     def set_dirty(self, dirty: bool) -> None:
         """Reflect whether the view has unsaved edits."""
         self._dirty = bool(dirty)
-        self._save_btn.setEnabled(self._dirty)
+        self._refresh_save()
         self._revert_btn.setEnabled(self._dirty)
         self._refresh_reset()
+
+    def set_proposal(self, proposal: bool) -> None:
+        """Reflect whether the slice shows an automatic proposal Save would accept."""
+        self._proposal = bool(proposal)
+        self._refresh_save()
+
+    def _refresh_save(self) -> None:
+        self._save_btn.setEnabled(self._dirty or self._proposal)
+        self._save_btn.setToolTip(
+            "Save the automatic proposal shown for this slice"
+            if self._proposal and not self._dirty
+            else "Save local changes"
+        )
 
     def set_reset_enabled(self, enabled: bool) -> None:
         """Reflect whether the slice has persisted state to wipe."""

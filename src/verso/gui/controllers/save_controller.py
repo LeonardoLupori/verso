@@ -11,7 +11,7 @@ pure view of the registry:
 
 - ``_on_dirty_changed`` updates one bar when the current section's dirty flag
   flips during editing (driven by ``AppState.dirty_changed``);
-- ``refresh_all`` re-syncs all three bars (dirty + reset-enabled) whenever the
+- ``refresh_all`` re-syncs all three bars (dirty, proposal, reset-enabled) whenever the
   current section or active view changes (the window calls it after loading the
   view so ``has_persisted_state`` reads the section now shown).
 
@@ -58,6 +58,7 @@ class SaveController:
         for step, (view, save_bar) in self._views.items():
             dirty = section is not None and self._state.is_dirty(section.id, step)
             save_bar.set_dirty(dirty)
+            save_bar.set_proposal(view.has_unsaved_proposal())
             save_bar.set_reset_enabled(view.has_persisted_state())
 
     def _on_dirty_changed(self, section_id: str, step: str) -> None:

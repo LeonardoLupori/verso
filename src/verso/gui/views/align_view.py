@@ -339,6 +339,10 @@ class AlignView(BaseCanvasView):
         # last-saved state even mid-edit.
         return section.alignment.is_registered
 
+    def has_unsaved_proposal(self) -> bool:
+        section = self._panel.section
+        return section is not None and not section.alignment.is_registered
+
     def _capture_edit(self) -> list[float]:
         return list(require(self._panel.section).alignment.current_anchoring)
 

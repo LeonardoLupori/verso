@@ -82,8 +82,8 @@ Implemented in `src/verso/gui/views/align_view.py`.
 - Space + mouse drag pans the overlay; navigator scale buttons stretch.
 - Anchoring edits are drafts; **Save** commits `current_anchoring →
   stored_anchoring` and sets the slice's alignment status to `COMPLETE` — the
-  only way a section becomes aligned for exports (saving an untouched proposal
-  accepts it). **Clear edits** reverts
+  only way a section becomes aligned for exports (the view's Save button is also enabled on an untouched proposal and
+  accepts it; Save all does not). **Clear edits** reverts
   unsaved anchoring back to the last-saved plane (the default proposal on a
   section that was never saved) and brings back the saved control points
   that DeepSlice or a proposal emptied with the plane. **Reset** wipes the
@@ -135,7 +135,9 @@ the Save / Clear edits / Reset buttons are always visible.
 `widgets/properties/sections/save_bar.py`. Titled **"Local changes"**,
 with three buttons:
 
-- **Save** — enabled when the view has unsaved draft edits; commits them
+- **Save** — enabled when the view has unsaved draft edits, and in Align
+  also on a section that shows an untouched automatic proposal
+  (`has_unsaved_proposal()`), which it accepts as shown; commits them
   to the in-memory `Section` and triggers a `project.json` write. The write
   holds only what was saved: unsaved edits of other sections and of the
   other steps of this section stay out of the file.
@@ -164,13 +166,15 @@ slice mask, held in the draft store until it is saved. Edits survive
 slice/view navigation. Close,
 open-other-project, import, batch, and export all route through
 `MainWindow.confirm_discard_active_draft()` which offers
-**Save / Discard / Cancel** across every dirty section.
+**Save all / Discard all / Cancel** across every dirty section.
 
 `Ctrl+S` (File → **Save all**) is global, not view-scoped. It calls the
-active view's `save()` first, then persists every remaining dirty
+active view's `save()` first if that view has unsaved edits, then persists every remaining dirty
 `(section, step)` across all slices (prep / align / warp), and finally
 writes `project.json` once. The per-view SaveBar button is the narrower
-option — it saves only the current slice/view.
+option — it saves only the current slice/view. Save all saves unsaved
+edits only: it never accepts an untouched automatic proposal, not even the
+one on screen; that takes the Align view's own Save button.
 
 ## Filmstrip
 
@@ -253,7 +257,7 @@ Overview (hub) ──→ Prep / Align / Warp (canvas views)
 The filmstrip (or **← / →** keys at the main window) walks through
 sections without leaving the canvas. Unsaved drafts survive switching slice
 or view; destructive transitions (close, open another project, import, batch,
-export) prompt **Save / Discard / Cancel**.
+export) prompt **Save all / Discard all / Cancel**.
 
 ## pyqtgraph canvas setup
 

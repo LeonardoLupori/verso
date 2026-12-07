@@ -104,11 +104,11 @@ def _answer_unsaved_prompt(monkeypatch, button) -> list[str]:
     """Answer the "Unsaved changes" prompt with ``button``; returns the texts asked."""
     asked: list[str] = []
 
-    def question(_parent, _title, text, *_args):
-        asked.append(text)
-        return button
+    def exec_(box) -> int:
+        asked.append(box.text())
+        return button.value
 
-    monkeypatch.setattr(main_window_module.QMessageBox, "question", question)
+    monkeypatch.setattr(main_window_module.QMessageBox, "exec", exec_)
     return asked
 
 
@@ -475,6 +475,38 @@ def test_save_all_saves_the_active_view_and_every_other_draft_in_one_write(opene
     assert not (path.parent / "annotations").exists()
 
 
+def test_save_all_does_not_accept_the_visible_untouched_proposal(opened):
+    window, path = opened
+    s3 = window._state.project.sections[2]
+    _show(window, menus.VIEW_ALIGN, 2)
+
+    assert window._project.save_all() is True
+
+    assert not s3.alignment.is_registered
+    assert not _in_file(path, 2).alignment.is_registered
+
+
+def test_the_align_save_button_accepts_an_untouched_proposal(opened):
+    window, path = opened
+    s3 = window._state.project.sections[2]
+    _show(window, menus.VIEW_ALIGN, 2)
+    proposal = list(s3.alignment.current_anchoring)
+    bar = window._props.align.save_bar
+    assert bar._save_btn.isEnabled() and not bar._revert_btn.isEnabled()
+
+    bar._save_btn.click()
+
+    assert _in_file(path, 2).alignment.stored_anchoring == proposal
+    assert not window._props.align.save_bar._save_btn.isEnabled()  # saved: nothing left to accept
+
+
+def test_the_align_save_button_is_idle_on_a_saved_untouched_section(opened):
+    window, _path = opened
+    _show(window, menus.VIEW_ALIGN, 0)
+
+    assert not window._props.align.save_bar._save_btn.isEnabled()
+
+
 def test_save_all_is_on_ctrl_s(main_window):
     assert _save_all_action(main_window).shortcut() == QKeySequence(QKeySequence.StandardKey.Save)
 
@@ -697,6 +729,37 @@ def test_save_at_the_prompt_saves_everything_and_lets_the_caller_proceed(opened,
     assert not window._state.any_dirty()
     assert window._state.project.sections[1] is s2  # saved in place, not reloaded
     assert Project.load(path).sections[1].alignment.stored_anchoring == edited
+
+
+def test_the_prompt_says_its_buttons_act_on_everything(opened, monkeypatch):
+    window, _path = opened
+    _edit_plane(window, window._state.project.sections[0])
+    labels: list[str] = []
+
+    def exec_(box) -> int:
+        labels.extend(b.text() for b in box.buttons())
+        return QMessageBox.StandardButton.Cancel.value
+
+    monkeypatch.setattr(main_window_module.QMessageBox, "exec", exec_)
+
+    window.confirm_discard_active_draft()
+
+    assert {"Save all", "Discard all"} <= set(labels)
+
+
+def test_save_at_the_prompt_leaves_the_visible_untouched_proposal_a_proposal(opened, monkeypatch):
+    """Issue #109: an export must not pick up a plane nobody saved."""
+    window, path = opened
+    _s1, s2, s3 = window._state.project.sections
+    _show(window, menus.VIEW_ALIGN, 2)  # s003: an untouched proposal, on screen
+    _edit_plane(window, s2)
+    _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
+
+    assert window.confirm_discard_active_draft() is True
+
+    assert s2.alignment.is_registered
+    assert not s3.alignment.is_registered
+    assert not _in_file(path, 2).alignment.is_registered
 
 
 def test_discard_at_the_prompt_reloads_the_project_and_lets_the_caller_proceed(opened, monkeypatch):

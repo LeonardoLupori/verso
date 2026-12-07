@@ -267,15 +267,20 @@ class MainWindow(QMainWindow):
         if annotations_dirty:
             parts.append("annotations")
         where = " and ".join(parts)
-        reply = QMessageBox.question(
-            self,
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
             "Unsaved changes",
             f"You have unsaved edits in {where}. Save them before continuing?",
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Save,
+            self,
         )
+        # Both act on every section, like File > Save all, not on the view shown.
+        box.button(QMessageBox.StandardButton.Save).setText("Save all")
+        box.button(QMessageBox.StandardButton.Discard).setText("Discard all")
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        reply = QMessageBox.StandardButton(box.exec())
         if reply == QMessageBox.StandardButton.Save:
             return self._project.save_all()
         if reply == QMessageBox.StandardButton.Discard:

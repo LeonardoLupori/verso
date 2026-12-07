@@ -270,13 +270,12 @@ class ProjectController:
             return False
 
         # 1. Persist the active view's in-RAM edits first — this materializes
-        #    prep masks held only in the view and seeds a default align plane on
-        #    an explicit save — then it clears that section/step from the registry.
-        #    Save unconditionally (not gated on is_dirty) so Ctrl+S matches the
-        #    per-view Save button: an untouched alignment still gets its default
-        #    plane committed instead of being silently skipped.
+        #    prep masks held only in the view — then it clears that section/step
+        #    from the registry. Only when it has unsaved edits: Save all never
+        #    accepts the untouched automatic proposal of the section on screen
+        #    (that takes the view's own Save button).
         active = self._window.active_view()
-        if active is not None:
+        if active is not None and active.is_dirty():
             active.save()
 
         # 2. Persist every remaining dirty (section, step).  Snapshot the list up
