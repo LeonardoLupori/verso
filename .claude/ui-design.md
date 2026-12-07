@@ -80,6 +80,9 @@ Implemented in `src/verso/gui/views/align_view.py`.
 - Left rail: `NavigatorPanel` with translate / rotate / tilt buttons next to
   each axis label, driven by the atlas dimensions.
 - Space + mouse drag pans the overlay; navigator scale buttons stretch.
+- A project with no saved alignment proposes planes spread along the slicing
+  axis, the first and last section `SERIES_END_MARGIN` (10 %) of the axis
+  inside the volume, so every proposal shows atlas tissue to drag.
 - Anchoring edits are drafts; **Save** commits `current_anchoring →
   stored_anchoring` and sets the slice's alignment status to `COMPLETE` — the
   only way a section becomes aligned for exports (the view's Save button is also enabled on an untouched proposal and

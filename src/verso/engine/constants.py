@@ -33,6 +33,13 @@ EXPORTS_DIRNAME = "exports"
 #: derives its own ``working_scale`` from its largest image instead.
 WORKING_SCALE: float = 0.2
 
+# --- Default alignment proposals ----------------------------------------------
+
+#: Fraction of the slicing axis left free at each end by the default proposals of
+#: a series: the first and the last section start this far inside the atlas
+#: volume, where there is tissue, not on its empty outermost planes.
+SERIES_END_MARGIN: float = 0.1
+
 # --- Atlases -------------------------------------------------------------------
 
 #: Voxel shape ``(AP, DV, LR)`` of the Allen mouse CCFv3 25 µm grid. DeepSlice's

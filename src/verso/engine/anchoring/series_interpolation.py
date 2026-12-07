@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from verso.engine.anchoring.core import anchoring_to_vectors, is_valid_plane, vectors_to_anchoring
+from verso.engine.constants import SERIES_END_MARGIN
 
 if TYPE_CHECKING:
     from verso.engine.model.project import Section
@@ -47,6 +48,23 @@ def _dims_in_anchoring_order(atlas_shape: tuple[int, int, int]) -> tuple[int, in
     """
     ap_dim, dv_dim, lr_dim = atlas_shape
     return (lr_dim, ap_dim, dv_dim)
+
+
+def _series_end_voxels(
+    axis_dim: int, reverse_axis: bool, keyframe: float | None = None
+) -> tuple[float, float]:
+    """Slicing-axis voxels of the first and last section of a default series.
+
+    Both are ``SERIES_END_MARGIN`` of the axis inside the volume: the outermost
+    planes of an atlas are empty, and a proposal there shows no overlay to drag.
+    An end whose margin a saved ``keyframe`` already lies in stays on the
+    outermost plane, so the series keeps running outwards from the keyframe.
+    """
+    top = float(axis_dim - 1)
+    margin = SERIES_END_MARGIN * top
+    low = margin if keyframe is None or keyframe > margin else 0.0
+    high = top - margin if keyframe is None or keyframe < top - margin else top
+    return (low, high) if reverse_axis else (high, low)
 
 
 def series_default_anchoring(
@@ -273,8 +291,7 @@ def propagate_series_anchorings(
 
     controls: list[int] = []
     if not stored_indices:
-        first_voxel = 0.0 if reverse_axis else float(axis_dim - 1)
-        last_voxel = float(axis_dim - 1) if reverse_axis else 0.0
+        first_voxel, last_voxel = _series_end_voxels(axis_dim, reverse_axis)
         unpacked_by_index[0] = default_unpacked(first_voxel)
         controls.append(0)
         if len(image_sizes) > 1:
@@ -285,8 +302,7 @@ def propagate_series_anchorings(
         first_control = anchor_indices[0]
         last_control = anchor_indices[-1]
         stored = unpacked_by_index[idx]
-        first_voxel = 0.0 if reverse_axis else float(axis_dim - 1)
-        last_voxel = float(axis_dim - 1) if reverse_axis else 0.0
+        first_voxel, last_voxel = _series_end_voxels(axis_dim, reverse_axis, stored[k])
         if first_control != 0:
             first = list(stored)
             first[k] = first_voxel

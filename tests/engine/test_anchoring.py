@@ -289,7 +289,8 @@ def test_coronal_series_initializes_ap_endpoints():
         atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
     )
-    np.testing.assert_allclose(anchorings, [_coronal(527.0), _coronal(263.5), _coronal(0.0)])
+    # A tenth of the axis (SERIES_END_MARGIN) inside the volume at each end.
+    np.testing.assert_allclose(anchorings, [_coronal(474.3), _coronal(263.5), _coronal(52.7)])
 
 
 def test_coronal_series_can_reverse_ap_proposal():
@@ -300,7 +301,7 @@ def test_coronal_series_can_reverse_ap_proposal():
         interpolation_axis=1,
         reverse_axis=True,
     )
-    np.testing.assert_allclose(_centers(anchorings)[:, 1], [0.0, 263.5, 527.0])
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], [52.7, 263.5, 474.3])
 
 
 def test_coronal_series_uses_slice_indices_not_list_indices():
@@ -311,7 +312,7 @@ def test_coronal_series_uses_slice_indices_not_list_indices():
         interpolation_axis=1,
     )
     # Returned in input order: slice 30 is last in the series, slice 10 first.
-    np.testing.assert_allclose(_centers(anchorings)[:, 1], [0.0, 527.0, 263.5])
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], [52.7, 474.3, 263.5])
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
@@ -323,23 +324,25 @@ def test_series_endpoints_span_the_slicing_axis_and_are_centred_in_plane(axis):
         atlas_shape=ATLAS_SHAPE,
         interpolation_axis=axis,
     )
-    # First section at the far end of the slicing axis, second at 0; both at
-    # the atlas midpoint of the two in-plane axes.
+    # First section near the far end of the slicing axis, second near 0, each a
+    # tenth of the axis inside the volume; both at the atlas midpoint of the two
+    # in-plane axes.
     expected = np.tile(qn_dims / 2.0, (2, 1))
-    expected[:, axis] = [qn_dims[axis] - 1, 0.0]
+    top = qn_dims[axis] - 1
+    expected[:, axis] = [0.9 * top, 0.1 * top]
     np.testing.assert_allclose(_centers(anchorings), expected)
 
 
 @pytest.mark.parametrize(
     "keyframe_at, reverse_axis, expected_ap",
     [
-        (1, False, [527.0, 300.0, 0.0]),  # both atlas ends are synthesized
-        (1, True, [0.0, 300.0, 527.0]),
-        (0, False, [300.0, 150.0, 0.0]),  # the keyframe is the first control
-        (2, False, [527.0, 413.5, 300.0]),  # the keyframe is the last control
+        (1, False, [474.3, 300.0, 52.7]),  # both series ends are synthesized
+        (1, True, [52.7, 300.0, 474.3]),
+        (0, False, [300.0, 176.35, 52.7]),  # the keyframe is the first control
+        (2, False, [474.3, 387.15, 300.0]),  # the keyframe is the last control
     ],
 )
-def test_one_keyframe_series_runs_from_the_keyframe_to_the_atlas_ends(
+def test_one_keyframe_series_runs_from_the_keyframe_to_the_series_ends(
     keyframe_at, reverse_axis, expected_ap
 ):
     stored = [None, None, None]
@@ -351,6 +354,22 @@ def test_one_keyframe_series_runs_from_the_keyframe_to_the_atlas_ends(
         interpolation_axis=1,
         stored_anchorings=stored,
         reverse_axis=reverse_axis,
+    )
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], expected_ap)
+
+
+@pytest.mark.parametrize(
+    "keyframe_ap, expected_ap", [(500.0, [527.0, 500.0, 52.7]), (20.0, [474.3, 20.0, 0.0])]
+)
+def test_a_keyframe_inside_an_end_margin_keeps_that_end_on_the_outermost_plane(
+    keyframe_ap, expected_ap
+):
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 3,
+        slice_indices=[1, 2, 3],
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=1,
+        stored_anchorings=[None, _coronal(keyframe_ap), None],
     )
     np.testing.assert_allclose(_centers(anchorings)[:, 1], expected_ap)
 
@@ -408,7 +427,7 @@ def test_coronal_series_same_serial_same_ap_with_different_sizes():
         atlas_shape=ATLAS_SHAPE,
         interpolation_axis=1,
     )
-    np.testing.assert_allclose(_centers(anchorings)[:, 1], [527.0, 527.0, 527.0])
+    np.testing.assert_allclose(_centers(anchorings)[:, 1], [474.3, 474.3, 474.3])
 
 
 def test_coronal_series_centers_generated_proposals_from_off_center_keyframes():
@@ -521,7 +540,7 @@ def test_interpolate_anchorings_uses_each_sections_working_size():
     interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
 
     np.testing.assert_allclose(
-        sections[1].alignment.current_anchoring, [114, 0, 80, 228, 0, 0, 0, 0, 160]
+        sections[1].alignment.current_anchoring, [114, 52.7, 80, 228, 0, 0, 0, 0, 160]
     )
 
 
@@ -562,13 +581,13 @@ def test_initialize_default_anchorings_preserves_manual_edits():
     # NOT_STARTED → the default proposal for the first section of the series.
     assert sections[0].alignment.status == AlignmentStatus.IN_PROGRESS
     assert sections[0].alignment.source == "series_interpolation"
-    np.testing.assert_allclose(sections[0].alignment.current_anchoring, _coronal(527.0))
+    np.testing.assert_allclose(sections[0].alignment.current_anchoring, _coronal(474.3))
 
     assert sections[1].alignment.current_anchoring == manual
     assert sections[1].alignment.source == "manual"
 
     assert sections[2].alignment.source == "series_interpolation"
-    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(0.0))
+    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(52.7))
 
 
 def test_initialize_default_anchorings_keeps_a_proposal_that_carries_control_points():
@@ -582,7 +601,7 @@ def test_initialize_default_anchorings_keeps_a_proposal_that_carries_control_poi
 
     assert sections[1].alignment.current_anchoring == _coronal(77.0)
     # The same stale proposal without control points is regenerated.
-    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(0.0))
+    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(52.7))
 
 
 def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling():
@@ -603,8 +622,8 @@ def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling()
     # The hand-edited sibling keeps its own plane instead of mirroring the saved one.
     assert sections[1].alignment.current_anchoring == manual
     assert sections[1].alignment.source == "manual"
-    # The untouched third section is seeded: one keyframe, so the atlas end.
-    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(0.0))
+    # The untouched third section is seeded: one keyframe, so the end of the series.
+    np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(52.7))
 
 
 # ---------------------------------------------------------------------------
