@@ -176,7 +176,6 @@ Rules:
   "id": "s001",
   "slice_index": 17,
   "original_path": "/data/raw/IMG_0234.tif",
-  "thumbnail_path": "thumbnails/IMG_0234-thumb.ome.tif",
   "scene_index": 0,
   "resolution_original_wh": [20000, 15000],
   "resolution_thumbnail_wh": [1200, 900],
@@ -191,7 +190,6 @@ Rules:
 | `id` | str | Stable identifier (used internally; not user-edited). Breaks ties when two sections share a `slice_index`. |
 | `slice_index` | int | Section's physical position along the project's interpolation axis (e.g. AP). Ground truth for ordering everywhere (overview / filmstrip / interpolation). **Need not be contiguous** (1, 2, 18, 19 encodes a gap) and **may repeat** (a slice that broke into several images shares one index). Guessed from filenames on import via `guess_slice_indices` and editable afterwards in the overview `#` column. |
 | `original_path` | str | Absolute path to the full-resolution source image. For multi-scene container formats (CZI) several sections share one path, distinguished by `scene_index`. |
-| `thumbnail_path` | str | Path to the working-resolution OME-TIFF (relative or absolute). |
 | `scene_index` | int | Index of the scene/image within a multi-scene container file (CZI). `0` for single-image formats and the first scene of a container. Defaults to `0` for pre-existing project files. A non-zero index adds `-scene{NN}` to every file name derived from the section (thumbnail, slice mask, QuickNII/VisuAlign PNG, overlay export, quantification folder) through `image_file_stem` / `Section.file_stem`, so scenes of one file never share a name. |
 | `resolution_original_wh` | `[int, int]` | Pixel dimensions `[width, height]` of the original (full-resolution) image. Cached so the file alone maps pixels ↔ atlas voxels; `[0, 0]` until populated (added in v1.2). |
 | `resolution_thumbnail_wh` | `[int, int]` | Pixel dimensions `[width, height]` of the working-resolution thumbnail. `[0, 0]` until populated (added in v1.2). |
@@ -201,13 +199,24 @@ Rules:
 ```json
 {
   "flip_horizontal": false,
-  "flip_vertical": false,
-  "slice_mask_path": "masks/IMG_0234-slice-mask.png"
+  "flip_vertical": false
 }
 ```
 
 - Mask PNGs are at working resolution and stored in the **unflipped**
   frame.
+
+### Thumbnail and slice-mask paths are not stored
+
+A project owns the files in its folder. `Section.thumbnail_path` and
+`Preprocessing.slice_mask_path` exist in memory only: `Project.load` sets them
+from the folder the project file is in (`Project.use_folder`), to
+`thumbnails/{stem}-thumb.ome.tif` and `masks/{stem}-slice-mask.png`
+(`thumbnail_filename`, `slice_mask_filename`; the stem is `Section.file_stem`).
+A section has a saved mask exactly when that file exists; a missing thumbnail
+is made again from the original. A project folder can therefore be moved or
+copied, and never reads or writes another project's files. Files written by
+earlier versions carry both paths; they are ignored.
 
 ### `Alignment`
 

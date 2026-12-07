@@ -105,7 +105,7 @@ class AppState(QObject):
             project.working_scale,
         )
         self._project = project
-        self._project_path = path
+        self._project_path = path.absolute() if path is not None else None
         self._section_index = 0
         self._drafts.clear_all()
         self._saved_steps = SavedSteps(project)
@@ -113,7 +113,7 @@ class AppState(QObject):
         self.section_changed.emit(0)
 
     def set_project_path(self, path: Path | None) -> None:
-        self._project_path = path
+        self._project_path = path.absolute() if path is not None else None
 
     # ------------------------------------------------------------------
     # UI notifications (let controllers signal the window without a back-ref)

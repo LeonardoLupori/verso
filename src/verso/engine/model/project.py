@@ -5,7 +5,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from verso.engine.constants import WORKING_SCALE, supported_atlas
+from verso.engine.constants import (
+    MASKS_DIRNAME,
+    THUMBNAILS_DIRNAME,
+    WORKING_SCALE,
+    supported_atlas,
+)
 from verso.engine.export_rules import ExportRules
 from verso.engine.model.alignment import Alignment, WarpState
 from verso.engine.model.elastix import ElastixParams
@@ -103,22 +108,26 @@ class ChannelSpec:
 
 @dataclass
 class Preprocessing:
-    """Non-destructive preprocessing parameters stored per section."""
+    """Non-destructive preprocessing parameters stored per section.
+
+    ``slice_mask_path`` is the section's slice-mask file, or ``None`` when it has
+    no saved mask. It is not written to the project file: see
+    :meth:`Project.use_folder`.
+    """
 
     flip_horizontal: bool = False
     flip_vertical: bool = False
     slice_mask_path: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {"flip_horizontal": self.flip_horizontal, "flip_vertical": self.flip_vertical}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Preprocessing:
-        # Unknown keys (e.g. legacy ``lr_mask_path``/``lr_line``) are ignored.
+        # Other keys (e.g. a ``slice_mask_path`` stored by earlier versions) are ignored.
         return cls(
             flip_horizontal=d.get("flip_horizontal", False),
             flip_vertical=d.get("flip_vertical", False),
-            slice_mask_path=d.get("slice_mask_path"),
         )
 
 
@@ -140,10 +149,28 @@ def image_file_stem(path: str | Path, scene_index: int) -> str:
     return f"{stem}-scene{scene_index:02d}" if scene_index else stem
 
 
+def thumbnail_filename(path: str | Path, scene_index: int) -> str:
+    """Return the working-thumbnail filename for a source image path + scene.
+
+    ``{stem}-thumb.ome.tif``, with the stem from :func:`image_file_stem`.
+    """
+    return f"{image_file_stem(path, scene_index)}-thumb.ome.tif"
+
+
+def slice_mask_filename(path: str | Path, scene_index: int) -> str:
+    """Return the slice-mask filename for a source image path + scene.
+
+    ``{stem}-slice-mask.png``, with the stem from :func:`image_file_stem`.
+    """
+    return f"{image_file_stem(path, scene_index)}-slice-mask.png"
+
+
 @dataclass
 class Section:
     """One histological section within a project."""
 
+    # ``thumbnail_path`` (the working-resolution copy) is not written to the
+    # project file: see :meth:`Project.use_folder`.
     id: str
     # Physical position of the section along the project's interpolation axis
     # (e.g. AP). Ground truth for ordering. Need not be contiguous (1, 2, 18, 19
@@ -187,7 +214,6 @@ class Section:
             "id": self.id,
             "slice_index": self.slice_index,
             "original_path": self.original_path,
-            "thumbnail_path": self.thumbnail_path,
             "scene_index": self.scene_index,
             "resolution_original_wh": list(self.resolution_original_wh),
             "resolution_thumbnail_wh": list(self.resolution_thumbnail_wh),
@@ -202,7 +228,7 @@ class Section:
             id=d["id"],
             slice_index=d["slice_index"],
             original_path=d["original_path"],
-            thumbnail_path=d["thumbnail_path"],
+            thumbnail_path="",  # set by Project.use_folder
             scene_index=int(d.get("scene_index", 0)),
             resolution_original_wh=tuple(d.get("resolution_original_wh", [0, 0])),
             resolution_thumbnail_wh=tuple(d.get("resolution_thumbnail_wh", [0, 0])),
@@ -265,6 +291,27 @@ class Project:
         """
         self.sections.sort(key=lambda s: (s.slice_index, s.id))
 
+    def use_folder(self, folder: Path) -> None:
+        """Point every section's thumbnail and slice mask at project ``folder``.
+
+        A project owns the files in its folder, so these two paths are not
+        stored in the project file: a section's working copy is always
+        ``{folder}/thumbnails/{stem}-thumb.ome.tif`` (made from the original
+        when it is missing) and its slice mask
+        ``{folder}/masks/{stem}-slice-mask.png``. A section has a saved mask
+        exactly when that file exists. A project folder can therefore be moved
+        or copied, and never reads or writes another project's files.
+
+        Args:
+            folder: The folder the project file is in.
+        """
+        folder = Path(folder).absolute()
+        for section in self.sections:
+            image = section.original_path, section.scene_index
+            section.thumbnail_path = str(folder / THUMBNAILS_DIRNAME / thumbnail_filename(*image))
+            mask = folder / MASKS_DIRNAME / slice_mask_filename(*image)
+            section.preprocessing.slice_mask_path = str(mask) if mask.exists() else None
+
     def save(self, path: Path) -> None:
         """Write project state to disk."""
         write_project_json(self.to_dict(), path)
@@ -297,6 +344,9 @@ class Project:
     def load(cls, path: Path) -> Project:
         """Load a project from disk.
 
+        The sections' thumbnail and slice-mask paths are those of the folder the
+        file is in (:meth:`use_folder`).
+
         Args:
             path: Path to a project JSON file.
 
@@ -311,4 +361,5 @@ class Project:
         data = json.loads(path.read_text(encoding="utf-8"))
         project = cls.from_dict(data)
         supported_atlas(project.atlas.name)
+        project.use_folder(path.parent)
         return project

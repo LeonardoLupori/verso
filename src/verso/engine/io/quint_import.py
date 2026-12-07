@@ -35,14 +35,10 @@ import logging
 from pathlib import Path
 
 from verso.engine.constants import THUMBNAILS_DIRNAME
-from verso.engine.io.image_io import (
-    compute_working_scale,
-    image_dimensions,
-    thumbnail_filename,
-)
+from verso.engine.io.image_io import compute_working_scale, image_dimensions
 from verso.engine.io.quint_io import load_visualign, read_quint_document
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import AXIS_NAME_TO_INDEX, Project
+from verso.engine.model.project import AXIS_NAME_TO_INDEX, Project, thumbnail_filename
 
 _log = logging.getLogger(__name__)
 
