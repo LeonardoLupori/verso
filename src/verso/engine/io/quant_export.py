@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from verso.engine.io.annotation_io import _unique_slug, slugify
+from verso.engine.io.annotation_io import slugify, unique_name
 
 if TYPE_CHECKING:
     from verso.engine.model.project import Section
@@ -48,10 +48,10 @@ def slug_for_section(section: Section, used: set[str]) -> str:
     :attr:`Section.file_stem` names each scene of a multi-scene file. Stems are
     unique in a project (:func:`~verso.engine.sections.unique_new_images`); a
     ``_2``, ``_3`` suffix separates stems that give the same slug, such as
-    ``slice 1`` and ``slice_1``.
+    ``slice 1`` and ``slice_1``, or that differ only in letter case.
     """
     base = slugify(section.file_stem)
-    name = _unique_slug(base, used)
+    name = unique_name(base, used)
     used.add(name)
     return name
 

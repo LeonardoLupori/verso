@@ -358,7 +358,7 @@ class AnnotateView(QWidget):
         for ann in self._annotations:
             if not ann.visible or not isinstance(ann, AreaAnnotation):
                 continue
-            mask = self._section_mask(ann, filename)
+            mask = ann.masks.get(ann.mask_key(filename))
             if mask is None or not mask.any():
                 continue
             disp = flip_array(mask, flip_h, flip_v)
@@ -419,14 +419,6 @@ class AnnotateView(QWidget):
                 buckets[k] = (np.concatenate((px, nx)), np.concatenate((py, ny)))
             else:
                 buckets[k] = (nx, ny)
-
-    @staticmethod
-    def _section_mask(area: AreaAnnotation, filename_lower: str) -> np.ndarray | None:
-        """The area's mask for a section (matched by filename, case-insensitive)."""
-        for key, mask in area.masks.items():
-            if os.path.basename(key).lower() == filename_lower:
-                return mask
-        return None
 
     # ------------------------------------------------------------------
     # Editing interactions
@@ -620,8 +612,7 @@ class AnnotateView(QWidget):
         if not isinstance(area, AreaAnnotation) or self._raw_image is None or self._section is None:
             return None
         shape = self._raw_image.shape[:2]
-        key = self._section.image_key
-        mask = area.masks.get(key)
+        mask = area.masks.get(area.mask_key(self._section.image_key))
         if mask is None or mask.shape != shape:
             return np.zeros(shape, dtype=bool)
         return mask
@@ -629,7 +620,7 @@ class AnnotateView(QWidget):
     def _store_area_mask(self, mask: np.ndarray) -> None:
         area = self._active_annotation()
         if isinstance(area, AreaAnnotation) and self._section is not None:
-            area.masks[self._section.image_key] = mask
+            area.masks[area.mask_key(self._section.image_key)] = mask
 
     def _stroke_to_mask_coords(self, points: list[tuple[float, float]]) -> np.ndarray:
         """Display coords → working-res mask coords (clamp, then undo flips)."""

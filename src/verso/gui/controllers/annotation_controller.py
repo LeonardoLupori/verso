@@ -31,6 +31,7 @@ from verso.engine.io.annotation_io import (
     load_annotations,
     load_points_csv,
     save_annotations,
+    unique_name,
 )
 from verso.engine.model.annotation import (
     Annotation,
@@ -435,7 +436,7 @@ class AnnotationController:
         section = self._state.current_section
         if area is None or section is None:
             return
-        image = section.image_key
+        image = area.mask_key(section.image_key)
         had = image in area.masks
         old = area.masks.get(image)
         old_copy = old.copy() if old is not None else None
@@ -522,13 +523,8 @@ class AnnotationController:
         return section.image_key if section is not None else ""
 
     def _unique_title(self, base: str, exclude: int = -1) -> str:
-        existing = {a.title for i, a in enumerate(self._annotations) if i != exclude}
-        if base not in existing:
-            return base
-        i = 2
-        while f"{base} {i}" in existing:
-            i += 1
-        return f"{base} {i}"
+        existing = (a.title for i, a in enumerate(self._annotations) if i != exclude)
+        return unique_name(base, existing, "{} {}")
 
     def _mark_dirty(self) -> None:
         self._dirty = True

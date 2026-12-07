@@ -71,14 +71,34 @@ def slugify(title: str, fallback: str = "annotation") -> str:
     return slug or fallback
 
 
-def _unique_slug(base: str, used: set[str]) -> str:
-    """Return ``base``, suffixed with ``_2``, ``_3``… if already in ``used``."""
-    if base not in used:
-        return base
-    i = 2
-    while f"{base}_{i}" in used:
-        i += 1
-    return f"{base}_{i}"
+def unique_name(base: str, used: Iterable[str], pattern: str = "{}_{}") -> str:
+    """Return ``base``, or ``base`` numbered from 2 until no name in ``used`` matches it.
+
+    Letter case is ignored: ``Cells`` and ``cells`` are one folder on Windows and macOS.
+
+    Args:
+        base: The wanted name.
+        used: Names already taken.
+        pattern: How ``base`` and the number are joined, e.g. ``"{} {}"``.
+    """
+    taken = {name.casefold() for name in used}
+    name, n = base, 1
+    while name.casefold() in taken:
+        n += 1
+        name = pattern.format(base, n)
+    return name
+
+
+def _names_by_casefold(folder: Path) -> dict[str, str]:
+    """Map the casefolded name of each entry of ``folder`` to its spelling on disk.
+
+    A name that differs from an entry only in letter case is that entry on
+    Windows and macOS; writing it under the spelling on disk gives the same
+    result on every file system. Empty when ``folder`` does not exist.
+    """
+    if not folder.exists():
+        return {}
+    return {child.name.casefold(): child.name for child in sorted(folder.iterdir())}
 
 
 # ---------------------------------------------------------------------------
@@ -204,17 +224,23 @@ def write_area_masks(folder: Path, masks: Mapping[str, np.ndarray]) -> None:
     """Write an area's per-section masks under ``folder/masks/`` and prune stale.
 
     Empty (all-``False``) masks are skipped so a fully-erased section leaves no
-    blank PNG; any previously-written mask file no longer present is removed.
+    blank PNG; any previously-written mask file no longer present is removed. A
+    file that differs from a mask's name only in letter case is that mask's file
+    and keeps its spelling; of two masks whose names differ only in letter case,
+    the first is written (the one :meth:`AreaAnnotation.mask_key` finds).
     """
     from verso.engine.preprocessing import save_mask
 
     masks_dir = folder / _MASKS_DIRNAME
+    on_disk = _names_by_casefold(masks_dir)
     used: set[str] = set()
     for image, mask in masks.items():
         arr = np.asarray(mask, dtype=bool)
         if not arr.any():
             continue
-        fname = _mask_filename(image)
+        fname = on_disk.setdefault(_mask_filename(image).casefold(), _mask_filename(image))
+        if fname in used:
+            continue
         used.add(fname)
         save_mask(arr, masks_dir / fname)  # creates masks_dir as needed
 
@@ -315,7 +341,9 @@ def save_annotations(
     """Persist the annotation set into the ``annotations/`` folder.
 
     Each annotation is written to ``annotations/<unique-slug>/`` and its
-    ``folder`` attribute set to that name. A folder that no longer matches an
+    ``folder`` attribute set to that name. Letter case is ignored: titles that
+    differ only in case get different folders, and an annotation whose folder
+    exists in another case keeps that folder. A folder that no longer matches an
     annotation (a deletion or a rename) is removed, within these limits:
 
     - A folder whose ``annotation.json`` is missing or unreadable is never
@@ -337,17 +365,17 @@ def save_annotations(
     existing = {child.name for child in root.iterdir() if child.is_dir()}
     # Folders this save must neither overwrite nor remove.
     foreign = set() if owned is None else existing - set(owned)
+    on_disk = _names_by_casefold(root)
 
-    used = set(foreign)
-    written: set[str] = set()
+    used = set(foreign)  # the foreign folders, then also the ones written
     for annotation in annotations:
-        folder_name = _unique_slug(slugify(annotation.title), used)
+        slug = unique_name(slugify(annotation.title), used)
+        folder_name = on_disk.get(slug.casefold(), slug)
         used.add(folder_name)
-        written.add(folder_name)
         _write_annotation(root / folder_name, annotation)
         annotation.folder = folder_name
 
-    for name in existing - written - foreign:
+    for name in existing - used:
         child = root / name
         if _is_readable_annotation(child):
             shutil.rmtree(child, ignore_errors=True)

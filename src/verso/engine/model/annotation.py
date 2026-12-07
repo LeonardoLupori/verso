@@ -126,6 +126,16 @@ class AreaAnnotation:
     #: saved to; None for one not yet on disk. Not persisted, not compared.
     folder: str | None = field(default=None, compare=False, repr=False)
 
+    def mask_key(self, image_key: str) -> str:
+        """The key the area holds for ``image_key``, ignoring letter case; else ``image_key``.
+
+        Every read and write of ``masks`` for a section goes through this, so
+        a mask whose file name differs from the image's in letter case is that
+        section's mask: ``area.masks.get(area.mask_key(section.image_key))``.
+        """
+        wanted = image_key.casefold()
+        return next((key for key in self.masks if key.casefold() == wanted), image_key)
+
     def metadata_to_dict(self) -> dict[str, Any]:
         """Serialise everything except the masks (which live as PNGs)."""
         return {

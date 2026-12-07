@@ -16,6 +16,7 @@ from verso.engine.io.annotation_io import (
     read_points_csv,
     save_annotations,
     slugify,
+    unique_name,
     write_points_csv,
 )
 from verso.engine.model.annotation import (
@@ -317,3 +318,89 @@ def test_save_with_owned_removes_deleted_and_renamed(tmp_path: Path):
 
     assert sorted(p.name for p in annotations_dir(tmp_path).iterdir()) == ["renamed"]
     assert keep.folder == "renamed"
+
+
+# ---------------------------------------------------------------------------
+# Names that differ only in letter case (issue #112)
+# ---------------------------------------------------------------------------
+
+
+def _folders(project_dir: Path) -> list[str]:
+    return sorted(p.name for p in annotations_dir(project_dir).iterdir())
+
+
+def test_unique_name_ignores_letter_case():
+    assert unique_name("cells", []) == "cells"
+    assert unique_name("Cells", {"cells"}) == "Cells_2"
+    assert unique_name("cells", {"Cells", "CELLS_2"}) == "cells_3"
+    assert unique_name("cells", ["Cells"], "{} {}") == "cells 2"
+
+
+@pytest.mark.parametrize("with_owned", [True, False])
+def test_case_only_rename_keeps_the_annotation(tmp_path: Path, with_owned: bool):
+    save_annotations(tmp_path, [PointSeries(title="cells", points=[AnnotationPoint(1, 2, "a")])])
+    (loaded,) = load_annotations(tmp_path)
+    loaded.title = "Cells"
+
+    for _ in range(2):  # the second save starts from what the first recorded
+        owned = {loaded.folder} if with_owned else None
+        save_annotations(tmp_path, [loaded], owned=owned)
+        # The folder keeps its spelling: it is the same folder on Windows and macOS.
+        assert _folders(tmp_path) == ["cells"]
+        assert loaded.folder == "cells"
+
+    (reloaded,) = load_annotations(tmp_path)
+    assert reloaded.title == "Cells"
+    assert len(reloaded.points) == 1
+
+
+def test_titles_differing_only_in_case_get_their_own_folders(tmp_path: Path):
+    upper = PointSeries(title="Cells", points=[AnnotationPoint(1, 2, "a")] * 2)
+    lower = PointSeries(title="cells", points=[AnnotationPoint(1, 2, "a")] * 5)
+    save_annotations(tmp_path, [upper, lower])
+
+    assert _folders(tmp_path) == ["Cells", "cells_2"]
+    assert {a.title: len(a.points) for a in load_annotations(tmp_path)} == {"Cells": 2, "cells": 5}
+
+
+def test_new_annotation_does_not_take_a_foreign_folder_of_another_case(tmp_path: Path):
+    save_annotations(tmp_path, [PointSeries(title="cells", points=[AnnotationPoint(1, 2, "a")])])
+
+    new = PointSeries(title="Cells")
+    save_annotations(tmp_path, [new], owned=set())
+
+    assert _folders(tmp_path) == ["Cells_2", "cells"]
+    assert new.folder == "Cells_2"
+    by_folder = {a.folder: a for a in load_annotations(tmp_path)}
+    assert len(by_folder["cells"].points) == 1
+
+
+def test_area_mask_saved_under_another_case_replaces_its_file(tmp_path: Path):
+    save_annotations(
+        tmp_path, [AreaAnnotation(title="a", masks={"A.tif": _mask(10, 10, (1, 2, 1, 2))})]
+    )
+    masks_dir = annotations_dir(tmp_path) / "a" / "masks"
+
+    new = _mask(10, 10, (2, 6, 2, 6))
+    save_annotations(tmp_path, [AreaAnnotation(title="a", masks={"a.tif": new})])
+
+    assert [p.name for p in masks_dir.iterdir()] == ["A.tif.png"]
+    (reloaded,) = load_annotations(tmp_path)
+    assert np.array_equal(reloaded.masks["A.tif"], new)
+
+
+def test_area_masks_differing_only_in_case_keep_the_first(tmp_path: Path):
+    first, second = _mask(10, 10, (1, 2, 1, 2)), _mask(10, 10, (2, 6, 2, 6))
+    area = AreaAnnotation(title="a", masks={"A.tif": first, "a.tif": second})
+    assert area.mask_key("A.TIF") == "A.tif"  # the mask every reader uses
+    save_annotations(tmp_path, [area])
+
+    (reloaded,) = load_annotations(tmp_path)
+    assert list(reloaded.masks) == ["A.tif"]
+    assert np.array_equal(reloaded.masks["A.tif"], first)
+
+
+def test_mask_key_is_the_image_key_when_the_area_has_no_mask_for_it():
+    area = AreaAnnotation(title="a", masks={"s001.tif": np.ones((2, 2), bool)})
+    assert area.mask_key("S001.TIF") == "s001.tif"
+    assert area.mask_key("s002.tif") == "s002.tif"

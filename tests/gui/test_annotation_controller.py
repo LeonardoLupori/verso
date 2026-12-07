@@ -159,6 +159,19 @@ def test_rename_dedupes_against_other_titles(tmp_path: Path):
     assert [a.title for a in ctrl._annotations] == ["points", "cells", "cells 2"]
 
 
+def test_titles_are_unique_whatever_the_letter_case(tmp_path: Path):
+    """Titles name folders, and ``Cells`` and ``cells`` are one folder on Windows (#112)."""
+    ctrl = _make_controller(tmp_path)
+    ctrl.new_point_series()
+    ctrl.rename_active("cells")
+    ctrl.new_point_series()
+    ctrl.rename_active("Cells")  # another annotation has it in lower case
+    assert [a.title for a in ctrl._annotations] == ["cells", "Cells 2"]
+    ctrl.set_active(0)
+    ctrl.rename_active("CELLS")  # its own title in another case: allowed
+    assert [a.title for a in ctrl._annotations] == ["CELLS", "Cells 2"]
+
+
 def _answer_delete_prompt(monkeypatch, button) -> list[str]:
     """Answer the delete confirmation with ``button``; returns the texts asked."""
     asked: list[str] = []

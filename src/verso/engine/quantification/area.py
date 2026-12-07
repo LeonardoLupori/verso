@@ -37,12 +37,7 @@ def area_scope(
     Returns:
         ``(H, W)`` bool intersected scope.
     """
-    key = section.image_key.lower()
-    mask = None
-    for name, m in area.masks.items():
-        if name.lower() == key:
-            mask = m
-            break
+    mask = area.masks.get(area.mask_key(section.image_key))
     if mask is None or not np.any(mask):
         return np.zeros(slice_scope.shape, dtype=bool)
     return slice_scope & upsample_mask(mask, slice_scope.shape)

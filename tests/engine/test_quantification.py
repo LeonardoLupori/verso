@@ -1114,6 +1114,9 @@ def test_slug_for_section_dedup():
     used: set[str] = set()
     assert slug_for_section(s1, used) == "slice"
     assert slug_for_section(s2, used) == "slice_2"  # same stem, another folder
+    # One folder on Windows and macOS, so letter case does not tell them apart.
+    s3 = Section(id="c", slice_index=3, original_path="/x/SLICE.tif", thumbnail_path="")
+    assert slug_for_section(s3, used) == "SLICE_3"
 
 
 def test_slug_for_section_names_the_scene():
