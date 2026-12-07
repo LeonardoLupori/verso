@@ -24,7 +24,12 @@ import numpy as np
 
 from verso.engine.constants import MASKS_DIRNAME
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
-from verso.engine.model.project import Project, Section, write_project_json
+from verso.engine.model.project import (
+    Project,
+    Section,
+    slice_mask_filename,
+    write_project_json,
+)
 from verso.engine.preprocessing import save_mask
 
 _log = logging.getLogger(__name__)
@@ -39,7 +44,7 @@ def slice_mask_path_for(section: Section) -> Path:
     ``masks/{file_stem}-slice-mask.png`` (see :attr:`Section.file_stem`).
     """
     masks_dir = Path(section.thumbnail_path).parent.parent / MASKS_DIRNAME
-    return masks_dir / f"{section.file_stem}-slice-mask.png"
+    return masks_dir / slice_mask_filename(section.original_path, section.scene_index)
 
 
 def reset_alignment(section: Section) -> None:

@@ -32,7 +32,7 @@ import numpy as np
 from verso.engine.constants import THUMBNAILS_DIRNAME, WORKING_SCALE
 from verso.engine.io import scene_readers
 from verso.engine.io.scene_readers import SceneInfo
-from verso.engine.model.project import image_file_stem
+from verso.engine.model.project import thumbnail_filename
 
 _log = logging.getLogger(__name__)
 
@@ -124,15 +124,6 @@ def guess_slice_indices(paths: Sequence[str | Path]) -> list[int]:
 
     chosen = -best[3]
     return [nums[chosen] for nums in per_file]
-
-
-def thumbnail_filename(path: str | Path, scene_index: int) -> str:
-    """Return the working-thumbnail filename for a source image path + scene.
-
-    ``{stem}-thumb.ome.tif``, with the stem from
-    :func:`~verso.engine.model.project.image_file_stem`.
-    """
-    return f"{image_file_stem(path, scene_index)}-thumb.ome.tif"
 
 
 def enumerate_scenes(path: str | Path) -> list[SceneInfo]:
@@ -463,7 +454,7 @@ def ensure_working_copy(
     3. Original image — loaded, downscaled, saved as OME-TIFF at canonical path.
 
     ``section.thumbnail_path`` is updated to the canonical path after any
-    successful load so the next ``Project.save()`` persists the migrated value.
+    successful load.
 
     Args:
         section: A :class:`~verso.engine.model.project.Section` instance.

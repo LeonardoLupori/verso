@@ -38,12 +38,11 @@ from verso.engine.io.image_io import (
     ensure_working_copy,
     guess_slice_indices,
     probe_channels,
-    thumbnail_filename,
 )
 from verso.engine.io.project_metadata import atlas_ref, fill_section_dimensions
 from verso.engine.io.quint_import import build_quint_project
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
-from verso.engine.model.project import ChannelSpec, Project, Section
+from verso.engine.model.project import ChannelSpec, Project, Section, thumbnail_filename
 from verso.engine.sections import ImageNameConflictError, natural_name_key, unique_new_images
 
 _log = logging.getLogger(__name__)
@@ -95,9 +94,11 @@ def project_paths(location: str | Path, name: str) -> tuple[Path, Path]:
 
     A project is a folder named after the project's slug, created inside
     ``location``; the project file ``{slug}_verso.json`` lives inside it.
+    Both are absolute, so the paths derived from them do not depend on the
+    working directory.
     """
     slug = slugify_project_name(name)
-    folder = Path(location) / slug
+    folder = Path(location).absolute() / slug
     return folder, folder / f"{slug}{PROJECT_FILE_SUFFIX}"
 
 

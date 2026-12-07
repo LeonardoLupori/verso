@@ -68,8 +68,25 @@ def test_slug_and_paths():
     assert slugify_project_name("  My brain: v2 ") == "My_brain_v2"
     assert slugify_project_name("///") == "project"
     folder, file = project_paths("/data", "My brain")
-    assert folder == Path("/data/My_brain")
-    assert file == Path("/data/My_brain/My_brain_verso.json")
+    assert folder == Path("/data").absolute() / "My_brain"
+    assert file == folder / "My_brain_verso.json"
+
+
+def test_a_project_made_in_a_relative_location_does_not_depend_on_the_working_directory(
+    tmp_path: Path, stub_atlas, monkeypatch
+):
+    image = _tiff(tmp_path / "raw" / "slice_01.tif", width=12, height=10)
+    monkeypatch.chdir(tmp_path)
+
+    project, project_file = create_project(
+        "p", "projects", [(image, 0, 1)], atlas_name="allen_mouse_25um"
+    )
+    monkeypatch.chdir(tmp_path / "raw")
+
+    thumbnail = tmp_path / "projects" / "p" / "thumbnails" / "slice_01-thumb.ome.tif"
+    assert project_file == tmp_path / "projects" / "p" / "p_verso.json"
+    assert Path(project.sections[0].thumbnail_path) == thumbnail and thumbnail.is_file()
+    assert Path(Project.load(project_file).sections[0].thumbnail_path) == thumbnail
 
 
 def test_folder_is_free(tmp_path: Path):

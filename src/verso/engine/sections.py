@@ -21,9 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from verso.engine.drafts import slice_mask_path_for
-from verso.engine.io.image_io import enumerate_scenes, thumbnail_filename
+from verso.engine.io.image_io import enumerate_scenes
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
-from verso.engine.model.project import Section, image_file_stem
+from verso.engine.model.project import Section, image_file_stem, thumbnail_filename
 
 
 def natural_name_key(path: str) -> list[object]:

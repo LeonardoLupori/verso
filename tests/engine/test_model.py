@@ -134,10 +134,113 @@ def test_full_project_leaves_no_persisted_field_at_its_default():
 
 def test_project_save_load_round_trip(tmp_path: Path):
     project = _full_project()
+    mask = tmp_path / "masks" / "slide07-scene02-slice-mask.png"
+    mask.parent.mkdir()
+    mask.touch()
+    project.use_folder(tmp_path)  # the thumbnail and the mask are those of the folder
     json_path = tmp_path / "project.json"
     project.save(json_path)
 
     assert Project.load(json_path) == project
+
+
+# ---------------------------------------------------------------------------
+# Thumbnail and slice-mask paths: those of the project's folder, never stored
+# ---------------------------------------------------------------------------
+
+
+def _project_in(folder: Path, *, with_mask: bool = True) -> Path:
+    """Save the full project in ``folder``, with its mask file; return the project file."""
+    folder.mkdir(parents=True)
+    if with_mask:
+        (folder / "masks").mkdir()
+        (folder / "masks" / "slide07-scene02-slice-mask.png").touch()
+    project = _full_project()
+    project.use_folder(folder)
+    project.save(folder / "project.json")
+    return folder / "project.json"
+
+
+def _artifact_paths(project: Project) -> list[tuple[Path, Path | None]]:
+    return [
+        (
+            Path(s.thumbnail_path),
+            Path(s.preprocessing.slice_mask_path) if s.preprocessing.slice_mask_path else None,
+        )
+        for s in project.sections
+    ]
+
+
+def test_a_loaded_project_uses_the_thumbnails_and_masks_of_its_own_folder(tmp_path: Path):
+    project = Project.load(_project_in(tmp_path / "p"))
+
+    assert (
+        _artifact_paths(project)
+        == [
+            (
+                tmp_path / "p" / "thumbnails" / "slide07-scene02-thumb.ome.tif",
+                tmp_path / "p" / "masks" / "slide07-scene02-slice-mask.png",
+            )
+        ]
+        * 2
+    )
+
+
+def test_a_moved_project_folder_keeps_its_thumbnails_and_masks(tmp_path: Path):
+    """Survey bug 11 (#78): the paths used to be stored absolute."""
+    _project_in(tmp_path / "old")
+    (tmp_path / "old").rename(tmp_path / "new")
+
+    project = Project.load(tmp_path / "new" / "project.json")
+
+    assert all(
+        thumb.parent == tmp_path / "new" / "thumbnails" and mask is not None and mask.is_file()
+        for thumb, mask in _artifact_paths(project)
+    )
+
+
+def test_a_copied_project_folder_does_not_touch_the_files_of_its_source(tmp_path: Path):
+    """The copy used to read, write and delete the source's thumbnails and masks."""
+    import shutil
+
+    from verso.engine.sections import removed_section_artifacts
+
+    _project_in(tmp_path / "source")
+    shutil.copytree(tmp_path / "source", tmp_path / "copy")
+
+    copy = Project.load(tmp_path / "copy" / "project.json")
+
+    first, second = copy.sections
+    removable = removed_section_artifacts(first, [])
+    assert removable and all(path.is_relative_to(tmp_path / "copy") for path in removable)
+    assert second.preprocessing.slice_mask_path == str(
+        tmp_path / "copy" / "masks" / "slide07-scene02-slice-mask.png"
+    )
+
+
+def test_a_section_has_a_saved_mask_exactly_when_its_file_is_in_the_folder(tmp_path: Path):
+    project = Project.load(_project_in(tmp_path / "p", with_mask=False))
+
+    assert [s.preprocessing.slice_mask_path for s in project.sections] == [None, None]
+
+
+def test_paths_stored_by_an_earlier_version_are_ignored(tmp_path: Path):
+    """Earlier files stored both paths, absolute: they may point into another project."""
+    project_file = _project_in(tmp_path / "p", with_mask=False)
+    data = json.loads(project_file.read_text(encoding="utf-8"))
+    for section in data["sections"]:
+        section["thumbnail_path"] = str(tmp_path / "other" / "thumbnails" / "x-thumb.ome.tif")
+        section["preprocessing"]["slice_mask_path"] = str(tmp_path / "other" / "masks" / "x.png")
+    project_file.write_text(json.dumps(data), encoding="utf-8")
+
+    project = Project.load(project_file)
+
+    assert (
+        _artifact_paths(project)
+        == [(tmp_path / "p" / "thumbnails" / "slide07-scene02-thumb.ome.tif", None)] * 2
+    )
+    assert "thumbnail_path" not in json.dumps(project.to_dict())
+    assert "slice_mask_path" not in json.dumps(project.to_dict())
 
 
 def test_project_file_content(tmp_path: Path):
@@ -149,14 +252,12 @@ def test_project_file_content(tmp_path: Path):
         "id": "s001",
         "slice_index": 3,
         "original_path": "/data/raw/slide07.czi",
-        "thumbnail_path": "thumbnails/slide07-scene02-thumb.ome.tif",
         "scene_index": 2,
         "resolution_original_wh": [2000, 1500],
         "resolution_thumbnail_wh": [400, 300],
         "preprocessing": {
             "flip_horizontal": True,
             "flip_vertical": True,
-            "slice_mask_path": "masks/slide07-scene02-slice-mask.png",
         },
         "alignment": {
             "status": "complete",
@@ -239,16 +340,14 @@ def test_missing_optional_keys_load_as_the_declared_defaults():
             "name": "minimal",
             "atlas": {"name": "allen_mouse_25um"},
             "channels": [{"name": "DAPI"}],
-            "sections": [
-                {"id": "s001", "slice_index": 1, "original_path": "a.tif", "thumbnail_path": "t"}
-            ],
+            "sections": [{"id": "s001", "slice_index": 1, "original_path": "a.tif"}],
         }
     )
     assert loaded == Project(
         name="minimal",
         atlas=AtlasRef(name="allen_mouse_25um"),
         channels=[ChannelSpec(name="DAPI")],
-        sections=[Section(id="s001", slice_index=1, original_path="a.tif", thumbnail_path="t")],
+        sections=[Section(id="s001", slice_index=1, original_path="a.tif", thumbnail_path="")],
     )
     # ... and those defaults are:
     section = loaded.sections[0]
@@ -265,7 +364,7 @@ def test_a_file_with_the_removed_dialog_prefs_key_still_loads():
 
     project = Project.from_dict(data)
 
-    assert project == _full_project()
+    assert project.to_dict() == _full_project().to_dict()
     assert "dialog_prefs" not in project.to_dict()
 
 

@@ -26,9 +26,9 @@ from verso.engine.io.image_io import (
     probe_channels,
     resize_by_scale,
     resize_to_max_side,
-    thumbnail_filename,
     to_multichannel,
 )
+from verso.engine.model.project import thumbnail_filename
 
 
 def _write_tiff(path: Path, height: int, width: int) -> Path:
