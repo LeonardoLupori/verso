@@ -17,9 +17,11 @@ from PyQt6.QtWidgets import QMessageBox
 
 from fakes import CORONAL_25UM, fake_atlas, make_section
 from verso.engine import deepslice
+from verso.engine.auto_points import DroppedPoints
 from verso.engine.elastix import AutoCPResult, RegistrationInfo
 from verso.engine.io import image_io
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
+from verso.engine.model.elastix import ElastixParams
 from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
 from verso.gui import menus
 from verso.gui import utils as gui_utils
@@ -259,6 +261,104 @@ def test_a_section_left_without_any_point_is_not_a_draft(monkeypatch):
 # ----------------------------------------------------------------------
 # Automatic control points: the Warp view's button
 # ----------------------------------------------------------------------
+
+
+def test_a_section_that_loses_its_last_points_is_a_draft(monkeypatch):
+    """Its automatic points are gone from memory but still on disk until saved."""
+    s1 = _section("s1", 1, cps=[copy.deepcopy(_OLD_AUTO)])
+    saved_warp = copy.deepcopy(s1.warp)
+    h = _Harness(monkeypatch, s1)
+    h.controller._auto_cp_job = h.finished_job({"s1": _found([])})
+
+    h.controller._on_batch_auto_cp_done(1, [])
+
+    assert s1.warp.control_points == []
+    assert h.state.is_dirty("s1", "warp")
+    assert h.state.get_baseline("s1", "warp") == saved_warp
+
+
+def test_the_status_says_what_the_registration_left_out(monkeypatch):
+    s1, s2 = _section("s1", 1), _section("s2", 2)
+    h = _Harness(monkeypatch, s1, s2)
+    near_manual = RegistrationInfo(dropped=DroppedPoints(same_crossing=1, excluded=2, fold=1))
+    template_only = RegistrationInfo(fell_back=True, dropped=DroppedPoints(too_far=1))
+    h.controller._auto_cp_job = h.finished_job(
+        {
+            "s1": AutoCPResult(_NEW_AUTO, near_manual),
+            "s2": AutoCPResult([], template_only),
+            "removed-meanwhile": AutoCPResult([], RegistrationInfo(skipped="empty tissue mask")),
+        }
+    )
+
+    h.controller._on_batch_auto_cp_done(2, [])
+
+    assert h.statuses == [
+        "Generated 2 control points across 2 sections (2 skipped near manual points, "
+        "1 removed to avoid folds, 1 dropped as implausible, "
+        "1 section(s) registered to the template only)"
+    ]
+
+
+def test_a_section_that_was_not_registered_keeps_its_points(monkeypatch):
+    """An empty tissue mask must not wipe the automatic points the section has."""
+    s1 = _section("s1", 1, cps=[_MANUAL, _OLD_AUTO])
+    saved_warp = copy.deepcopy(s1.warp)
+    h = _Harness(monkeypatch, s1)
+    not_registered = {"s1": AutoCPResult([], RegistrationInfo(skipped="empty tissue mask"))}
+    expected_note = "(1 section(s) not registered: empty tissue mask)"
+
+    h.controller._auto_cp_job = h.finished_job(not_registered)
+    h.controller._on_single_auto_cp_done(1, [])
+    h.controller._auto_cp_job = h.finished_job(not_registered)
+    h.controller._on_batch_auto_cp_done(1, [])
+
+    assert h.warp_view.applied == []
+    assert s1.warp == saved_warp and not h.state.any_dirty()
+    assert h.statuses == [
+        f"Generated 0 control points {expected_note}",
+        f"Generated 0 control points across 1 sections {expected_note}",
+    ]
+
+
+def test_the_run_hands_its_sections_settings_and_unsaved_masks_to_the_worker(monkeypatch):
+    s1 = _section("s1", 1)
+    h = _Harness(monkeypatch, s1)
+    h.state._project.channels = [ChannelSpec("DAPI"), ChannelSpec("GFP")]
+    h.state._project.elastix_params = ElastixParams(similarity="labels")
+    workers: list[SimpleNamespace] = []
+
+    def auto_cp_worker(elastix_worker, sections, atlas, working_scale, params, **kwargs):
+        workers.append(SimpleNamespace(sections=sections, atlas=atlas, params=params, **kwargs))
+
+    monkeypatch.setattr(job_controller, "AutoCPWorker", auto_cp_worker)
+    monkeypatch.setattr(
+        job_controller,
+        "BackgroundJob",
+        lambda *_args, **_kw: SimpleNamespace(start=lambda *_callbacks: None),
+    )
+    masks = {"s1": np.ones((80, 100), dtype=bool)}
+
+    h.controller._run_auto_cp([s1], "Generating…", lambda *_: None, masks=masks)
+
+    (worker,) = workers
+    assert worker.sections == [s1] and worker.atlas is h.state.atlas
+    assert worker.params == ElastixParams(similarity="labels")
+    assert worker.channel_names == ["DAPI", "GFP"]
+    assert worker.masks is masks
+
+
+def test_a_batch_that_changes_nothing_leaves_no_draft(monkeypatch):
+    s1 = _section("s1", 1, cps=[_MANUAL, _OLD_AUTO])
+    s2 = _section("s2", 2, cps=[_MANUAL])
+    h = _Harness(monkeypatch, s1, s2)
+    h.controller._auto_cp_job = h.finished_job(
+        {"s1": _found([copy.deepcopy(_OLD_AUTO)]), "s2": _found([])}
+    )
+
+    h.controller._on_batch_auto_cp_done(2, [])
+
+    assert not h.state.any_dirty()
+    assert h.state.get_baseline("s1", "warp") is None
 
 
 def test_single_section_points_go_to_the_warp_view(monkeypatch):

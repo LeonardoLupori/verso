@@ -3,8 +3,9 @@
 Discard all reloads the project from disk (new project and section objects), so
 anything a batch action changes is read after the Save/Discard prompt, from the
 current project. Save can turn edited sections into saved alignments, so the
-batch automatic control points also list their sections only afterwards; the
-single-section button stops instead when Discard replaced its section.
+batch automatic control points also list their sections only afterwards. The
+single-section button never asks: it registers with the unsaved control points
+and slice mask, and refuses a section whose alignment has unsaved edits.
 
 The save prompt itself is answered by a stand-in here (the real one is covered
 on a real window in ``test_save_policy.py``). Answering No to an action's own
@@ -14,12 +15,13 @@ question, or Cancel at the save prompt, must leave everything as it was.
 import copy
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PyQt6.QtWidgets import QMessageBox
 
 from fakes import CORONAL_25UM, fake_atlas, make_section
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import Alignment, AtlasRef, Project, Section
+from verso.engine.model.project import AtlasRef, Project, Section
 from verso.gui.controllers import job_controller
 from verso.gui.controllers.job_controller import JobController
 
@@ -73,8 +75,11 @@ def _controller(
         current_section=current_section,
         notify_sections_changed=lambda: None,
         show_status=lambda _message: None,
+        # Unsaved draft payloads by (section id, step), e.g. an edited slice mask.
+        working={},
     )
-    messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, writes=0)
+    state.get_working = lambda section_id, step: state.working.get((section_id, step))
+    messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, writes=0, masks=[])
 
     class _Box:
         StandardButton = QMessageBox.StandardButton
@@ -111,7 +116,12 @@ def _controller(
     )
     controller = JobController(window)
     runs: list[list[Section]] = []
-    monkeypatch.setattr(controller, "_run_auto_cp", lambda sections, *_: runs.append(sections))
+
+    def run_auto_cp(sections, *_args, masks=None):
+        runs.append(sections)
+        messages.masks.append(masks)
+
+    monkeypatch.setattr(controller, "_run_auto_cp", run_auto_cp)
     return controller, messages, runs
 
 
@@ -226,34 +236,40 @@ def test_single_section_runs_on_the_current_section(monkeypatch):
     assert len(runs) == 1 and runs[0][0] is saved
 
 
-def test_single_section_stops_when_discard_reloads_the_section(monkeypatch):
-    old = _section("s1", saved=True)
-    reloaded = _project(_section("s1", saved=True))
-    controller, messages, runs = _controller(
-        monkeypatch, _project(old), current_section=old, on_prompt=_discard_to(reloaded)
-    )
+def test_single_section_uses_unsaved_edits_without_asking_to_save(monkeypatch):
+    """The run gets the section itself (its live control points) and the unsaved mask."""
+    saved = _section("s1", saved=True)
+    controller, messages, runs = _controller(monkeypatch, _project(saved), current_section=saved)
+    unsaved_mask = np.ones((4, 6), dtype=bool)
+    controller._state.working = {("s1", "prep"): unsaved_mask}
+
+    controller.auto_generate_warp_cps()
+
+    assert len(runs) == 1 and runs[0][0] is saved
+    assert list(messages.masks[0]) == ["s1"] and messages.masks[0]["s1"] is unsaved_mask
+    assert messages.save_prompts == 0
+
+
+def test_single_section_passes_no_mask_when_the_saved_one_is_current(monkeypatch):
+    saved = _section("s1", saved=True)
+    controller, messages, _runs = _controller(monkeypatch, _project(saved), current_section=saved)
+
+    controller.auto_generate_warp_cps()
+
+    assert messages.masks == [None]
+
+
+def test_single_section_refuses_unsaved_alignment_edits(monkeypatch):
+    """Registration runs on the saved plane, which is not what the user is looking at."""
+    edited = _section("s1", saved=True)
+    controller, messages, runs = _controller(monkeypatch, _project(edited), current_section=edited)
+    edited.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
 
     controller.auto_generate_warp_cps()
 
     assert runs == []
-    assert messages.infos == []  # stops silently: the user is now in Overview
-
-
-def test_single_section_runs_on_an_alignment_saved_at_the_prompt(monkeypatch):
-    proposal = _section("s1", saved=False)
-
-    def save(state):
-        # Save all commits the alignment in place: same section object.
-        state.current_section.alignment = Alignment.from_plane(list(_PLANE))
-
-    controller, messages, runs = _controller(
-        monkeypatch, _project(proposal), current_section=proposal, on_prompt=save
-    )
-
-    controller.auto_generate_warp_cps()
-
-    assert len(runs) == 1 and runs[0][0] is proposal
-    assert messages.infos == []
+    assert messages.infos == ["Unsaved alignment"]
+    assert messages.save_prompts == 0
 
 
 def test_single_section_refuses_a_proposal(monkeypatch):
@@ -279,7 +295,6 @@ _ACTIONS = [
     "clear_all_auto_cps",
     "batch_autodetect_masks",
     "batch_auto_generate_warps",
-    "auto_generate_warp_cps",
 ]
 
 
@@ -317,7 +332,7 @@ def test_cancel_at_the_save_prompt_changes_nothing(monkeypatch, tmp_path, action
     assert result.messages.writes == 0
 
 
-@pytest.mark.parametrize("action", [a for a in _ACTIONS if a != "auto_generate_warp_cps"])
+@pytest.mark.parametrize("action", _ACTIONS)
 def test_no_at_the_question_changes_nothing(monkeypatch, tmp_path, action):
     result = _backed_out_of(monkeypatch, tmp_path, action, answer=QMessageBox.StandardButton.No)
 
