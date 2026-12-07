@@ -33,6 +33,7 @@ def fake_atlas(
     hemispheres: np.ndarray | None = None,
     color_dict: dict[int, tuple[int, int, int]] | None = None,
     structures: dict[int, dict[str, Any]] | None = None,
+    resolution_um: float | None = None,
 ) -> AtlasVolume:
     """Return an :class:`AtlasVolume` backed by the given arrays.
 
@@ -47,6 +48,7 @@ def fake_atlas(
         color_dict: Region id to RGB.
         structures: BrainGlobe-style structure table (``acronym``, ``name``,
             ``structure_id_path``), exposed as ``atlas._bg.structures``.
+        resolution_um: Voxel size in µm.
     """
     atlas = object.__new__(AtlasVolume)
     atlas._annotation = (
@@ -64,6 +66,8 @@ def fake_atlas(
         atlas._color_dict = color_dict
     if structures is not None:
         atlas._bg = SimpleNamespace(structures=structures)
+    if resolution_um is not None:
+        atlas.resolution_um = resolution_um
     return atlas
 
 
