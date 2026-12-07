@@ -186,7 +186,8 @@ Size: 1 new module, ~8 files, about +450 / −200 lines including tests.
    (**Change rules…** / **Show sections** selects the rows in the Overview /
    **Cancel**). Menu entry Export ▸ Export rules…. Saving the rules goes
    through the usual Save/Discard prompt when there are unsaved edits, so it
-   does not add another path for bug 9 of the survey.
+   does not add another path for bug 9 of the survey. *(Later: bug 9 is fixed
+   and the prompt is removed; saving the rules writes only saved steps.)*
 2. Summary line in the Quantify, Images and Stack dialogs (only the rules
    that apply); remove Quantify's "If a step is missing" box. The export
    controller drops its two loops and handles `ExportStopped` in one place.
@@ -268,7 +269,8 @@ If a step is missing: no saved alignment → stop · no control points → align
 ## Out of scope, recorded
 
 - **Unsaved edits reach the disk on any project write** (survey bug 9). Not
-  fixed here; Phase C only avoids adding another path for it.
+  fixed here; Phase C only avoids adding another path for it. *(Fixed later
+  with `SavedSteps`, issue #77.)*
 
 ## Implementation notes
 

@@ -163,7 +163,7 @@ wipe and writes it (the per-view **Reset**). Prep's only draft is the
 slice mask, held in the draft store until it is saved. Edits survive
 slice/view navigation. Close,
 open-other-project, import, batch, and export all route through
-`MainWindow._confirm_discard_active_draft()` which offers
+`MainWindow.confirm_discard_active_draft()` which offers
 **Save / Discard / Cancel** across every dirty section.
 
 `Ctrl+S` (File → **Save all**) is global, not view-scoped. It calls the
@@ -190,7 +190,7 @@ checkable pill buttons. Right-aligned: the current project name.
 ## Menu bar
 
 - **File** — New / Open / Import (QuickNII, VisuAlign) / Import settings /
-  Save / Save As / Export (XML, QuickNII JSON, VisuAlign JSON) / Quit.
+  Save all / Save project as… / Export (XML, QuickNII JSON, VisuAlign JSON) / Quit.
 - **Image** — Channels… (opens the global Channel settings dialog:
   per-channel visibility, name, color, and brightness; all project-wide,
   not per-section).
@@ -208,8 +208,8 @@ checkable pill buttons. Right-aligned: the current project name.
     (saved alignment, warp control points, slice mask), *stop the export* or
     its fallback (*skip*, *alignment only*, *whole image*), with a description
     and the exports it applies to — all text from `RULES` in
-    `engine/export_rules.py`. Saving goes through the Save/Discard prompt when
-    there are unsaved edits, then writes `project.json`.
+    `engine/export_rules.py`. Saving writes `project.json` at once, without a
+    Save/Discard prompt: unsaved edits stay out of the file.
   - The Quantify, Images and Aligned-stack dialogs show the rules that apply to
     them on one line (`RulesSummary`) with **Change…**.
   - When the rules stop an export, a prompt gives the counts per reason (full
@@ -220,9 +220,10 @@ checkable pill buttons. Right-aligned: the current project name.
   tracker link, and credits for QuickNII/VisuAlign/DeepSlice/Elastix/
   BrainGlobe/Allen Atlas API).
 
-All "Clear all …" entries prompt for confirmation and route through
-`MainWindow._after_batch_clear` (resyncs the current view, refreshes the
-overview, writes `project.json`).
+All "Clear all …" entries prompt for confirmation and are handled by
+`JobController` (`clear_all_alignments`, `clear_all_slice_masks`,
+`clear_all_manual_cps` / `clear_all_auto_cps`): each records the result as
+saved, writes `project.json` and refreshes the views.
 
 **Background jobs** (DeepSlice, batch masks, automatic control points,
 quantification, project creation) run behind a modal progress dialog
@@ -243,9 +244,9 @@ Overview (hub) ──→ Prep / Align / Warp (canvas views)
 ```
 
 The filmstrip (or **← / →** keys at the main window) walks through
-sections without leaving the canvas. Switching slice or view discards the
-active view's unsaved draft; destructive transitions (close, open another
-project, import, batch, export) prompt **Save / Discard / Cancel**.
+sections without leaving the canvas. Unsaved drafts survive switching slice
+or view; destructive transitions (close, open another project, import, batch,
+export) prompt **Save / Discard / Cancel**.
 
 ## pyqtgraph canvas setup
 

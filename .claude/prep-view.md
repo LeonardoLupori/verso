@@ -82,8 +82,8 @@ Lives in `widgets/properties/prep_page.py`. Sub-panels (each its own
 2. **`MaskBox`** (`mask.py`) — slice-mask visibility, opacity, color,
    negative, draw-mode selector, brush size, erode / expand, autodetect,
    clear.
-3. **`SaveBarBox`** (`save_bar.py`) — *Clear* / *Save* buttons, pinned to
-   the bottom of the page (outside the scroll area).
+3. **`SaveBarBox`** (`save_bar.py`) — *Save* / *Clear edits* / *Reset*
+   buttons, pinned to the bottom of the page (outside the scroll area).
 
 Each sub-panel is a public attribute (`page.flip`, `page.mask`,
 `page.save_bar`) so `MainWindow` wires signals to them directly — there is
@@ -91,8 +91,7 @@ no signal re-export on `PropertiesPanel`.
 
 > **Not in the panel**: per-channel brightness sliders. Channel
 > brightness is project-wide and edited through the floating
-> `dialogs/brightness.py` dialog (opened from Image → Adjust
-> channels/brightness).
+> `dialogs/brightness.py` dialog (opened from Image → Channels…).
 
 ---
 
@@ -134,7 +133,7 @@ are:
 | `clear()` | Delete the slice-mask PNG from disk, set `slice_mask_path` to `None`, drop in-memory buffers (the per-view **Reset**). The flips and the alignment are kept. |
 | `revert()` | Drop the unsaved mask and reload the saved mask from disk (the per-view **Clear edits**). The flips are kept. |
 | `is_dirty()` | True iff any draft change is pending. Drives `SaveBarBox.set_dirty`. |
-| `has_persisted_state()` | True iff there's anything saved on disk to clear. Drives `SaveBarBox.set_clear_enabled`. |
+| `has_persisted_state()` | True iff there's anything saved on disk to clear. Drives `SaveBarBox.set_reset_enabled`. |
 
 A flip is not part of this flow. `MainWindow._on_flip_changed` asks for
 confirmation when the flip would delete a saved alignment, control points
@@ -174,8 +173,8 @@ A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
   The SaveBar button is scoped to the current slice/view. `Ctrl+S` is
   global instead — it saves the active view plus every other dirty
   section/step (see below).
-- On **Clear**: delete PNGs, reset preprocessing, then `project.json` is
-  written.
+- On **Reset**: delete the mask PNG, set `slice_mask_path` to `None`, then
+  `project.json` is written. The flips are kept.
 - Slice masks live at `<project>/masks/<stem>-slice-mask.png`.
 
 ---

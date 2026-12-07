@@ -478,8 +478,9 @@ position rather than being merged.
   written as it is in memory.
 - Mask PNGs are written only on `PrepView.save()` (or deleted on
   `PrepView.clear()` / batch wipe).
-- Control points, anchorings, statuses live entirely in `Section` and
-  are persisted only when `Project.save(path)` runs.
+- Control points, anchorings, statuses live entirely in `Section`. The GUI
+  persists them through `ProjectController.write_project` (the saved steps
+  above); a script persists them with `Project.save(path)`.
 
 See [ui-design.md](ui-design.md) for the SaveBar / Clear / discard flow
 and the confirmation prompts on destructive transitions.
