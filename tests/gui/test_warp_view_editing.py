@@ -266,6 +266,38 @@ def test_automatic_points_replace_the_automatic_ones_and_keep_the_manual(warp):
     assert not state.is_dirty("s0", "warp")
 
 
+def test_dragging_an_automatic_point_makes_it_manual(warp):
+    """The user's correction is kept by the next automatic run; undo takes it back."""
+    view, _state, section = warp
+    view.apply_auto_control_points(
+        [ControlPoint(30, 20, 30, 20, auto=True), ControlPoint(70, 60, 70, 60, auto=True)]
+    )
+
+    changes = _changes(view)
+
+    _drag(view, (30.0, 20.0), (40.0, 25.0))
+
+    assert [cp.auto for cp in section.warp.control_points] == [False, True]
+    assert len(changes) == 1  # the Batch menu's "clear manual / automatic" entries follow
+    view.apply_auto_control_points([ControlPoint(80, 10, 79, 12, auto=True)])
+    assert _cps(section) == [(30, 20, 40.0, 25.0), (80, 10, 79, 12)]
+
+    view.undo()  # the automatic run
+    view.undo()  # the drag
+    assert [cp.auto for cp in section.warp.control_points] == [True, True]
+
+
+def test_hovering_or_missing_a_point_leaves_automatic_points_automatic(warp):
+    view, _state, section = warp
+    view.apply_auto_control_points([ControlPoint(30, 20, 30, 20, auto=True)])
+
+    view._panel.mouse_position_changed.emit(30.0, 20.0)  # hover
+    view._panel.canvas_clicked.emit(30.0, 20.0)  # a click on it, without a drag
+    _drag(view, (80.0, 70.0), (60.0, 50.0))  # a drag that starts on no point
+
+    assert [cp.auto for cp in section.warp.control_points] == [True]
+
+
 # ---------------------------------------------------------------------------
 # Save / Clear edits / Reset
 # ---------------------------------------------------------------------------

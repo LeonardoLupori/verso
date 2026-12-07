@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QDialog, QMessageBox
 
-from verso.engine.elastix import ElastixWorker
+from verso.engine.elastix import AutoCPResult, ElastixWorker
 from verso.engine.model.alignment import AlignmentStatus
 from verso.engine.model.elastix import ElastixParams
 from verso.gui.jobs import AutoCPWorker, BackgroundJob, BatchMaskWorker, DeepSliceWorker
@@ -32,7 +32,27 @@ from verso.gui.utils import warn_errors, warn_if_missing_dimensions
 _log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from verso.gui.main_window import MainWindow
+
+
+def _auto_cp_notes(results: list[AutoCPResult]) -> str:
+    """What the automatic registration left out, for the status bar ("" if nothing)."""
+    dropped = [r.info.dropped for r in results]
+    # A point the user dragged (``same_crossing``) is still there, so it is not counted.
+    counts = {
+        "skipped near manual points": sum(d.excluded for d in dropped),
+        "removed to avoid folds": sum(d.fold for d in dropped),
+        "dropped as implausible": sum(d.left_image + d.too_far for d in dropped),
+        "section(s) registered to the template only": sum(r.info.fell_back for r in results),
+    }
+    for reason in sorted({r.info.skipped for r in results if r.info.skipped}):
+        counts[f"section(s) not registered: {reason}"] = sum(
+            r.info.skipped == reason for r in results
+        )
+    notes = [f"{n} {what}" for what, n in counts.items() if n]
+    return f" ({', '.join(notes)})" if notes else ""
 
 
 class JobController:
@@ -404,15 +424,6 @@ class JobController:
         section = self._state.current_section
         if section is None:
             return
-        # Registration reads the section's mask + manual points from disk and
-        # only uses the saved alignment, so unsaved edits are saved or discarded
-        # first.
-        if not self._window.confirm_discard_active_draft():
-            return
-        # Discard reloads the project (new section objects) and switches to
-        # Overview, so there is no Warp editing session left to put the points into.
-        if self._state.current_section is not section:
-            return
         if not section.alignment.is_registered:
             QMessageBox.information(
                 self._window,
@@ -421,7 +432,24 @@ class JobController:
                 "control points are only generated on a saved alignment.",
             )
             return
-        self._run_auto_cp([section], "Generating control points…", self._on_single_auto_cp_done)
+        # Registration runs on the saved plane. Everything else it uses the way
+        # the user sees it now, saved or not: the control points (the section's
+        # live list) and the slice mask.
+        if section.alignment.has_unsaved_plane_edits:
+            QMessageBox.information(
+                self._window,
+                "Unsaved alignment",
+                "This section's alignment has unsaved edits. Save or clear them in "
+                "the Align view, then run again.",
+            )
+            return
+        unsaved_mask = self._state.get_working(section.id, "prep")
+        self._run_auto_cp(
+            [section],
+            "Generating control points…",
+            self._on_single_auto_cp_done,
+            masks=None if unsaved_mask is None else {section.id: unsaved_mask},
+        )
 
     def batch_auto_generate_warps(self) -> None:
         """Generate control points for every section with a saved alignment (Batch menu)."""
@@ -475,7 +503,13 @@ class JobController:
         QMessageBox.information(self._window, "Atlas not supported", reason)
         return False
 
-    def _run_auto_cp(self, sections: list, message: str, on_done) -> None:
+    def _run_auto_cp(
+        self,
+        sections: list,
+        message: str,
+        on_done,
+        masks: dict[str, np.ndarray] | None = None,
+    ) -> None:
         project = self._state.project
         atlas = self._state.atlas
         if project is None or atlas is None:
@@ -489,6 +523,7 @@ class JobController:
                 project.working_scale,
                 self._resolve_elastix_params(),
                 channel_names=[c.name for c in project.channels],
+                masks=masks,
             ),
             title="Automatic control points",
             message=message,
@@ -500,17 +535,20 @@ class JobController:
     def _on_single_auto_cp_done(self, completed: int, errors: list[str]) -> None:
         worker = self._auto_cp_job.worker if self._auto_cp_job is not None else None
         section = self._state.current_section
-        n = 0
+        result = None
         if worker is not None and section is not None:
             result = worker.results.get(section.id)
-            if result is not None:
-                cps = result.control_points
-                n = len(cps)
+        n, notes = 0, ""
+        if result is not None:
+            notes = _auto_cp_notes([result])
+            # A section that was not registered keeps the points it has.
+            if not result.info.skipped:
+                n = len(result.control_points)
                 # Deliver the result into the active Warp view's editing session
                 # (undo stack + dirty draft): the one place this controller drives
                 # a view directly, since it's a per-section edit, not a refresh.
-                self._window._warp.apply_auto_control_points(cps)
-        self._state.show_status(f"Generated {n} control points")
+                self._window._warp.apply_auto_control_points(result.control_points)
+        self._state.show_status(f"Generated {n} control points{notes}")
         warn_errors(
             self._window,
             "Some sections failed",
@@ -524,29 +562,31 @@ class JobController:
         worker = self._auto_cp_job.worker if self._auto_cp_job is not None else None
         project = self._state.project
         total = 0
+        applied = []
         if worker is not None and project is not None:
             by_id = {s.id: s for s in project.sections}
             for sid, result in worker.results.items():
                 section = by_id.get(sid)
                 if section is None:
                     continue
+                applied.append(result)
+                if result.info.skipped:
+                    continue  # not registered: the section keeps the points it has
                 cps = result.control_points
-                # Snapshot the last-saved warp before mutating so "Clear edits" /
-                # "Discard all" can revert to the genuine baseline - this should work
-                # as with the DeepSlice/batch worflows
-                self._state.set_baseline(sid, "warp", copy.deepcopy(section.warp))
+                saved = copy.deepcopy(section.warp)
                 manual = [cpy for cpy in section.warp.control_points if not cpy.auto]
                 section.warp.control_points = manual + list(cps)
                 total += len(cps)
-                # Batch-generated control points are unsaved edits: flag each
-                # section dirty again - same behaviour as batch wflows
-                if section.warp.control_points:
+                # Changed control points are unsaved edits, as in the other batch
+                # workflows: keep the last-saved warp so "Clear edits" / "Discard
+                # all" can go back to it, and flag the section dirty.
+                if section.warp.control_points != saved.control_points:
+                    self._state.set_baseline(sid, "warp", saved)
                     self._state.mark_dirty(sid, "warp")
-                else:
-                    # No points at all: not a draft — drop the baseline we stashed.
-                    self._state.pop_baseline(sid, "warp")
         self._state.notify_sections_changed()
-        self._state.show_status(f"Generated {total} control points across {completed} sections")
+        self._state.show_status(
+            f"Generated {total} control points across {completed} sections{_auto_cp_notes(applied)}"
+        )
         warn_errors(
             self._window,
             "Some sections failed",

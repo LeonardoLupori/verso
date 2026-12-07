@@ -378,6 +378,9 @@ class WarpView(BaseCanvasView):
             self._push_undo()
             cp = section.warp.control_points[self._cp_dragging]
             self._cp_drag_start_dst = (cp.dst_x, cp.dst_y)
+            # A point the user moved is theirs: the next automatic run keeps it
+            # and registers toward it. Undoing the drag makes it automatic again.
+            cp.auto = False
             # Sample the outline cheaper while re-warping every frame; drag_ended
             # restores full resolution.
             self._panel.set_overlay_fast(True)
@@ -403,6 +406,7 @@ class WarpView(BaseCanvasView):
         self._cp_drag_start_dst = None
         self._panel.update_overlay()
         self._set_dirty(True)
+        self.cp_changed.emit()  # the point may have turned manual
 
     def _delete_hovered_cp(self) -> None:
         section = self._panel.section
