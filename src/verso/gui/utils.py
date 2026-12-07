@@ -87,6 +87,17 @@ def warn_errors(parent: QWidget, title: str, errors: list[str], lead: str) -> No
     QMessageBox.warning(parent, title, f"{lead}\n\n{preview}{suffix}")
 
 
+def warn_images_not_added(parent: QWidget, error: Exception) -> None:
+    """Say that a pick of images was refused as a whole, and why.
+
+    ``error`` is the engine's :class:`~verso.engine.sections.ImageNameConflictError`:
+    its text lists the conflicting files and how to resolve them.
+    """
+    QMessageBox.warning(
+        parent, "No images were added", f"None of the selected images were added.\n\n{error}"
+    )
+
+
 def warn_if_missing_dimensions(parent: QWidget, sections: list) -> bool:
     """Guard atlas-registration ops against sections with no image dimensions.
 

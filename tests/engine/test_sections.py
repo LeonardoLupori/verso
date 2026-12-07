@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from fakes import make_section
 from verso.engine.io.scene_readers import SceneInfo
 from verso.engine.model.project import Section
 from verso.engine.sections import (
+    ImageNameConflictError,
+    NameConflict,
     make_added_sections,
     natural_name_key,
     next_section_ids,
     removed_section_artifacts,
+    unique_new_images,
 )
 
 
@@ -92,20 +97,98 @@ def test_make_added_sections_skips_duplicate_original(tmp_path):
     assert skipped == ["a/img_01.tif"]
 
 
-def test_make_added_sections_skips_stem_collision(tmp_path):
-    # Same stem in a different folder maps to the same thumbnail filename.
+def test_make_added_sections_adds_nothing_when_a_name_is_taken_in_the_project(tmp_path):
+    """One clash refuses the whole pick, so a series is never added with a gap."""
     thumbs = tmp_path / "thumbnails"
     existing = [_section("s001", 1, "a/img_01.tif", thumbs)]
-    new, skipped = make_added_sections(existing, ["b/img_01.tif"], thumbs)
-    assert new == []
-    assert skipped == ["b/img_01.tif"]
+
+    with pytest.raises(ImageNameConflictError) as exc:
+        make_added_sections(existing, ["b/img_02.tif", "b/img_01.png"], thumbs)
+
+    assert exc.value.conflicts == [NameConflict("b/img_01.png", "a/img_01.tif", other_added=True)]
 
 
-def test_make_added_sections_skips_intra_batch_stem_collision(tmp_path):
+def test_make_added_sections_adds_nothing_when_two_new_images_share_a_name(tmp_path):
     thumbs = tmp_path / "thumbnails"
-    new, skipped = make_added_sections([], ["a/img_01.tif", "b/img_01.tif"], thumbs)
-    assert [s.original_path for s in new] == ["a/img_01.tif"]
-    assert skipped == ["b/img_01.tif"]
+
+    with pytest.raises(ImageNameConflictError) as exc:
+        make_added_sections([], ["a/img_01.tif", "b/img_01.tif"], thumbs)
+
+    assert exc.value.conflicts == [NameConflict("b/img_01.tif", "a/img_01.tif", other_added=False)]
+
+
+# ---------------------------------------------------------------------------
+# unique_new_images: the rule for which images a project accepts
+# ---------------------------------------------------------------------------
+
+
+def test_unique_new_images_keeps_the_order_and_leaves_out_duplicates():
+    """The same file again is a duplicate, however its path is spelled; not a conflict."""
+    unique, duplicates = unique_new_images(
+        [("b/img_03.tif", 0), ("a/./img_01.tif", 0), ("b/img_02.tif", 0), ("b/img_03.tif", 0)],
+        existing=[("a/img_01.tif", 0)],
+    )
+
+    assert unique == [("b/img_03.tif", 0), ("b/img_02.tif", 0)]
+    assert duplicates == ["a/./img_01.tif", "b/img_03.tif"]
+
+
+def test_unique_new_images_reports_every_conflict_ignoring_case_and_extension():
+    with pytest.raises(ImageNameConflictError) as exc:
+        unique_new_images(
+            [("b/Slice_01.tif", 0), ("b/slice_02.tif", 0), ("c/slice_02.png", 0)],
+            existing=[("a/slice_01.tif", 0)],
+        )
+
+    assert exc.value.conflicts == [
+        NameConflict("b/Slice_01.tif", "a/slice_01.tif", other_added=True),
+        NameConflict("c/slice_02.png", "b/slice_02.tif", other_added=False),
+    ]
+
+
+def test_unique_new_images_reports_a_container_once_not_once_per_scene():
+    existing = [("a/slide.czi", scene) for scene in range(3)]
+    new = [("b/slide.czi", scene) for scene in range(5)]
+
+    with pytest.raises(ImageNameConflictError) as exc:
+        unique_new_images(new, existing)
+
+    assert exc.value.conflicts == [NameConflict("b/slide.czi", "a/slide.czi", other_added=True)]
+
+
+def test_unique_new_images_sees_a_file_named_like_a_scene_of_a_container():
+    """Scene 1 of ``slide.czi`` and ``slide-scene01.tif`` get the same file names."""
+    with pytest.raises(ImageNameConflictError) as exc:
+        unique_new_images([("b/slide-scene01.tif", 0)], existing=[("a/slide.czi", 1)])
+
+    assert exc.value.conflicts == [
+        NameConflict("b/slide-scene01.tif", "a/slide.czi", other_added=True)
+    ]
+
+
+def test_the_conflict_message_names_both_files_as_plain_paths_and_says_what_to_do():
+    error = ImageNameConflictError(
+        [NameConflict(r"D:\data\brain2\slice_012.tif", r"D:\data\brain1\slice_012.tif", True)]
+    )
+
+    text = str(error)
+    assert text.startswith("1 image has the same name as another image:")
+    assert (
+        "D:\\data\\brain2\\slice_012.tif\n"
+        "    same name as D:\\data\\brain1\\slice_012.tif (already added)"
+    ) in text
+    assert text.endswith("Rename the files, or leave them out, and add the images again.")
+
+
+def test_the_conflict_message_lists_ten_conflicts_and_counts_the_rest():
+    conflicts = [NameConflict(f"b/img_{i:02d}.tif", f"a/img_{i:02d}.tif", False) for i in range(12)]
+
+    text = str(ImageNameConflictError(conflicts))
+
+    assert text.startswith("12 images have the same name as another image:")
+    assert "b/img_09.tif" in text and "b/img_10.tif" not in text
+    assert "... and 2 more" in text
+    assert "(already added)" not in text
 
 
 def test_make_added_sections_skips_a_container_whose_scenes_cannot_be_read(tmp_path):

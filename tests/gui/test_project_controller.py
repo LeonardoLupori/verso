@@ -223,6 +223,22 @@ def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness,
     assert not in_file.alignment.is_registered
 
 
+def test_adding_images_with_a_name_conflict_adds_none_of_them(harness, tmp_path):
+    """Not even the images that are fine: the user renames or leaves out, then adds again."""
+    original = Path(harness.project.sections[0].original_path)
+    clash = tmp_path / "other" / original.name
+    clash.parent.mkdir()
+    fine = tmp_path / "brain_s010.tif"
+    for image in (clash, fine):
+        tifffile.imwrite(image, np.zeros((8, 8), dtype=np.uint8))
+    harness.picked = [str(fine), str(clash)]
+
+    harness.controller.add_images()
+
+    assert harness.boxes == ["No images were added"]
+    assert harness.ids() == harness.saved_ids() == ["s1", "s2", "s3"]
+
+
 def test_adding_images_needs_a_saved_project(harness):
     harness.picked = ["never-read.tif"]
     harness.state._project_path = None

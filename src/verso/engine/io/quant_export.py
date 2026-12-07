@@ -45,8 +45,10 @@ def write_csv(path: str | Path, records: Sequence[dict]) -> None:
 def slug_for_section(section: Section, used: set[str]) -> str:
     """Unique, filesystem-safe subfolder name from a section's file stem.
 
-    :attr:`Section.file_stem` names each scene of a multi-scene file; a
-    ``_2``, ``_3`` suffix still separates equal stems from different folders.
+    :attr:`Section.file_stem` names each scene of a multi-scene file. Stems are
+    unique in a project (:func:`~verso.engine.sections.unique_new_images`); a
+    ``_2``, ``_3`` suffix separates stems that give the same slug, such as
+    ``slice 1`` and ``slice_1``.
     """
     base = slugify(section.file_stem)
     name = _unique_slug(base, used)

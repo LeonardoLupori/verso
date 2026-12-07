@@ -1,6 +1,9 @@
 """Pure-engine helpers for adding and removing sections in a project.
 
-These back the GUI's "Add images to project" and "Remove from project" actions.
+These back the GUI's "Add images to project" and "Remove from project" actions,
+and hold the one rule for which images a project accepts
+(:func:`unique_new_images`): project creation, the New Project dialog and "Add
+images" all use it.
 They never touch :attr:`Project.working_scale` — it is frozen after import because
 every working-resolution coordinate (control points, masks, anchorings) is
 defined relative to it. Recomputing it would silently invalidate all existing
@@ -14,12 +17,13 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from verso.engine.drafts import slice_mask_path_for
 from verso.engine.io.image_io import enumerate_scenes, thumbnail_filename
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
-from verso.engine.model.project import Section
+from verso.engine.model.project import Section, image_file_stem
 
 
 def natural_name_key(path: str) -> list[object]:
@@ -65,6 +69,129 @@ def next_section_ids(existing_ids: list[str], count: int) -> list[str]:
     return ids
 
 
+#: Conflicts and duplicates listed in an :class:`ImageNameConflictError` message.
+_MAX_LISTED = 10
+
+_NAME_RULE = (
+    "VERSO names each image's thumbnail, mask and exports after its file name, so "
+    "no two images in a project can share a name (the extension and upper/lower "
+    "case do not count). Rename the files, or leave them out, and add the images "
+    "again."
+)
+
+
+@dataclass(frozen=True)
+class NameConflict:
+    """A new image whose files would get the names another image already has.
+
+    Attributes:
+        path: The new image.
+        other: The image that has the same name.
+        other_added: Whether ``other`` was there before (in the project, or
+            already in the list); ``False`` when it is another new image.
+    """
+
+    path: str
+    other: str
+    other_added: bool
+
+
+class ImageNameConflictError(ValueError):
+    """Images cannot be added: their generated files would share names.
+
+    The message lists every conflict and says how to resolve it.
+
+    Attributes:
+        conflicts: One entry per pair of files.
+        duplicates: Images listed twice (only reported when creating a project).
+    """
+
+    def __init__(self, conflicts: Sequence[NameConflict], duplicates: Sequence[str] = ()) -> None:
+        self.conflicts = list(conflicts)
+        self.duplicates = list(duplicates)
+        super().__init__(_conflict_message(self.conflicts, self.duplicates))
+
+
+def _listed(lines: list[str]) -> str:
+    """``lines`` one per row, cut at :data:`_MAX_LISTED` with the count left out."""
+    shown = lines[:_MAX_LISTED]
+    if len(lines) > _MAX_LISTED:
+        shown.append(f"... and {len(lines) - _MAX_LISTED} more")
+    return "\n".join(shown)
+
+
+def _conflict_message(conflicts: list[NameConflict], duplicates: list[str]) -> str:
+    parts: list[str] = []
+    if conflicts:
+        n = len(conflicts)
+        head = (
+            "1 image has the same name as another image:"
+            if n == 1
+            else f"{n} images have the same name as another image:"
+        )
+        lines = [
+            f"{c.path}\n    same name as {c.other}{' (already added)' if c.other_added else ''}"
+            for c in conflicts
+        ]
+        parts.append(f"{head}\n\n{_listed(lines)}")
+    if duplicates:
+        parts.append(f"Listed twice:\n\n{_listed(duplicates)}")
+    parts.append(_NAME_RULE)
+    return "\n\n".join(parts)
+
+
+def unique_new_images(
+    new: Sequence[tuple[str, int]], existing: Sequence[tuple[str, int]] = ()
+) -> tuple[list[tuple[str, int]], list[str]]:
+    """Return the images of ``new`` a project can take, or refuse them all.
+
+    Every file VERSO derives from an image (thumbnail, slice mask, exports,
+    annotation key) is named after :func:`image_file_stem`, so two images with
+    the same stem would share those files. Stems are compared ignoring case:
+    annotations are looked up that way, and so are files on Windows and macOS.
+
+    An image that is already there (the same file and scene, in ``existing`` or
+    earlier in ``new``) is a duplicate: it is left out and reported. A
+    *different* image with a taken name is a conflict, and one conflict refuses
+    the whole of ``new``, so that a series is never added with a section missing.
+
+    Args:
+        new: ``(path, scene_index)`` of the images to add.
+        existing: ``(path, scene_index)`` of the images already there.
+
+    Returns:
+        ``(unique, duplicates)``: the images to add, in the order given, and the
+        paths left out as duplicates (each once).
+
+    Raises:
+        ImageNameConflictError: If an image of ``new`` has the name of another
+            image. It lists every conflict, one per pair of files.
+    """
+    seen = {(_norm(path), scene) for path, scene in existing}
+    # name -> (the image that has it, whether it was there before)
+    names = {image_file_stem(path, scene).casefold(): (path, True) for path, scene in existing}
+    unique: list[tuple[str, int]] = []
+    duplicates: list[str] = []
+    conflicts: dict[tuple[str, str], NameConflict] = {}
+    for path, scene in new:
+        key = (_norm(path), scene)
+        if key in seen:
+            duplicates.append(path)
+            continue
+        seen.add(key)
+        name = image_file_stem(path, scene).casefold()
+        if name not in names:
+            names[name] = (path, False)
+            unique.append((path, scene))
+            continue
+        other, other_added = names[name]
+        # One entry per pair of files: a container reports once, not per scene.
+        conflicts.setdefault((path, other), NameConflict(path, other, other_added))
+    if conflicts:
+        raise ImageNameConflictError(list(conflicts.values()))
+    return unique, list(dict.fromkeys(duplicates))
+
+
 def make_added_sections(
     existing_sections: list[Section],
     new_paths: Sequence[str | Path],
@@ -80,11 +207,9 @@ def make_added_sections(
     scene order. The user is expected to correct these in the Overview table.
     ``working_scale`` is deliberately not consulted or changed.
 
-    A ``(path, scene)`` is skipped (and its path reported) when it duplicates an
-    existing section, when its scenes cannot be read, or when its canonical
-    thumbnail filename would collide with an existing or already-accepted
-    thumbnail. Skipping protects existing thumbnails from being clobbered and
-    keeps per-section artifact paths unique.
+    A file whose scenes cannot be read, or a ``(path, scene)`` that is already
+    in the project, is skipped and its path reported. Which images are accepted
+    is decided by :func:`unique_new_images`.
 
     Args:
         existing_sections: The project's current sections.
@@ -94,29 +219,26 @@ def make_added_sections(
     Returns:
         ``(new_sections, skipped_paths)`` — the sections to append (in
         slice-index order) and the input paths that were skipped (deduplicated).
-    """
-    existing_keys = {(_norm(s.original_path), s.scene_index) for s in existing_sections}
-    used_thumbs = {_norm(s.thumbnail_path) for s in existing_sections}
 
-    kept: list[tuple[str, int]] = []
-    skipped: list[str] = []
+    Raises:
+        ImageNameConflictError: If a new image has the name of another image.
+            Nothing is added then.
+    """
+    candidates: list[tuple[str, int]] = []
+    unreadable: list[str] = []
     for path in new_paths:
         path = str(path)
         try:
             scenes = enumerate_scenes(path)
         except Exception:
-            skipped.append(path)
+            unreadable.append(path)
             continue
-        for scene in scenes:
-            thumb = _norm(thumbnails_dir / thumbnail_filename(path, scene.scene_index))
-            if (_norm(path), scene.scene_index) in existing_keys or thumb in used_thumbs:
-                skipped.append(path)
-                continue
-            kept.append((path, scene.scene_index))
-            used_thumbs.add(thumb)
+        candidates.extend((path, scene.scene_index) for scene in scenes)
 
-    # Deduplicate reported paths (a container may skip several of its scenes).
-    skipped = list(dict.fromkeys(skipped))
+    kept, duplicates = unique_new_images(
+        candidates, [(s.original_path, s.scene_index) for s in existing_sections]
+    )
+    skipped = list(dict.fromkeys(unreadable + duplicates))
 
     if not kept:
         return [], skipped
@@ -146,7 +268,8 @@ def removed_section_artifacts(section: Section, surviving_sections: list[Section
 
     Covers the section's working-resolution thumbnail and slice mask.
     A path is excluded when any surviving section maps to the same file (possible
-    when two sources share a filename stem), so a removal never deletes a file
+    in a project made before images with the same name were refused), so a removal
+    never deletes a file
     another section still relies on. Original images are never included.
 
     Args:

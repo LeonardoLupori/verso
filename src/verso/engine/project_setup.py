@@ -44,7 +44,7 @@ from verso.engine.io.project_metadata import atlas_ref, fill_section_dimensions
 from verso.engine.io.quint_import import build_quint_project
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
 from verso.engine.model.project import ChannelSpec, Project, Section
-from verso.engine.sections import natural_name_key
+from verso.engine.sections import ImageNameConflictError, natural_name_key, unique_new_images
 
 _log = logging.getLogger(__name__)
 
@@ -249,13 +249,20 @@ def _finish(
 ) -> None:
     """Shared tail: seed channels, save, working copies, image sizes, save again.
 
-    The project folder is created here, with the project file: everything
-    before this (including the atlas metadata) writes nothing. If anything
+    Refuses images that would share generated file names
+    (:func:`~verso.engine.sections.unique_new_images`), for every way of creating
+    a project. The project folder is created here, with the project file:
+    everything before this (including the atlas metadata) writes nothing. If anything
     below fails or is cancelled, what was written is removed again, so a
     half-made project is not left in the way of a second attempt: the folder
     itself when this call created it, only its contents when it was already
     there (empty).
     """
+    _, listed_twice = unique_new_images(
+        [(s.original_path, s.scene_index) for s in project.sections]
+    )
+    if listed_twice:
+        raise ImageNameConflictError([], listed_twice)
     if not seed_channels(project):
         project.channels = default_channel_specs(["Ch 0"], "")
     project.sort_sections()
@@ -316,6 +323,8 @@ def create_project(
 
     Raises:
         ValueError: If ``images`` is empty.
+        ImageNameConflictError: If two images would share generated file names,
+            or an image is listed twice. Nothing has been written then.
         ProjectFolderNotEmptyError: If the project folder exists and is not empty.
         UnsupportedAtlasError: If VERSO does not support the atlas. Nothing has
             been written then.
@@ -388,6 +397,8 @@ def create_project_from_quint(
     Raises:
         ProjectFolderNotEmptyError: If the project folder exists and is not empty.
         ValueError: If a section has no resolved image.
+        ImageNameConflictError: If two images would share generated file names,
+            or an image is used twice. Nothing has been written then.
         UnsupportedAtlasError: If VERSO does not support the atlas. Nothing has
             been written then.
         AtlasUnavailableError: If the atlas metadata cannot be obtained. Nothing

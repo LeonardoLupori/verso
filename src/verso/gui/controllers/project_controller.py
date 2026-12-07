@@ -26,7 +26,7 @@ from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.dialogs.new_project import NewProjectDialog
-from verso.gui.utils import require, warn_if_missing_dimensions
+from verso.gui.utils import require, warn_if_missing_dimensions, warn_images_not_added
 
 _log = logging.getLogger(__name__)
 
@@ -484,7 +484,7 @@ class ProjectController:
         ``working_scale`` is never recomputed — new thumbnails are generated at
         the project's existing scale so all working-resolution geometry stays valid.
         """
-        from verso.engine.sections import make_added_sections
+        from verso.engine.sections import ImageNameConflictError, make_added_sections
         from verso.gui.dialogs.new_project import _IMAGE_FILTER, generate_thumbnails
 
         if self._state.project is None:
@@ -514,7 +514,11 @@ class ProjectController:
 
         thumbnails_dir = project_path.parent / THUMBNAILS_DIRNAME
         thumbnails_dir.mkdir(parents=True, exist_ok=True)
-        new_sections, skipped = make_added_sections(project.sections, paths, thumbnails_dir)
+        try:
+            new_sections, skipped = make_added_sections(project.sections, paths, thumbnails_dir)
+        except ImageNameConflictError as exc:
+            warn_images_not_added(self._window, exc)
+            return
 
         if skipped:
             names = "\n".join(f"  • {Path(p).name}" for p in skipped)
@@ -522,7 +526,7 @@ class ProjectController:
                 self._window,
                 "Some images skipped",
                 f"{len(skipped)} image(s) were skipped because they are already in "
-                f"the project or share a filename with an existing image:\n\n{names}",
+                f"the project or could not be read:\n\n{names}",
             )
         if not new_sections:
             return

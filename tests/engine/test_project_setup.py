@@ -26,6 +26,7 @@ from verso.engine.project_setup import (
     seed_slice_indices,
     slugify_project_name,
 )
+from verso.engine.sections import ImageNameConflictError, NameConflict
 
 
 @pytest.fixture(autouse=True)
@@ -234,6 +235,34 @@ def test_create_project_orders_equal_slice_indices_by_natural_name_then_scene(
     ]
 
 
+def test_create_project_refuses_images_with_the_same_name_before_writing(tmp_path, stub_atlas):
+    first = _tiff(tmp_path / "a" / "slice.tif", width=12, height=10)
+    second = _tiff(tmp_path / "b" / "Slice.png", width=16, height=10)
+    location = tmp_path / "projects"
+
+    with pytest.raises(ImageNameConflictError) as exc:
+        create_project(
+            "p", location, [(first, 0, 1), (second, 0, 2)], atlas_name="allen_mouse_25um"
+        )
+
+    assert exc.value.conflicts == [NameConflict(str(second), str(first), other_added=False)]
+    # Plain paths, as the user sees them in the file manager.
+    assert f"{second}\n    same name as {first}" in str(exc.value)
+    assert not location.exists()
+
+
+def test_create_project_refuses_an_image_listed_twice(tmp_path, stub_atlas):
+    """It used to make two sections sharing one thumbnail and one mask."""
+    image = _tiff(tmp_path / "slice.tif", width=12, height=10)
+    location = tmp_path / "projects"
+
+    with pytest.raises(ImageNameConflictError, match="Listed twice") as exc:
+        create_project("p", location, [(image, 0, 1), (image, 0, 2)], atlas_name="allen_mouse_25um")
+
+    assert exc.value.duplicates == [str(image)]
+    assert not location.exists()
+
+
 def test_create_project_refuses_a_non_empty_folder(tmp_path: Path, offline_atlas):
     """Checked before the atlas metadata, so a script isn't kept waiting for nothing."""
     (tmp_path / "p").mkdir()
@@ -316,6 +345,27 @@ def _quint_inputs(tmp_path: Path) -> tuple[Path, dict]:
         Image.new("RGB", (100, 80)).save(imgs / f"IMG_000{i}.png")
     matched, _ = match_registration_images(json_path, imgs)
     return json_path, matched
+
+
+def test_create_project_from_quint_refuses_images_with_the_same_name(tmp_path, stub_atlas):
+    """The rule holds for every way of creating a project, not only New Project."""
+    json_path, matched = _quint_inputs(tmp_path)
+    originals = {
+        name: str(_tiff(tmp_path / folder / "slice.tif", width=100, height=80))
+        for name, folder in zip(matched, ("a", "b"), strict=True)
+    }
+
+    with pytest.raises(ImageNameConflictError) as exc:
+        create_project_from_quint(
+            json_path,
+            "Imported",
+            tmp_path / "out",
+            registration_paths=matched,
+            original_paths=originals,
+        )
+
+    assert len(exc.value.conflicts) == 1
+    assert not (tmp_path / "out").exists()
 
 
 def test_create_project_from_quint(tmp_path: Path, stub_atlas):
