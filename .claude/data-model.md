@@ -478,7 +478,7 @@ position rather than being merged.
 ## Persistence rules
 
 - The project file is written only when the user explicitly saves a
-  view's draft, runs Save / Save As, triggers a batch / export
+  view's draft, runs Save all / Save project as, triggers a batch / export
   action, toggles a flip, changes a setting (channels, control-point
   style, export rules, elastix parameters) or edits the section list.
 - Whatever triggers the write, each section's `alignment` and `warp` are

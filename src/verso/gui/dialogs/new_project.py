@@ -160,7 +160,123 @@ def show_creation_error(parent: QWidget, title: str, exc: Exception) -> None:
     QMessageBox.critical(parent, title, f"Failed to create the project.\n\nDetails: {exc}")
 
 
-class ProjectCreationDialog(QDialog):
+class ProjectPlaceDialog(QDialog):
+    """A dialog that asks where a new project folder goes: a name and a location.
+
+    Subclasses add the two rows to their form with :meth:`_add_place_rows` and
+    read the answer with :meth:`_chosen_place`.
+    """
+
+    def _add_place_rows(self, form: QFormLayout, name: str) -> None:
+        """Add the Name and Location rows, and the preview of the folder they give."""
+        self._name_edit = QLineEdit(name)
+        form.addRow("Name:", self._name_edit)
+
+        location_row = QWidget()
+        h = QHBoxLayout(location_row)
+        h.setContentsMargins(0, 0, 0, 0)
+        self._location_edit = QLineEdit()
+        self._location_edit.setPlaceholderText("Choose a folder to create the project in…")
+        browse_btn = QPushButton("Browse…")
+        browse_btn.setFixedWidth(80)
+        browse_btn.clicked.connect(self._browse_location)
+        h.addWidget(self._location_edit)
+        h.addWidget(browse_btn)
+        form.addRow("Location:", location_row)
+
+        # Live preview of the self-contained folder VERSO will create from the
+        # Name + Location above, so the auto-created subfolder is never a
+        # surprise. Updates as either field changes.
+        self._path_preview = QLabel()
+        self._path_preview.setWordWrap(True)
+        self._path_preview.setStyleSheet("color: #888; font-size: 11px;")
+        form.addRow(self._path_preview)
+        self._name_edit.textChanged.connect(self._update_path_preview)
+        self._location_edit.textChanged.connect(self._update_path_preview)
+
+    def _browse_location(self) -> None:
+        current = self._location_edit.text().strip()
+        directory = file_dialogs.choose_dir(
+            self,
+            "Choose Project Location",
+            kind=DIR_PROJECT,
+            fallback=str(Path.home()),
+            current=current,
+        )
+        if directory:
+            self._location_edit.setText(directory)
+
+    def _update_path_preview(self) -> None:
+        """Refresh the preview showing the folder that will be created."""
+        location = self._location_edit.text().strip()
+        if not location:
+            self._path_preview.setText("")
+            return
+        folder, _ = project_paths(location, self._name_edit.text())
+        self._path_preview.setText(f"Creates:  {folder}{os.sep}")
+
+    def _chosen_place(self) -> tuple[str, str] | None:
+        """Return ``(name, location)``, or None after telling the user what is wrong.
+
+        A project is a folder named after the project, inside the chosen
+        location; it must not exist yet, or be empty.
+        """
+        name = self._name_edit.text().strip()
+        location = self._location_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Missing field", "Please enter a project name.")
+            return None
+        if not location:
+            QMessageBox.warning(self, "Missing field", "Please choose a project location.")
+            return None
+        folder, _ = project_paths(location, name)
+        if not folder_is_free(folder):
+            QMessageBox.warning(
+                self,
+                "Folder already exists",
+                f"A non-empty folder named “{folder.name}” already exists in this "
+                "location.\n\nChoose a different name or location so the new project "
+                "does not overwrite existing files.",
+            )
+            return None
+        return name, location
+
+
+class SaveProjectAsDialog(ProjectPlaceDialog):
+    """Asks for the name and location of the copy "Save project as" makes."""
+
+    def __init__(self, parent: QWidget | None, name: str, location: str) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Save Project As")
+        self.setMinimumWidth(480)
+        self.place: tuple[str, str] | None = None  # (name, location) once accepted
+
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "Saves a copy of this project in a new folder, with its thumbnails, slice "
+            "masks and annotations, and continues in the copy. The original images "
+            "stay where they are, and exports are not copied."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        form = QFormLayout()
+        self._add_place_rows(form, name)
+        self._location_edit.setText(location)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _on_accept(self) -> None:
+        self.place = self._chosen_place()
+        if self.place is not None:
+            self.accept()
+
+
+class ProjectCreationDialog(ProjectPlaceDialog):
     """A dialog whose OK creates a project, off the UI thread.
 
     Creating a project reads the atlas metadata (downloaded on first use) and
@@ -290,30 +406,7 @@ class NewProjectDialog(ProjectCreationDialog):
         info_box = QGroupBox("Project")
         form = QFormLayout(info_box)
 
-        self._name_edit = QLineEdit("My Experiment")
-        form.addRow("Name:", self._name_edit)
-
-        location_row = QWidget()
-        h = QHBoxLayout(location_row)
-        h.setContentsMargins(0, 0, 0, 0)
-        self._location_edit = QLineEdit()
-        self._location_edit.setPlaceholderText("Choose a folder to create the project in…")
-        browse_btn = QPushButton("Browse…")
-        browse_btn.setFixedWidth(80)
-        browse_btn.clicked.connect(self._browse_location)
-        h.addWidget(self._location_edit)
-        h.addWidget(browse_btn)
-        form.addRow("Location:", location_row)
-
-        # Live preview of the self-contained folder VERSO will create from the
-        # Name + Location above, so the auto-created subfolder is never a
-        # surprise. Updates as either field changes.
-        self._path_preview = QLabel()
-        self._path_preview.setWordWrap(True)
-        self._path_preview.setStyleSheet("color: #888; font-size: 11px;")
-        form.addRow(self._path_preview)
-        self._name_edit.textChanged.connect(self._update_path_preview)
-        self._location_edit.textChanged.connect(self._update_path_preview)
+        self._add_place_rows(form, "My Experiment")
 
         # Only supported atlases can be picked; the default comes first.
         self._atlas_combo = QComboBox()
@@ -393,27 +486,6 @@ class NewProjectDialog(ProjectCreationDialog):
     # ------------------------------------------------------------------
     # Slots
     # ------------------------------------------------------------------
-
-    def _browse_location(self) -> None:
-        current = self._location_edit.text().strip()
-        directory = file_dialogs.choose_dir(
-            self,
-            "Choose Project Location",
-            kind=DIR_PROJECT,
-            fallback=str(Path.home()),
-            current=current,
-        )
-        if directory:
-            self._location_edit.setText(directory)
-
-    def _update_path_preview(self) -> None:
-        """Refresh the preview showing the folder + JSON filename that will be created."""
-        location = self._location_edit.text().strip()
-        if not location:
-            self._path_preview.setText("")
-            return
-        folder, _ = project_paths(location, self._name_edit.text())
-        self._path_preview.setText(f"Creates:  {folder}{os.sep}")
 
     def _current_entries(self) -> list[tuple[str, int, str, int]]:
         """Return ``(path, scene_index, display_name, slice_index)`` per table row."""
@@ -529,33 +601,16 @@ class NewProjectDialog(ProjectCreationDialog):
         self._count_label.setText(f"{n} image{'s' if n != 1 else ''} selected")
 
     def _on_accept(self) -> None:
-        name = self._name_edit.text().strip()
-        location = self._location_edit.text().strip()
         atlas = self._atlas_combo.currentData()
         orientation = self._orientation_combo.currentData() or "coronal"
         interpolation_axis = SLICING_ORIENTATION_TO_AXIS[orientation]
 
-        if not name:
-            QMessageBox.warning(self, "Missing field", "Please enter a project name.")
+        place = self._chosen_place()
+        if place is None:
             return
-        if not location:
-            QMessageBox.warning(self, "Missing field", "Please choose a project location.")
-            return
+        name, location = place
         if self._file_table.rowCount() == 0:
             QMessageBox.warning(self, "No images", "Please add at least one section image.")
-            return
-
-        # A project is a folder named after the project, inside the chosen
-        # location; subfolders are created on demand by whatever writes into them.
-        folder_path, _ = project_paths(location, name)
-        if not folder_is_free(folder_path):
-            QMessageBox.warning(
-                self,
-                "Folder already exists",
-                f"A non-empty folder named “{folder_path.name}” already exists in this "
-                "location.\n\nChoose a different name or location so the new project "
-                "does not overwrite existing files.",
-            )
             return
 
         images = [(path, scene, index) for path, scene, _display, index in self._current_entries()]

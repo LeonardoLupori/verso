@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -25,7 +26,8 @@ from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
-from verso.gui.dialogs.new_project import NewProjectDialog
+from verso.gui.dialogs.new_project import NewProjectDialog, SaveProjectAsDialog
+from verso.gui.jobs import BackgroundJob, FunctionWorker
 from verso.gui.utils import require, warn_if_missing_dimensions, warn_images_not_added
 
 _log = logging.getLogger(__name__)
@@ -42,6 +44,7 @@ class ProjectController:
 
     def __init__(self, window: MainWindow) -> None:
         self._window = window
+        self._save_as_job: BackgroundJob[FunctionWorker] | None = None
         self._state = window._state
 
     # ------------------------------------------------------------------
@@ -246,12 +249,12 @@ class ProjectController:
     # Saving / discarding
     # ------------------------------------------------------------------
 
-    def save_all(self, path: Path | None = None) -> bool:
+    def save_all(self) -> bool:
         """Persist every unsaved edit across all slices/steps (Ctrl+S / menu).
 
-        Writes to ``path`` when given (Save project as), else to the project's
-        file, else to a file the user is asked for. ``path`` becomes the
-        project's file once it has been written.
+        Writes to the project's file, or to a file the user is asked for when
+        the project has none yet; that file becomes the project's file once it
+        has been written.
 
         Returns True if the project was saved; False if there's no project, the
         user cancelled the file prompt, or the write failed.
@@ -262,7 +265,7 @@ class ProjectController:
         if project is None:
             return False
         # Asked before anything is committed, so cancelling changes nothing.
-        path = path or self._state.project_path or self._ask_project_path()
+        path = self._state.project_path or self._ask_project_path()
         if path is None:
             return False
 
@@ -316,16 +319,76 @@ class ProjectController:
         self._window.sync_dependent_ui()
         return True
 
-    def save_project_as(self) -> bool:
-        """Save everything, as Save all does, into a file the user picks.
+    def save_project_as(self) -> None:
+        """Save a copy of the project in a new folder and continue in the copy.
 
-        That file becomes the project's file. It shares the images, thumbnails
-        and masks of the file it was saved from.
+        The copy is a project of its own: its thumbnails, slice masks and
+        annotations are copied (behind a progress dialog; not the exports, and
+        not the original images), so it shares no file with the project it was
+        saved from. Unsaved edits are saved into the copy only; the original
+        keeps its last saved state.
         """
-        if self._state.project is None:
-            return False
-        path = self._ask_project_path()
-        return path is not None and self.save_all(path)
+        from verso.engine.project_setup import copy_project_files
+
+        project = self._state.project
+        source = self._state.project_path
+        if project is None:
+            return
+        if source is None:  # never saved: there is nothing to copy
+            self.save_all()
+            return
+        dlg = SaveProjectAsDialog(self._window, f"{project.name} copy", str(source.parent.parent))
+        if dlg.exec() != SaveProjectAsDialog.DialogCode.Accepted or dlg.place is None:
+            return
+        name, location = dlg.place
+
+        def copy(progress, should_cancel) -> tuple[Path, Path]:
+            return copy_project_files(
+                source.parent,
+                name,
+                location,
+                on_progress=lambda done, total, file: progress(
+                    done, total, f"Copying project files…\n{file}"
+                ),
+                should_cancel=should_cancel,
+            )
+
+        self._save_as_job = BackgroundJob(
+            self._window,
+            FunctionWorker(copy),
+            title="Save Project As",
+            message="Copying project files…",
+            min_width=320,
+            cancellable=True,
+        )
+        self._save_as_job.start(
+            on_done=lambda place: self._continue_in_copy(name, *place),
+            on_finished=lambda: setattr(self, "_save_as_job", None),
+            on_error=lambda exc: QMessageBox.critical(
+                self._window, "Cannot save project", str(exc)
+            ),
+        )
+
+    def _continue_in_copy(self, name: str, folder: Path, project_file: Path) -> None:
+        """Make the copied folder the project: write its file, then save all into it.
+
+        The file is written first, with the project as last saved. Only when
+        that worked does the project move to the new folder, so a failed write
+        leaves the open project as it was and removes the copy.
+        """
+        project = self._state.project
+        if project is None:
+            return
+        old_name = project.name
+        project.name = name
+        if not self.write_project(project_file):
+            project.name = old_name
+            shutil.rmtree(folder, ignore_errors=True)
+            return
+        project.use_folder(folder)
+        self._state.set_project_path(project_file)
+        self._window._project_label.setText(name)
+        self.save_all()
 
     def _ask_project_path(self) -> Path | None:
         """Ask where to save the project; None when the user cancels."""

@@ -14,7 +14,6 @@ calls the shared folder/thumbnail machinery.
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
@@ -52,8 +51,8 @@ from verso.engine.model.project import (
     AXIS_TO_SLICING_ORIENTATION,
     SLICING_ORIENTATION_TO_AXIS,
 )
-from verso.engine.project_setup import create_project_from_quint, folder_is_free, project_paths
-from verso.engine.settings import DIR_IMAGES, DIR_IMPORT, DIR_PROJECT
+from verso.engine.project_setup import create_project_from_quint
+from verso.engine.settings import DIR_IMAGES, DIR_IMPORT
 from verso.gui import file_dialogs
 from verso.gui.dialogs.new_project import _TABLE_STYLE, ProjectCreationDialog
 from verso.gui.utils import require
@@ -114,29 +113,9 @@ class ImportQuintDialog(ProjectCreationDialog):
         info_box = QGroupBox("Project")
         form = QFormLayout(info_box)
 
-        self._name_edit = QLineEdit("Imported Project")
-        self._name_edit.textChanged.connect(self._update_path_preview)
+        self._add_place_rows(form, "Imported Project")
         self._name_edit.textChanged.connect(self._update_ok_enabled)
-        form.addRow("Name:", self._name_edit)
-
-        location_row = QWidget()
-        h = QHBoxLayout(location_row)
-        h.setContentsMargins(0, 0, 0, 0)
-        self._location_edit = QLineEdit()
-        self._location_edit.setPlaceholderText("Choose a folder to create the project in…")
-        self._location_edit.textChanged.connect(self._update_path_preview)
         self._location_edit.textChanged.connect(self._update_ok_enabled)
-        loc_btn = QPushButton("Browse…")
-        loc_btn.setFixedWidth(80)
-        loc_btn.clicked.connect(self._browse_location)
-        h.addWidget(self._location_edit)
-        h.addWidget(loc_btn)
-        form.addRow("Location:", location_row)
-
-        self._path_preview = QLabel()
-        self._path_preview.setWordWrap(True)
-        self._path_preview.setStyleSheet("color: #888; font-size: 11px;")
-        form.addRow(self._path_preview)
 
         # The atlas is the one the alignment file targets; not editable.
         self._atlas_label = QLabel()
@@ -247,26 +226,6 @@ class ImportQuintDialog(ProjectCreationDialog):
     # ------------------------------------------------------------------
     # Slots — file/folder selection
     # ------------------------------------------------------------------
-
-    def _browse_location(self) -> None:
-        current = self._location_edit.text().strip()
-        directory = file_dialogs.choose_dir(
-            self,
-            "Choose Project Location",
-            kind=DIR_PROJECT,
-            fallback=str(Path.home()),
-            current=current,
-        )
-        if directory:
-            self._location_edit.setText(directory)
-
-    def _update_path_preview(self) -> None:
-        location = self._location_edit.text().strip()
-        if not location:
-            self._path_preview.setText("")
-            return
-        folder, _ = project_paths(location, self._name_edit.text())
-        self._path_preview.setText(f"Creates:  {folder}{os.sep}")
 
     def _browse_json(self) -> None:
         path = file_dialogs.open_file(
@@ -560,21 +519,10 @@ class ImportQuintDialog(ProjectCreationDialog):
     def _on_accept(self) -> None:
         if self._json_path is None:
             return
-        name = self._name_edit.text().strip()
-        location = self._location_edit.text().strip()
-        if not name or not location:
-            QMessageBox.warning(self, "Missing field", "Please set a project name and location.")
+        place = self._chosen_place()
+        if place is None:
             return
-
-        folder_path, _ = project_paths(location, name)
-        if not folder_is_free(folder_path):
-            QMessageBox.warning(
-                self,
-                "Folder already exists",
-                f"A non-empty folder named “{folder_path.name}” already exists in this "
-                "location.\n\nChoose a different name or location.",
-            )
-            return
+        name, location = place
 
         reuse = self._reuse_check.isChecked()
         original_paths = None if reuse else dict(self._orig)
