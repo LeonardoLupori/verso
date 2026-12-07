@@ -24,13 +24,10 @@ import numpy as np
 import pytest
 
 from fakes import CORONAL_25UM
-from verso.engine import elastix
+from verso.engine import auto_points, elastix
+from verso.engine.auto_points import anchor_source_points, load_anchor_lines
 from verso.engine.cancel import Cancelled
-from verso.engine.elastix import (
-    anchor_source_points,
-    auto_cp_unsupported_reason,
-    load_anchor_lines,
-)
+from verso.engine.elastix import auto_cp_unsupported_reason
 from verso.engine.model.alignment import Alignment, ControlPoint
 from verso.engine.model.elastix import ElastixParams
 from verso.engine.model.project import AtlasRef, Preprocessing, Project
@@ -153,7 +150,7 @@ def three_lines(monkeypatch):
         "outside": [[100.0, 160.0, 400.0], [500.0, 160.0, 400.0]],
     }
     resource = {"resolution_um": 25, "shape": [528, 320, 456], "lines": lines}
-    monkeypatch.setattr(elastix, "load_anchor_lines", lambda: resource)
+    monkeypatch.setattr(auto_points, "load_anchor_lines", lambda: resource)
 
 
 @pytest.mark.parametrize(

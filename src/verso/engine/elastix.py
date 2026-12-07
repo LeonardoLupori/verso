@@ -30,7 +30,6 @@ import contextlib
 import json
 import logging
 import tempfile
-from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,7 +38,7 @@ import numpy as np
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from verso.engine.anchoring import anchoring_to_vectors, atlas_to_normalized
+from verso.engine.auto_points import anchor_source_points
 from verso.engine.cancel import CancelCallback, check_cancelled, kill_on_cancel
 from verso.engine.constants import supported_atlas
 from verso.engine.model.alignment import ControlPoint
@@ -47,10 +46,6 @@ from verso.engine.model.elastix import ElastixParams
 from verso.engine.preprocessing import morph_mask
 
 _log = logging.getLogger(__name__)
-
-# resources/ lives at the package root (src/verso/resources), alongside gui/engine.
-_RESOURCES = Path(__file__).parent.parent / "resources"
-_ANCHOR_POINTS_FILE = _RESOURCES / "anchor_points.json"
 
 # Weight of the corresponding-points metric relative to the image metric when
 # manual control points are supplied. Pulls the registration toward honoring the
@@ -81,18 +76,6 @@ def auto_cp_unsupported_reason(atlas_name: str) -> str | None:
     return None
 
 
-@lru_cache(maxsize=1)
-def load_anchor_lines() -> dict:
-    """Load the packaged curated anchor-line resource (cached).
-
-    Returns a dict with ``resolution_um``, ``shape`` ([AP, DV, ML]), and
-    ``lines`` (name → dense polyline of ``[z=AP, y=DV, x=ML]`` voxel coords in
-    25 µm space). Mirroring and smoothing are already baked in at build time
-    (see ``scripts/build_anchor_points.py``).
-    """
-    return json.loads(_ANCHOR_POINTS_FILE.read_text())
-
-
 def _to_gray(img: np.ndarray) -> np.ndarray:
     """Reduce an image to a normalised float32 grayscale array in [0, 1].
 
@@ -107,71 +90,6 @@ def _to_gray(img: np.ndarray) -> np.ndarray:
     if hi > 0:
         arr = arr / hi
     return arr
-
-
-def anchor_source_points(
-    anchoring: list[float],
-    atlas_shape: tuple[int, int, int],
-    out_w: int,
-    out_h: int,
-    *,
-    cp_mask: np.ndarray | None = None,
-) -> np.ndarray:
-    """Atlas-space source control points where the curated lines cross the plane.
-
-    Each curated anchor line is scaled from the 25 µm curation grid to the
-    project atlas voxel grid, intersected with the section's cutting plane, and
-    the crossing converted to normalised section coordinates ``(s, t)``. Only
-    crossings inside the section ``[0, 1]`` and (if given) inside ``cp_mask`` are
-    kept.
-
-    Args:
-        anchoring: 9-element section anchoring.
-        atlas_shape: project atlas annotation shape ``(AP, DV, LR)``.
-        out_w, out_h: working-resolution section dimensions (for the mask gate).
-        cp_mask: optional bool ``(out_h, out_w)`` gating mask.
-
-    Returns:
-        ``(K, 2)`` float64 array of working-resolution pixel ``(x, y)`` source positions.
-    """
-    res = load_anchor_lines()
-    curated_shape = np.asarray(res["shape"], dtype=np.float64)  # [AP, DV, ML]
-    # Scale curated voxel coords (axis order [z=AP, y=DV, x=ML]) to the project
-    # atlas grid. atlas_shape is (AP, DV, LR) which matches [AP, DV, ML].
-    scale = np.asarray(atlas_shape, dtype=np.float64) / curated_shape
-
-    o, u, v = anchoring_to_vectors(anchoring)
-    normal = np.cross(u, v)
-    norm = np.linalg.norm(normal)
-    if norm == 0:
-        return np.zeros((0, 2))
-    normal = normal / norm
-
-    src_list: list[list[float]] = []
-    for pts in res["lines"].values():
-        dense = np.asarray(pts, dtype=np.float64)  # (N, 3) [AP, DV, ML]
-        if len(dense) < 2:
-            continue
-        dense = dense * scale
-        ml_ap_dv = dense[:, [2, 0, 1]]  # → anchoring order [ML, AP, DV]
-        signed = (ml_ap_dv - o).dot(normal)
-        for idx in np.where(np.diff(np.sign(signed)))[0]:
-            span = signed[idx + 1] - signed[idx]
-            if span == 0:
-                continue
-            frac = -signed[idx] / span
-            cross = ml_ap_dv[idx] + frac * (ml_ap_dv[idx + 1] - ml_ap_dv[idx])
-            s, t = atlas_to_normalized(cross, anchoring)
-            if not (0.0 <= s <= 1.0 and 0.0 <= t <= 1.0):
-                continue
-            if cp_mask is not None:
-                rx = int(np.clip(round(s * out_w), 0, out_w - 1))
-                ry = int(np.clip(round(t * out_h), 0, out_h - 1))
-                if not cp_mask[ry, rx]:
-                    continue
-            src_list.append([s * out_w, t * out_h])
-
-    return np.array(src_list, dtype=np.float64) if src_list else np.zeros((0, 2))
 
 
 def _make_parameter_map(params: ElastixParams, with_points: bool):
