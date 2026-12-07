@@ -259,6 +259,47 @@ def warp_points_atlas_to_section(
     return _piecewise_affine(_with_corners(src_norm), _with_corners(dst_norm), pts, scale)
 
 
+def _signed_areas(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
+    """Twice the signed area of each triangle; the sign gives its orientation."""
+    a, b, c = points[triangles[:, 0]], points[triangles[:, 1]], points[triangles[:, 2]]
+    return (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+
+
+def folded_triangles(
+    src_px: np.ndarray,
+    dst_px: np.ndarray,
+    work_w: int,
+    work_h: int,
+) -> np.ndarray:
+    """Triangles of the warp mesh that the control points fold over.
+
+    The warp triangulates the *dst* (section) points and maps each triangle onto
+    its *src* (atlas) points. A triangle whose orientation differs between the
+    two (or that collapses to a line in atlas space) maps part of the section
+    onto the atlas mirrored: the warp folds there.
+
+    Args:
+        src_px: (N, 2) atlas-space control points in working-resolution pixels.
+        dst_px: (N, 2) section-space control points in working-resolution pixels.
+        work_w: Working image width in pixels.
+        work_h: Working image height in pixels.
+
+    Returns:
+        (T, 3) int array, one row per folded triangle, of indices into the
+        control points. The four corner anchors have the indices -4 to -1:
+        keep only indices >= 0 before indexing the control points with them.
+    """
+    wh = np.array([work_w, work_h], dtype=np.float64)
+    src = _with_corners(np.asarray(src_px, dtype=np.float64).reshape(-1, 2) / wh)
+    dst = _with_corners(np.asarray(dst_px, dtype=np.float64).reshape(-1, 2) / wh)
+    if len(dst) == len(_CORNERS):
+        return np.zeros((0, 3), dtype=np.intp)
+    # The triangulation _piecewise_affine builds for the section -> atlas warp.
+    triangles = Delaunay(dst * _tri_scale(work_w / work_h)).simplices
+    folded = np.sign(_signed_areas(dst, triangles)) != np.sign(_signed_areas(src, triangles))
+    return triangles[folded].astype(np.intp) - len(_CORNERS)
+
+
 def build_backward_remap(
     h: int,
     w: int,

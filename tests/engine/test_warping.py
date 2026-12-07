@@ -7,6 +7,7 @@ from scipy.spatial import Delaunay
 from verso.engine.warping import (
     build_backward_remap,
     find_atlas_position,
+    folded_triangles,
     warp_overlay,
     warp_points_atlas_to_section,
     warp_points_section_to_atlas,
@@ -241,3 +242,68 @@ def test_point_warp_and_overlay_remap_agree_at_every_pixel():
     uv = warp_points_section_to_atlas(st, src, dst, work_w, work_h)
     np.testing.assert_allclose(map_x.ravel(), uv[:, 0] * work_w, atol=1e-3)
     np.testing.assert_allclose(map_y.ravel(), uv[:, 1] * work_h, atol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# folded_triangles
+# ---------------------------------------------------------------------------
+
+
+def test_points_that_do_not_move_fold_nothing():
+    pts = np.array([[20.0, 20.0], [80.0, 20.0], [50.0, 80.0]])
+    assert folded_triangles(pts, pts, 100, 100).shape == (0, 3)
+
+
+def test_no_control_points_fold_nothing():
+    assert folded_triangles(np.zeros((0, 2)), np.zeros((0, 2)), 100, 100).shape == (0, 3)
+
+
+def test_two_points_that_swap_sides_fold_the_triangles_between_them():
+    # In the section the points are left/right; in the atlas they are right/left.
+    dst = np.array([[40.0, 50.0], [60.0, 50.0]])
+    src = dst[::-1]
+    folded = folded_triangles(src, dst, 100, 100)
+    assert len(folded) > 0
+    # Every folded triangle uses both points; its third vertex is a corner anchor.
+    for triangle in folded:
+        assert {0, 1} <= set(triangle.tolist())
+        assert (triangle < 0).sum() == 1
+
+
+def test_a_small_shift_folds_nothing():
+    dst = np.array([[40.0, 50.0], [60.0, 50.0], [50.0, 30.0]])
+    src = dst + np.array([3.0, -2.0])
+    assert len(folded_triangles(src, dst, 100, 100)) == 0
+
+
+def _orientation_after_warp(src, dst, width, height, centre_norm) -> float:
+    """Sign of the area of a small triangle at ``centre_norm`` once warped to the atlas."""
+    small = np.array(centre_norm) + 1e-3 * np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    a, b, c = warp_points_section_to_atlas(small, src, dst, width, height)
+    return float(np.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])))
+
+
+@pytest.mark.parametrize(("width", "height", "folds"), [(400, 100, True), (100, 100, False)])
+def test_folds_are_found_on_the_mesh_the_warp_uses(width, height, folds):
+    """The same points fold a wide frame and not a square one: the mesh differs."""
+    wh = np.array([width, height], dtype=np.float64)
+    dst_norm = np.array([[0.5, 0.3], [0.6, 0.5], [0.5, 0.7], [0.4, 0.5]])
+    src_norm = dst_norm.copy()
+    src_norm[1] = [0.47, 0.5]
+    src, dst = src_norm * wh, dst_norm * wh
+
+    folded = folded_triangles(src, dst, width, height)
+
+    assert (len(folded) > 0) == folds
+    # The warp itself mirrors the section there, or does not.
+    centre = dst_norm[[0, 1, 2]].mean(axis=0)
+    assert _orientation_after_warp(src, dst, width, height, centre) == (-1.0 if folds else 1.0)
+
+
+def test_two_section_points_on_one_atlas_point_fold_the_warp():
+    dst = np.array([[40.0, 50.0], [60.0, 50.0], [50.0, 30.0]])
+    src = dst.copy()
+    src[1] = src[0]
+    folded = folded_triangles(src, dst, 100, 100)
+    assert len(folded) > 0
+    assert all({0, 1} <= set(triangle.tolist()) for triangle in folded)
