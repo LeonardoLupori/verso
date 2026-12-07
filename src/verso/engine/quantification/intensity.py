@@ -1,10 +1,11 @@
-"""Per-region, per-channel intensity accumulation.
+"""Per-region pixel counts and per-channel intensity totals.
 
 Mean and total (sum) only — no median (plan §4.1). Both come from two running
 ``np.bincount`` sums per channel, so nothing stores per-region pixel lists and the
-result is exact. The same :class:`IntensityAccumulator` serves the pooled and the
-per-slice paths (one accumulator each) and is reused by the area-annotation
-analysis with a different scope mask.
+result is exact. The same :class:`RegionAccumulator` serves the pooled and the
+per-slice paths (one accumulator each), the area-annotation analysis (with a
+different scope mask) and, with no channels, the region footprint of the dots
+analysis.
 """
 
 from __future__ import annotations
@@ -44,8 +45,29 @@ def match_to_raw(
     return labels, scope, hemi
 
 
-class IntensityAccumulator:
+def _rank_labels(lab: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(ids, index)``: the sorted distinct IDs in ``lab`` and each pixel's rank among them.
+
+    Region IDs are sparse and reach hundreds of millions, so pixels are counted
+    by the rank of their ID, not by its value: ``np.bincount`` on the IDs
+    themselves would allocate one bin per possible ID. Neighbouring pixels
+    mostly share a region, so the IDs are ranked once per run of equal labels
+    and the rank repeated for every pixel of the run, which is several times
+    faster than ranking each pixel.
+
+    Args:
+        lab: 1-D, non-empty array of region IDs.
+    """
+    # Where each run of equal labels starts, plus the end of the last run.
+    edges = np.flatnonzero(np.concatenate(([True], lab[1:] != lab[:-1], [True])))
+    ids, run_index = np.unique(lab[edges[:-1]], return_inverse=True)
+    return ids, np.repeat(run_index, np.diff(edges))
+
+
+class RegionAccumulator:
     """Pools ``n_pixels`` and per-channel totals per region across sections.
+
+    With ``n_channels`` 0 it only counts pixels: the region footprint.
 
     Keys are ``(region_id, hemi)`` where ``hemi`` is ``None`` when hemispheres are
     not split, or the raw atlas hemisphere value (``1``/``2``/``0``) when they are.
@@ -62,7 +84,7 @@ class IntensityAccumulator:
         self,
         labels: np.ndarray,
         scope: np.ndarray,
-        raw: np.ndarray,
+        raw: np.ndarray | None,
         hemi: np.ndarray | None = None,
     ) -> None:
         """Accumulate one section's in-scope pixels.
@@ -71,7 +93,8 @@ class IntensityAccumulator:
             labels: ``(H, W)`` int32 region-ID map.
             scope: ``(H, W)`` bool — pixels to include.
             raw: ``(H, W, C)`` raw pixels (native dtype); ``C`` must be
-                ``>= n_channels`` (extra channels ignored).
+                ``>= n_channels`` (extra channels ignored). Not read, and may
+                be ``None``, when the accumulator has no channels.
             hemi: ``(H, W)`` uint8 hemisphere map, or ``None``. When given, pixels
                 are accumulated separately per hemisphere value present in scope.
         """
@@ -82,25 +105,24 @@ class IntensityAccumulator:
             self._add_bucket(labels, scope & (hemi == hval), raw, int(hval))
 
     def _add_bucket(
-        self, labels: np.ndarray, scope: np.ndarray, raw: np.ndarray, hemi_val: int | None
+        self, labels: np.ndarray, scope: np.ndarray, raw: np.ndarray | None, hemi_val: int | None
     ) -> None:
-        lab = labels[scope].ravel()
+        lab = labels[scope]
         if lab.size == 0:
             return
-        pix = raw[scope].reshape(lab.size, -1)[:, : self.n_channels].astype(np.float64)
-        maxid = int(lab.max())
-        count = np.bincount(lab, minlength=maxid + 1)
-        totals = np.empty((maxid + 1, self.n_channels), dtype=np.float64)
+        ids, index = _rank_labels(lab)
+        count = np.bincount(index, minlength=len(ids))
+        totals = np.empty((len(ids), self.n_channels), dtype=np.float64)
         for c in range(self.n_channels):
-            totals[:, c] = np.bincount(lab, weights=pix[:, c], minlength=maxid + 1)
+            totals[:, c] = np.bincount(index, weights=raw[..., c][scope], minlength=len(ids))
 
-        for rid in np.nonzero(count)[0]:
-            key = (int(rid), hemi_val)
-            self.counts[key] = self.counts.get(key, 0) + int(count[rid])
+        for i, rid in enumerate(ids.tolist()):
+            key = (rid, hemi_val)
+            self.counts[key] = self.counts.get(key, 0) + int(count[i])
             if key in self.totals:
-                self.totals[key] += totals[rid]
+                self.totals[key] += totals[i]
             else:
-                self.totals[key] = totals[rid].copy()
+                self.totals[key] = totals[i].copy()
 
     def totals_as_lists(self) -> dict[tuple[int, int | None], list[float]]:
         """Return ``(region_id, hemi) -> [tot_ch0, …]`` for row assembly."""

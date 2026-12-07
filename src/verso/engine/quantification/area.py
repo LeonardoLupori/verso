@@ -2,7 +2,7 @@
 
 The scope is ``slice_mask ∧ area_mask`` (plan §4.2). Only the scope differs from
 the plain intensity analysis, so the accumulation reuses
-:class:`~verso.engine.quantification.intensity.IntensityAccumulator`.
+:class:`~verso.engine.quantification.intensity.RegionAccumulator`.
 """
 
 from __future__ import annotations

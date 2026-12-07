@@ -119,8 +119,14 @@ For each included section: compute `labels`, `scope`, and load raw pixels
 `(H, W, C)`. For each channel `c`, over pixels where `scope` is true, accumulate
 **per region** into a project-wide accumulator:
 
-- `n_pixels` — running count, `np.bincount(labels[scope])`,
-- `tot_ch_c` — running `sum`, `np.bincount(labels[scope], weights=pixels_c)`.
+- `n_pixels` — running count, `np.bincount(index)`,
+- `tot_ch_c` — running `sum`, `np.bincount(index, weights=pixels_c)`,
+
+where `index` is each in-scope pixel's position among the sorted distinct region
+IDs of the section (`_rank_labels` in `intensity.py`). Allen IDs are sparse and
+reach 614454277, so a `bincount` on the IDs themselves would allocate one bin per
+possible ID (tens of GB). The dots analysis counts its region footprint with the
+same `RegionAccumulator`, with no channels.
 
 Mean is derived at the end as `tot / n_pixels`. That's the whole computation —
 two `bincount`s per channel, no per-region value storage. (No median: means and

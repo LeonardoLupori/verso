@@ -245,9 +245,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   `dots_region_rows`/`regroup_dots_region`,
   [tables.py:37](../src/verso/engine/quantification/tables.py#L37) /
   [aggregate.py:103](../src/verso/engine/quantification/aggregate.py#L103).
-- The split-by-hemisphere bincount is written twice:
-  [intensity.py:84](../src/verso/engine/quantification/intensity.py#L84) and
-  [dots.py:145](../src/verso/engine/quantification/dots.py#L145).
+- ~~The split-by-hemisphere bincount is written twice (`intensity.py`,
+  `dots.py`).~~ Fixed: the dots footprint is a `RegionAccumulator` with no
+  channels.
 - The pooled/per-slice driver loop is duplicated between
   `_run_pixel_analysis` and `quantify_dots`.
 

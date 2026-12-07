@@ -121,34 +121,3 @@ def process_section_dots(
         n_dots[key] = n_dots.get(key, 0) + 1
 
     return records, n_dots
-
-
-def add_region_counts(
-    counts: dict[tuple[int, int | None], int],
-    labels: np.ndarray,
-    scope: np.ndarray,
-    hemi: np.ndarray | None = None,
-) -> None:
-    """Accumulate the region pixel footprint (within ``scope``) into ``counts``.
-
-    Keys are ``(region_id, hemi)`` where ``hemi`` is ``None`` (not splitting) or the
-    raw atlas hemisphere value. With ``hemi`` given, the footprint is split per
-    hemisphere so it matches the per-hemisphere dot counts (density denominator).
-    """
-    if hemi is None:
-        _bincount_into(counts, labels[scope], None)
-        return
-    for hval in np.unique(hemi[scope]):
-        _bincount_into(counts, labels[scope & (hemi == hval)], int(hval))
-
-
-def _bincount_into(
-    counts: dict[tuple[int, int | None], int], lab: np.ndarray, hemi_val: int | None
-) -> None:
-    lab = lab.ravel()
-    if lab.size == 0:
-        return
-    binned = np.bincount(lab)
-    for rid in np.nonzero(binned)[0]:
-        key = (int(rid), hemi_val)
-        counts[key] = counts.get(key, 0) + int(binned[rid])

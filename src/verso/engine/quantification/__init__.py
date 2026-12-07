@@ -43,11 +43,8 @@ from verso.engine.quantification.aggregate import (
     regroup_intensity,
 )
 from verso.engine.quantification.area import area_scope
-from verso.engine.quantification.dots import (
-    add_region_counts,
-    process_section_dots,
-)
-from verso.engine.quantification.intensity import IntensityAccumulator, match_to_raw
+from verso.engine.quantification.dots import process_section_dots
+from verso.engine.quantification.intensity import RegionAccumulator, match_to_raw
 from verso.engine.quantification.region_map import region_map
 from verso.engine.quantification.tables import dots_region_rows, intensity_rows
 
@@ -281,7 +278,7 @@ def _pixel_unit(
     """Accumulate intensity for ``sections`` and build (return_dict, file_tables)."""
     from verso.engine.io.image_io import load_full_res_raw
 
-    acc = IntensityAccumulator(len(idxs))
+    acc = RegionAccumulator(len(idxs))
     for section in sections:
         if tick is not None:
             tick(section)
@@ -480,7 +477,7 @@ def _dots_unit(
     """Quantify dots for ``sections`` and build (return_dict, file_tables)."""
     from verso.engine.io.image_io import load_full_res_raw
 
-    counts: dict[tuple[int, int | None], int] = {}
+    footprint = RegionAccumulator(0)  # pixels per region: the density denominator
     n_dots: dict[tuple[int, int | None], int] = {}
     per_dot: list[dict] = []
 
@@ -494,7 +491,7 @@ def _dots_unit(
         if intensity_idxs:
             raw = load_full_res_raw(_resolve_original(section, project_dir), section.scene_index)
             labels, scope, hemi = match_to_raw(labels, scope, raw.shape[:2], hemi)
-        add_region_counts(counts, labels, scope, hemi)
+        footprint.add(labels, scope, None, hemi)
 
         key = section.image_key.lower()
         pts = coords_by_image.get(key)
@@ -522,6 +519,7 @@ def _dots_unit(
         assert agg is not None
         add_dot_aggregation_columns(per_dot, agg, atlas, options.aggregate)
 
+    counts = footprint.counts
     regions = dots_region_rows(counts, n_dots, atlas)
     ret: dict = {"dots": per_dot, "regions": regions}
     files: dict = {"dots": per_dot, "dots_regions": regions}

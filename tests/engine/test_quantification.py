@@ -33,7 +33,7 @@ from verso.engine.quantification import (
     quantify_intensity,
 )
 from verso.engine.quantification.aggregate import RegionAggregator, regroup_intensity
-from verso.engine.quantification.intensity import IntensityAccumulator, match_to_raw
+from verso.engine.quantification.intensity import RegionAccumulator, match_to_raw
 from verso.engine.quantification.region_map import region_map
 from verso.engine.quantification.tables import channel_column
 
@@ -165,7 +165,7 @@ def test_accumulator_exact_counts_and_totals():
     raw = np.zeros((2, 3, 1), dtype=np.uint16)
     raw[..., 0] = [[10, 20, 5], [7, 999, 3]]  # 999 is out of scope
 
-    acc = IntensityAccumulator(1)
+    acc = RegionAccumulator(1)
     acc.add(labels, scope, raw)
 
     assert acc.counts == {(1, None): 2, (2, None): 3}
@@ -182,7 +182,7 @@ def test_accumulator_pools_across_sections():
     raw = np.zeros((1, 2, 2), dtype=np.uint16)
     raw[0, 0] = [4, 40]
     raw[0, 1] = [6, 60]
-    acc = IntensityAccumulator(2)
+    acc = RegionAccumulator(2)
     acc.add(labels, scope, raw)
     acc.add(labels, scope, raw)
     assert acc.counts == {(1, None): 2, (2, None): 2}
@@ -196,12 +196,53 @@ def test_accumulator_hemisphere_split():
     raw = np.zeros((1, 4, 1), dtype=np.uint16)
     raw[..., 0] = [[10, 20, 30, 40]]
 
-    acc = IntensityAccumulator(1)
+    acc = RegionAccumulator(1)
     acc.add(labels, scope, raw, hemi)
     # Each region splits into a left (hemi 1) and right (hemi 2) bucket.
     assert acc.counts == {(1, 1): 1, (1, 2): 1, (2, 1): 1, (2, 2): 1}
     tot = acc.totals_as_lists()
     assert tot == {(1, 1): [10.0], (1, 2): [20.0], (2, 1): [30.0], (2, 2): [40.0]}
+
+
+def test_accumulator_memory_does_not_grow_with_the_region_id():
+    """Allen IDs reach 614454277; counting must not allocate one bin per possible ID (#117)."""
+    import tracemalloc
+
+    big = 614454277
+    labels = np.full((100, 100), 10, dtype=np.int32)
+    labels[::2, 50:] = big  # several runs per row, and rows that differ
+    scope = np.ones((100, 100), dtype=bool)
+    hemi = np.ones((100, 100), dtype=np.uint8)
+    hemi[:, 75:] = 2
+    raw = np.zeros((100, 100, 2), dtype=np.uint16)
+    raw[..., 0] = 3
+    raw[..., 1] = np.where(labels == big, 7, 1)
+
+    acc = RegionAccumulator(2)
+    tracemalloc.start()
+    acc.add(labels, scope, raw, hemi)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+
+    assert peak < 50e6  # one bin per possible ID would take tens of GB
+    assert acc.counts == {(10, 1): 6250, (big, 1): 1250, (10, 2): 1250, (big, 2): 1250}
+    assert acc.totals_as_lists() == {
+        (10, 1): [18750.0, 6250.0],
+        (big, 1): [3750.0, 8750.0],
+        (10, 2): [3750.0, 1250.0],
+        (big, 2): [3750.0, 8750.0],
+    }
+
+
+def test_accumulator_without_channels_counts_the_region_footprint():
+    labels = np.array([[1, 1, 2], [2, 0, 2]], dtype=np.int32)
+    scope = np.array([[1, 1, 1], [1, 0, 1]], dtype=bool)
+
+    footprint = RegionAccumulator(0)
+    footprint.add(labels, scope, None)
+    footprint.add(labels, scope, None)
+
+    assert footprint.counts == {(1, None): 4, (2, None): 6}
 
 
 def test_match_to_raw_resizes_labels_nearest():
