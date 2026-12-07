@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from verso.engine.io.annotation_io import unique_name
 from verso.engine.model.project import ChannelSpec
 from verso.gui.widgets.properties._common import (
     color_swatch_style,
@@ -494,10 +495,5 @@ class BrightnessControls(QWidget):
     def _dedupe_name(self, name: str, exclude: int) -> str:
         """Return *name*, suffixed with ``(2)``, ``(3)``… if another channel
         already uses it (case-insensitive)."""
-        taken = {c.name.casefold() for i, c in enumerate(self._channels) if i != exclude}
-        if name.casefold() not in taken:
-            return name
-        n = 2
-        while f"{name} ({n})".casefold() in taken:
-            n += 1
-        return f"{name} ({n})"
+        others = (c.name for i, c in enumerate(self._channels) if i != exclude)
+        return unique_name(name, others, "{} ({})")
