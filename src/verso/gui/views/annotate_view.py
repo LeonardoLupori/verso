@@ -26,7 +26,6 @@ from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from verso.engine.annotations import point_coords_by_image
 from verso.engine.frames import (
     flip_array,
-    flip_pixel_indices,
     flip_points,
     original_to_working,
     working_to_original,
@@ -623,13 +622,12 @@ class AnnotateView(QWidget):
             area.masks[area.mask_key(self._section.image_key)] = mask
 
     def _stroke_to_mask_coords(self, points: list[tuple[float, float]]) -> np.ndarray:
-        """Display coords → working-res mask coords (clamp, then undo flips)."""
-        h, w = self._raw_image.shape[:2]
-        pts = np.asarray(points, dtype=float)
-        pts[:, 0] = np.clip(pts[:, 0], 0.0, float(w - 1))
-        pts[:, 1] = np.clip(pts[:, 1], 0.0, float(h - 1))
+        """Display points (continuous coordinates) → the working-res mask's on-disk frame."""
+        h, w = require(self._raw_image).shape[:2]
         pp = require(self._section).preprocessing
-        return flip_pixel_indices(pts, w, h, pp.flip_horizontal, pp.flip_vertical)
+        return flip_points(
+            np.asarray(points, dtype=float), w, h, pp.flip_horizontal, pp.flip_vertical
+        )
 
     @staticmethod
     def _shift_held() -> bool:

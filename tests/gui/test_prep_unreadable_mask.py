@@ -42,8 +42,9 @@ def _prep_with_mask(qtbot, tmp_path: Path, monkeypatch, mask_bytes: bytes):
 
 
 def _good_mask_bytes(tmp_path: Path) -> bytes:
+    """A readable mask, empty so that every painting gesture changes it."""
     good = tmp_path / "good.png"
-    save_mask(np.ones((8, 10), dtype=bool), good)
+    save_mask(np.zeros((8, 10), dtype=bool), good)
     return good.read_bytes()
 
 

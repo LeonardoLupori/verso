@@ -130,45 +130,56 @@ def test_mask_to_rgba_positive_and_negative_polarity() -> None:
     np.testing.assert_array_equal(negative[0, 1], [1, 2, 3, 128])
 
 
-def test_apply_freehand_stroke_adds_and_erases_polygon() -> None:
+def test_apply_freehand_stroke_fills_the_pixels_whose_centres_are_inside() -> None:
     mask = np.zeros((10, 10), dtype=bool)
-    polygon = np.array([[1, 2], [8, 2], [8, 4], [1, 4]])  # (x, y): wide and short
+    # (x, y) in continuous coordinates: wide and short, edges on pixel borders.
+    polygon = np.array([[1, 2], [8, 2], [8, 4], [1, 4]])
 
     added = apply_freehand_stroke(mask, polygon, add=True)
     erased = apply_freehand_stroke(added, polygon, add=False)
 
-    assert added[3, 7]  # row y = 3, column x = 7
-    assert not added[7, 3]
-    assert not erased[3, 7]
+    expected = np.zeros((10, 10), dtype=bool)
+    expected[2:4, 1:8] = True  # rows y in [2, 4), columns x in [1, 8)
+    np.testing.assert_array_equal(added, expected)
+    assert not erased.any()
 
 
-def test_apply_brush_stroke_single_point_paints_disk() -> None:
+def test_apply_brush_stroke_single_point_paints_a_disk_round_its_pixel() -> None:
     mask = np.zeros((50, 50), dtype=bool)
-    out = apply_brush_stroke(mask, np.array([[25, 25]]), radius=5, add=True)
+    out = apply_brush_stroke(mask, np.array([[25.5, 25.5]]), radius=5, add=True)
 
-    assert out[25, 25]
-    assert out[25, 29]  # within radius
-    assert not out[25, 40]  # outside radius
-    assert not mask[25, 25]  # original untouched
+    rows, cols = np.ogrid[:50, :50]
+    np.testing.assert_array_equal(out, (rows - 25) ** 2 + (cols - 25) ** 2 < 5**2)
+    assert not mask.any()  # original untouched
 
 
 def test_apply_brush_stroke_paints_the_straight_line_between_points() -> None:
     mask = np.zeros((60, 60), dtype=bool)
-    out = apply_brush_stroke(mask, np.array([[10, 5], [40, 50]]), radius=2, add=True)
+    # From the centre of pixel (row 5, col 10) to the centre of pixel (row 50, col 40).
+    out = apply_brush_stroke(mask, np.array([[10.5, 5.5], [40.5, 50.5]]), radius=2, add=True)
 
     # Every point of the segment is painted, and nothing far from it is.
     for t in np.linspace(0.0, 1.0, 16):
-        assert out[round(5 + 45 * t), round(10 + 30 * t)]
+        assert out[int(5.5 + 45 * t), int(10.5 + 30 * t)]
     rows, cols = np.nonzero(out)
-    # Distance of each painted pixel from the line through (10, 5) and (40, 50).
+    # Distance of each painted pixel's centre from the stroke's line.
     distance = np.abs(45 * (cols - 10) - 30 * (rows - 5)) / np.hypot(45, 30)
-    assert distance.max() < 3.0
+    assert distance.max() < 2.0
     assert not out[5, 40] and not out[50, 10]
+
+
+def test_apply_brush_stroke_from_far_off_the_mask_paints_only_the_part_on_it() -> None:
+    mask = np.zeros((10, 10), dtype=bool)
+    out = apply_brush_stroke(mask, np.array([[-1000.0, 5.5], [5.5, 5.5]]), radius=1, add=True)
+
+    expected = np.zeros((10, 10), dtype=bool)
+    expected[5, :6] = True
+    np.testing.assert_array_equal(out, expected)
 
 
 def test_apply_brush_stroke_erases() -> None:
     mask = np.ones((30, 30), dtype=bool)
-    out = apply_brush_stroke(mask, np.array([[15, 15]]), radius=4, add=False)
+    out = apply_brush_stroke(mask, np.array([[15.5, 15.5]]), radius=4, add=False)
 
     assert not out[15, 15]
     assert out[0, 0]  # outside the brush untouched
@@ -312,8 +323,8 @@ def test_apply_brush_stroke_empty_points_is_noop() -> None:
 
 def test_apply_brush_stroke_zero_radius_clamped_to_1() -> None:
     mask = np.zeros((20, 20), dtype=bool)
-    out = apply_brush_stroke(mask, np.array([[10, 10]]), radius=0, add=True)
-    assert out[10, 10]
+    out = apply_brush_stroke(mask, np.array([[10.5, 10.5]]), radius=0, add=True)
+    assert np.argwhere(out).tolist() == [[10, 10]]
 
 
 # ---------------------------------------------------------------------------

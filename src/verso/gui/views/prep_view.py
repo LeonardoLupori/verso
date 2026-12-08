@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.drafts import commit_prep_draft
-from verso.engine.frames import flip_pixel_indices
+from verso.engine.frames import flip_points
 from verso.engine.model.project import ChannelSpec, Section
 from verso.engine.preprocessing import (
     apply_brush_stroke,
@@ -481,17 +481,16 @@ class PrepView(BaseCanvasView):
             return
         mods = QGuiApplication.keyboardModifiers()
         self._stroke_erase = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-        point = self._clamped_display_point(x, y)
         self._ensure_mask()
         self._push_undo()
-        self._paint_brush_segment([point])
+        self._paint_brush_segment([(x, y)])
 
     def _on_canvas_drag_started(self, x: float, y: float) -> None:
         if self._raw_image is None or self._section is None or not self._mask_editable():
             return
         mods = QGuiApplication.keyboardModifiers()
         self._stroke_erase = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-        point = self._clamped_display_point(x, y)
+        point = (x, y)
         self._stroke_points = [point]
         self._stroke_active = True
         self._canvas.clear_stroke_preview()
@@ -504,7 +503,7 @@ class PrepView(BaseCanvasView):
     def _on_canvas_dragged(self, x: float, y: float) -> None:
         if not self._stroke_active:
             return
-        point = self._clamped_display_point(x, y)
+        point = (x, y)
         if self._draw_mode == "brush":
             # Paint the new segment (previous point → this one) into the mask.
             prev = self._stroke_points[-1]
@@ -518,7 +517,7 @@ class PrepView(BaseCanvasView):
     def _on_canvas_drag_ended(self, x: float, y: float) -> None:
         if not self._stroke_active:
             return
-        point = self._clamped_display_point(x, y)
+        point = (x, y)
         self._stroke_active = False
         self._canvas.clear_stroke_preview()
 
@@ -537,48 +536,35 @@ class PrepView(BaseCanvasView):
         self._ensure_mask()
         self._push_undo()
         pts = self._stroke_points_to_mask_coords(self._stroke_points)
-        self._current_mask = apply_freehand_stroke(
-            require(self._current_mask),
-            pts,
-            add=not self._stroke_erase,
-        )
         self._stroke_points.clear()
-        self._mark_mask_edited()
-        self._update_mask_overlay()
+        self._set_mask(
+            apply_freehand_stroke(require(self._current_mask), pts, add=not self._stroke_erase)
+        )
 
     def _paint_brush_segment(self, display_points: list[tuple[float, float]]) -> None:
         """Stamp the brush along ``display_points`` into the live mask."""
         pts = self._stroke_points_to_mask_coords(display_points)
-        self._current_mask = apply_brush_stroke(
-            require(self._current_mask),
-            pts,
-            radius=self._brush_radius,
-            add=not self._stroke_erase,
+        self._set_mask(
+            apply_brush_stroke(
+                require(self._current_mask),
+                pts,
+                radius=self._brush_radius,
+                add=not self._stroke_erase,
+            )
         )
+
+    def _set_mask(self, mask: np.ndarray) -> None:
+        """Take a painted mask; a stroke that changed nothing is not an edit."""
+        if np.array_equal(mask, require(self._current_mask)):
+            return
+        self._current_mask = mask
         self._mark_mask_edited()
         self._update_mask_overlay()
 
-    def _clamped_display_point(self, x: float, y: float) -> tuple[float, float]:
-        if self._raw_image is None:
-            return x, y
-        h, w = self._raw_image.shape[:2]
-        return (
-            min(max(x, 0.0), float(w - 1)),
-            min(max(y, 0.0), float(h - 1)),
+    def _stroke_points_to_mask_coords(self, points: list[tuple[float, float]]) -> np.ndarray:
+        """Display points (continuous coordinates) → the mask's on-disk frame."""
+        h, w = require(self._raw_image).shape[:2]
+        pp = require(self._section).preprocessing
+        return flip_points(
+            np.asarray(points, dtype=float), w, h, pp.flip_horizontal, pp.flip_vertical
         )
-
-    def _stroke_points_to_mask_coords(
-        self,
-        points: list[tuple[float, float]],
-    ) -> np.ndarray:
-        if self._raw_image is None:
-            return np.asarray(points, dtype=float)
-
-        h, w = self._raw_image.shape[:2]
-        pts = np.asarray(points, dtype=float)
-        pts[:, 0] = np.clip(pts[:, 0], 0.0, float(w - 1))
-        pts[:, 1] = np.clip(pts[:, 1], 0.0, float(h - 1))
-        if self._section is None:
-            return pts
-        pp = self._section.preprocessing
-        return flip_pixel_indices(pts, w, h, pp.flip_horizontal, pp.flip_vertical)

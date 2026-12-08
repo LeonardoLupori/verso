@@ -11,10 +11,10 @@ module also maps coordinates between working and original resolution
 Two coordinate conventions exist and each has its own flip:
 
 * **Continuous coordinates** (canvas scene coordinates, annotation points,
-  control points): pixel ``i`` covers ``[i, i + 1)``, so a frame of width
-  ``W`` spans ``[0, W]`` and the flip is ``x -> W - x``.
-  Use :func:`flip_points`.
-* **Pixel indices** (array rows/columns, rasterised strokes): pixel ``i`` is
+  control points, brush and freehand strokes): pixel ``i`` covers
+  ``[i, i + 1)``, so a frame of width ``W`` spans ``[0, W]`` and the flip is
+  ``x -> W - x``. Use :func:`flip_points`.
+* **Pixel indices** (array rows/columns): pixel ``i`` is
   the integer ``i``, so the flip is ``i -> W - 1 - i``, exactly what
   ``np.fliplr`` does to an array. Use :func:`flip_pixel_indices` and
   :func:`flip_array`.

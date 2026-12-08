@@ -200,8 +200,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
     `prep_view`, `annotate_view`, `deepslice` and `filmstrip`.~~ Only the
     filmstrip still mirrors its tiles itself, with a Qt transform (display only).
   - ~~Point flips exist in two versions with different formulas.~~
-  - The stroke→mask conversion (clamp, then flip) is still copied between Prep
-    and Annotate.
+  - ~~The stroke→mask conversion (clamp, then flip) is still copied between Prep
+    and Annotate.~~ **Solved (#150):** strokes are continuous coordinates, so
+    each view converts them with one `flip_points` call and no clamp.
 - **Boundary mask:** `atlas.boundary_mask` and `export_images._boundary_mask`
   are identical.
 - **Voxel-sampling block:** copied three times in `atlas.py`, plus a fourth

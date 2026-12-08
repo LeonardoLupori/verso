@@ -193,12 +193,13 @@ def test_a_brush_drag_paints_along_the_stroke_as_one_edit(make_view):
 def test_a_brush_on_a_flipped_section_paints_the_unflipped_mask(make_view):
     area = AreaAnnotation(title="a")
     view = make_view(area, flip_h=True)
-    view.set_brush_size(2)
+    view.set_brush_size(1)  # a dab of one pixel
 
-    view._on_canvas_clicked(5.0, 15.0)  # near the left edge of the display
+    view._on_canvas_clicked(5.5, 15.5)  # the centre of displayed pixel (row 15, col 5)
 
-    mask = area.masks[_KEY]
-    assert mask[15, _W - 1 - 5] and not mask[15, 5]
+    expected = np.zeros((_H, _W), dtype=bool)
+    expected[15, _W - 1 - 5] = True
+    np.testing.assert_array_equal(area.masks[_KEY], expected)
 
 
 def test_shift_erases(make_view, monkeypatch):
@@ -223,10 +224,13 @@ def test_a_freehand_stroke_fills_its_outline_on_release(make_view):
     _drag(view, (5.0, 5.0), (30.0, 5.0))  # two points enclose nothing
     assert _KEY not in area.masks and started == []
 
-    _drag(view, (5.0, 5.0), (30.0, 5.0), (30.0, 25.0), (5.0, 25.0))
+    # Out past the right edge: the part on the image fills the pixels whose centres
+    # are inside, and the rest is cut.
+    _drag(view, (5.0, 5.0), (45.0, 5.0), (45.0, 25.0), (5.0, 25.0))
 
-    mask = area.masks[_KEY]
-    assert mask[15, 20] and not mask[15, 35] and not mask[2, 20]
+    expected = np.zeros((_H, _W), dtype=bool)
+    expected[5:25, 5:] = True
+    np.testing.assert_array_equal(area.masks[_KEY], expected)
     assert (len(started), len(committed)) == (1, 1)
 
 

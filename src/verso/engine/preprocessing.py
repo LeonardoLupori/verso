@@ -179,7 +179,12 @@ def apply_freehand_stroke(
     polygon_xy: np.ndarray,
     add: bool,
 ) -> np.ndarray:
-    """Fill a freehand polygon into a copy of the mask."""
+    """Fill a freehand polygon into a copy of the mask.
+
+    ``polygon_xy`` is in continuous mask coordinates (pixel ``i`` covers
+    ``[i, i + 1)``, see :mod:`verso.engine.frames`): a pixel is filled when its
+    centre is inside the polygon. The part of the polygon off the mask is cut.
+    """
     from skimage.draw import polygon
 
     out = np.asarray(mask, dtype=bool).copy()
@@ -187,7 +192,8 @@ def apply_freehand_stroke(
     if pts.ndim != 2 or pts.shape[1] != 2 or len(pts) < 3:
         return out
 
-    rows, cols = polygon(pts[:, 1], pts[:, 0], shape=out.shape)
+    # skimage puts pixel centres at integers.
+    rows, cols = polygon(pts[:, 1] - 0.5, pts[:, 0] - 0.5, shape=out.shape)
     out[rows, cols] = bool(add)
     return out
 
@@ -200,10 +206,13 @@ def apply_brush_stroke(
 ) -> np.ndarray:
     """Paint filled disks of ``radius`` along a brush stroke into a copy of the mask.
 
-    Unlike :func:`apply_freehand_stroke`, a single point paints one disk. Sparse
-    drag samples are densified along each segment so fast strokes leave no gaps.
-    ``add=True`` sets painted pixels to True; ``add=False`` clears them. Radius is
-    measured in mask pixels.
+    ``points_xy`` is in continuous mask coordinates (pixel ``i`` covers
+    ``[i, i + 1)``, see :mod:`verso.engine.frames`): a pixel is painted when its
+    centre is within ``radius`` of the stroke, and the part of a disk off the mask
+    is cut. Unlike :func:`apply_freehand_stroke`, a single point paints one disk.
+    Sparse drag samples are densified along each segment so fast strokes leave no
+    gaps. ``add=True`` sets painted pixels to True; ``add=False`` clears them.
+    Radius is measured in mask pixels.
     """
     from skimage.draw import disk
 
@@ -213,9 +222,15 @@ def apply_brush_stroke(
         return out
     radius = max(int(radius), 1)
     value = bool(add)
+    h, w = out.shape
 
     def stamp(cx: float, cy: float) -> None:
-        rr, cc = disk((cy, cx), radius, shape=out.shape)
+        # Most of a drag that starts far outside the mask paints nothing; skip
+        # those disks cheaply.
+        if not (-radius <= cx <= w + radius and -radius <= cy <= h + radius):
+            return
+        # skimage puts pixel centres at integers.
+        rr, cc = disk((cy - 0.5, cx - 0.5), radius, shape=out.shape)
         out[rr, cc] = value
 
     stamp(pts[0, 0], pts[0, 1])

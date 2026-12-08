@@ -51,8 +51,14 @@ Pure / headless-safe. Public API used by `PrepView`:
 | `load_mask(path, shape)` | Load slice-mask PNG, resize to working-res bool |
 | `save_mask(mask, path)` | Write bool mask as 1-channel PNG |
 | `mask_to_rgba(mask, negative, opacity, color)` | Bool → RGBA overlay |
-| `apply_freehand_stroke(mask, polygon_xy, add)` | Polygon fill (on drag-release) |
-| `apply_brush_stroke(mask, points_xy, radius, add)` | Disk stamps along a segment |
+| `apply_freehand_stroke(mask, polygon_xy, add)` | Polygon fill (on drag-release): the pixels whose centres are inside |
+| `apply_brush_stroke(mask, points_xy, radius, add)` | Disk stamps along a segment: the pixels whose centres are within `radius` |
+
+Both stroke functions take continuous coordinates (pixel `i` covers `[i, i + 1)`,
+see `engine/frames.py`), so a stroke paints exactly under the cursor. Prep and
+Annotate convert canvas points with `flip_points` and do not clamp them: the
+part of a stroke off the image paints nothing. In Prep, a stroke that leaves the
+mask unchanged is not an edit.
 | `detect_foreground(rgb)` | Auto-segment tissue (Otsu + largest CC + close) |
 | `morph_mask(mask, pixels, operation)` | Erode / dilate |
 
