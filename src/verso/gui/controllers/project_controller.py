@@ -189,8 +189,11 @@ class ProjectController:
         if path:
             self.open_project_path(Path(path))
 
-    def open_project_path(self, project_path: Path) -> None:
-        """Load a project from ``project_path`` (public; also used by drag-drop)."""
+    def open_project_path(self, project_path: Path) -> bool:
+        """Load a project from ``project_path`` (also used by drag-drop and Discard all).
+
+        Returns True when it loaded; a failure is reported to the user.
+        """
         from verso.engine.settings import set_last_project_dir
 
         try:
@@ -199,10 +202,11 @@ class ProjectController:
         except Exception as exc:
             _log.exception("Cannot open project %s", project_path)
             QMessageBox.critical(self._window, "Cannot open project", str(exc))
-            return
+            return False
         # Only remember folders a project actually loaded from, so a failed
         # open cannot leave the next Open dialog pointing somewhere useless.
         set_last_project_dir(project_path)
+        return True
 
     def new_project(self) -> None:
         self._open_new_project_dialog()
@@ -408,17 +412,24 @@ class ProjectController:
         path = Path(picked)
         return path.with_suffix(".json") if path.suffix == "" else path
 
-    def discard_all(self) -> None:
-        """Drop every unsaved edit by reloading the last-saved project from disk."""
+    def discard_all(self) -> bool:
+        """Drop every unsaved edit by reloading the project as last saved.
+
+        The window stays on the same view and section. Returns False when the
+        project has no file or its file cannot be read (the user is told); then
+        nothing is dropped.
+        """
         path = self._state.project_path
-        self._state.clear_all_edits()
-        if path is None or not path.exists():
-            return
-        try:
-            project = Project.load(path)
-        except Exception:
-            return
-        self._state.load_project(project, path)
+        if path is None:
+            return False
+        view = self._window._stack.currentIndex()
+        index = self._state.section_index
+        if not self.open_project_path(path):
+            return False
+        # Section first, so that switching to the view loads that section once.
+        self._state.set_section(index)
+        self._window._switch_view(view)
+        return True
 
     # ------------------------------------------------------------------
     # Flip invalidation (the alignment is tied to the image coordinate frame)

@@ -631,28 +631,69 @@ def test_cancelling_the_file_prompt_of_a_project_without_a_file_saves_nothing(op
 # ----------------------------------------------------------------------
 
 
-def test_discard_all_reloads_the_last_saved_project(opened):
+def test_discard_all_reloads_the_last_saved_project_on_the_same_view_and_section(opened):
     window, path = opened
     state = window._state
     before = state.project
     s1, s2, _s3 = before.sections
+    _show(window, menus.VIEW_ALIGN, 1)
     _edit_plane(window, s1)
     s2.warp.control_points.append(ControlPoint(0.1, 0.2, 0.3, 0.4))
     state.mark_dirty(s2.id, "warp")
-    s2.preprocessing.flip_horizontal = True
+    state.set_working(s2.id, "prep", np.ones((80, 100), dtype=bool))  # an unsaved mask
     state.mark_dirty(s2.id, "prep")
-    state.set_section(1)
 
-    window._project.discard_all()
+    assert window._project.discard_all() is True
 
     assert state.project is not before
     assert state.project_path == path
     assert not state.any_dirty()
+    assert not state.has_working(s2.id, "prep")
     r1, r2, _r3 = state.project.sections
     assert r1.alignment.current_anchoring == SMALL_CORONAL
     assert r1.alignment.stored_anchoring == SMALL_CORONAL
-    assert r2.warp.control_points == [] and not r2.preprocessing.flip_horizontal
-    assert state.section_index == 0
+    assert r2.warp.control_points == []
+    assert window._current_mode == "align" and state.section_index == 1
+    assert window._panel.section is r2
+
+
+def _unreadable(path, monkeypatch) -> list[str]:
+    """Make the project file unreadable; returns the titles of the errors shown."""
+    path.write_text("not a project", encoding="utf-8")
+    shown: list[str] = []
+    monkeypatch.setattr(
+        project_controller.QMessageBox, "critical", lambda _p, title, _text: shown.append(title)
+    )
+    return shown
+
+
+def test_discard_at_the_prompt_stops_the_caller_when_the_file_cannot_be_read(opened, monkeypatch):
+    """Nothing is dropped: the edits stay, unsaved, instead of being taken as saved."""
+    window, path = opened
+    before = window._state.project
+    edited = _edit_plane(window, before.sections[1])
+    shown = _unreadable(path, monkeypatch)
+    _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Discard)
+
+    assert window.confirm_discard_active_draft() is False
+
+    assert shown == ["Cannot open project"]
+    assert window._state.project is before
+    assert before.sections[1].alignment.current_anchoring == edited
+    assert window._state.is_dirty("s002", "align")
+
+
+def test_discard_when_closing_closes_without_reading_the_file(opened, monkeypatch):
+    """So a window whose project file can no longer be read can still be closed."""
+    window, path = opened
+    _edit_plane(window, window._state.project.sections[0])
+    window.show()
+    shown = _unreadable(path, monkeypatch)
+    _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Discard)
+
+    assert window.close() is True
+
+    assert shown == [] and not window.isVisible()
 
 
 # ----------------------------------------------------------------------

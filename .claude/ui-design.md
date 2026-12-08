@@ -170,6 +170,10 @@ slice/view navigation. Close,
 open-other-project, import, batch, and export all route through
 `MainWindow.confirm_discard_active_draft()` which offers
 **Save all / Discard all / Cancel** across every dirty section.
+**Discard all** reloads the project as last saved and keeps the view and
+section on screen; if the project file cannot be read, it says so and the
+operation is cancelled with every edit kept. When the window is closing,
+Discard all reloads nothing and the window closes.
 
 `Ctrl+S` (File → **Save all**) is global, not view-scoped. It calls the
 active view's `save()` first if that view has unsaved edits, then persists every remaining dirty

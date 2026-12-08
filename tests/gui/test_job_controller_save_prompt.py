@@ -41,11 +41,15 @@ def _section(sid: str, *, saved: bool, **kwargs) -> Section:
 
 
 def _discard_to(reloaded: Project):
-    """An ``on_prompt`` answering Discard all: the project is reloaded from disk."""
+    """An ``on_prompt`` answering Discard all: the project is reloaded from disk.
+
+    The reload makes new section objects; the current section stays at its
+    position, the first in these one-section projects.
+    """
 
     def discard(state):
         state.project = reloaded
-        state.current_section = reloaded.sections[0]  # load_project resets to section 0
+        state.current_section = reloaded.sections[0]
 
     return discard
 

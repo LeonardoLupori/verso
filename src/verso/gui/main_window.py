@@ -122,7 +122,7 @@ class MainWindow(QMainWindow):
         # No check for running jobs: a job's modal dialog blocks this window, its
         # close button included, and quitting stops at the dialog, which refuses
         # to close (see JobProgressDialog).
-        if not self.confirm_discard_active_draft():
+        if not self.confirm_discard_active_draft(closing=True):
             event.ignore()
             return
         if self._state.is_loading_atlas:
@@ -249,13 +249,18 @@ class MainWindow(QMainWindow):
             return self._warp
         return None
 
-    def confirm_discard_active_draft(self) -> bool:
+    def confirm_discard_active_draft(self, *, closing: bool = False) -> bool:
         """Prompt when unsaved edits exist anywhere before a disruptive operation.
 
         Offers Save all / Discard all / Cancel across every dirty section and any
         unsaved annotation edits.  Returns True if the caller may proceed (nothing
-        dirty, or the user chose Save all / Discard all); False on Cancel (or a
-        cancelled Save-As).
+        dirty, or the user chose Save all / Discard all); False on Cancel, or when
+        the save or the reload behind Discard all failed.
+
+        Args:
+            closing: The window is closing. Discard all then reloads nothing, as
+                nothing reads the project afterwards; so the window closes even
+                when its project file can no longer be read.
         """
         annotations_dirty = self._annotations.is_dirty()
         if not self._state.any_dirty() and not annotations_dirty:
@@ -284,8 +289,7 @@ class MainWindow(QMainWindow):
         if reply == QMessageBox.StandardButton.Save:
             return self._project.save_all()
         if reply == QMessageBox.StandardButton.Discard:
-            self._project.discard_all()
-            return True
+            return closing or self._project.discard_all()
         return False
 
     def sync_dependent_ui(self, *, write: bool = False, reload_active: bool = False) -> None:

@@ -145,10 +145,6 @@ class AppState(QObject):
     def any_dirty(self) -> bool:
         return self._drafts.any_dirty()
 
-    def clear_all_edits(self) -> None:
-        """Forget every unsaved edit (registry + resident drafts) without saving."""
-        self._drafts.clear_all()
-
     def forget_section(self, section_id: str) -> None:
         """Drop all edit bookkeeping for a section being removed from the project."""
         self._drafts.forget_section(section_id)

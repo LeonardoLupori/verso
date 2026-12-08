@@ -63,7 +63,7 @@ def main_window(monkeypatch):
 
     window = MainWindow()
     yield window
-    window._state.clear_all_edits()
+    window._state._drafts.clear_all()
     try:
         assert window.close()  # nothing unsaved, so no prompt and the shutdowns ran
     finally:
