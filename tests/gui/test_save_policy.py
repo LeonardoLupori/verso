@@ -3,8 +3,9 @@
 Edits are drafts until saved. Whatever writes the project file, the file holds
 each section's alignment and warp as last saved, never an unsaved edit (issue
 #77). Save all (Ctrl+S) saves the active view plus every other unsaved section
-and step, then writes the project file once; Discard all reloads the last-saved
-project; anything that would lose drafts first asks Save / Discard / Cancel
+and step, then writes the project file once; Discard all, and File > Revert to
+saved after asking, reload the last-saved project; anything that would lose
+drafts first asks Save / Discard / Cancel
 (``MainWindow.confirm_discard_active_draft``).
 """
 
@@ -81,8 +82,9 @@ def _answer_unsaved_prompt(monkeypatch, button) -> list[str]:
     return asked
 
 
-def _save_all_action(window) -> QAction:
-    return next(a for a in window.findChildren(QAction) if a.text() == "&Save all")
+def _action(window, text: str) -> QAction:
+    """The window's menu action labelled ``text``."""
+    return next(a for a in window.findChildren(QAction) if a.text() == text)
 
 
 def _edit_plane(window, section) -> list[float]:
@@ -408,7 +410,7 @@ def test_save_all_saves_the_active_view_and_every_other_draft_in_one_write(opene
     edited = _edit_plane(window, s1)
     writes = _count_project_writes(monkeypatch)
 
-    _save_all_action(window).trigger()  # File > Save all, Ctrl+S
+    _action(window, "&Save all").trigger()  # File > Save all, Ctrl+S
 
     assert writes == [path]
     assert not state.any_dirty()
@@ -472,7 +474,8 @@ def test_the_align_save_button_is_idle_on_a_saved_untouched_section(opened):
 
 
 def test_save_all_is_on_ctrl_s(main_window):
-    assert _save_all_action(main_window).shortcut() == QKeySequence(QKeySequence.StandardKey.Save)
+    save_all = _action(main_window, "&Save all")
+    assert save_all.shortcut() == QKeySequence(QKeySequence.StandardKey.Save)
 
 
 def test_save_all_keeps_the_plane_unsaved_control_points_were_placed_on(opened):
@@ -694,6 +697,62 @@ def test_discard_when_closing_closes_without_reading_the_file(opened, monkeypatc
     assert window.close() is True
 
     assert shown == [] and not window.isVisible()
+
+
+# ----------------------------------------------------------------------
+# File > Revert to saved
+# ----------------------------------------------------------------------
+
+
+def _revert_to_saved(window, monkeypatch, button) -> list[str]:
+    """Run File > Revert to saved, answering its question with ``button``.
+
+    Returns the titles of the questions asked.
+    """
+    asked: list[str] = []
+
+    def question(_parent, title, *_args):
+        asked.append(title)
+        return button
+
+    monkeypatch.setattr(project_controller.QMessageBox, "question", question)
+    _action(window, "&Revert to saved…").trigger()
+    return asked
+
+
+def test_revert_to_saved_brings_back_the_alignments_deepslice_replaced(opened, monkeypatch):
+    """Issue #149: what was saved before DeepSlice comes back, plane and control points."""
+    window, path = opened
+    point = _saved_point_on_s1(window)
+    saved_file = path.read_bytes()
+    _run_deepslice_on_s1(window, monkeypatch)
+    _show(window, menus.VIEW_ALIGN, 1)
+
+    asked = _revert_to_saved(window, monkeypatch, QMessageBox.StandardButton.Yes)
+
+    assert asked == ["Revert to saved"]
+    r1, r2, _r3 = window._state.project.sections
+    assert r1.alignment.registered_anchoring == SMALL_CORONAL
+    assert r1.alignment.current_anchoring == SMALL_CORONAL
+    assert r1.warp.control_points == [point]
+    assert r2.alignment.has_current_anchoring and not r2.alignment.is_registered
+    assert not window._state.any_dirty()
+    assert path.read_bytes() == saved_file
+    assert window._current_mode == "align" and window._state.section_index == 1
+
+
+def test_no_at_revert_to_saved_changes_nothing(opened, monkeypatch):
+    window, path = opened
+    before = window._state.project
+    edited = _edit_plane(window, before.sections[1])
+    saved_file = path.read_bytes()
+
+    _revert_to_saved(window, monkeypatch, QMessageBox.StandardButton.No)
+
+    assert window._state.project is before
+    assert before.sections[1].alignment.current_anchoring == edited
+    assert window._state.is_dirty("s002", "align")
+    assert path.read_bytes() == saved_file
 
 
 # ----------------------------------------------------------------------

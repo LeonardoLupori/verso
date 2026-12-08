@@ -21,7 +21,6 @@ from verso.engine.anchoring import (
     pack_series_anchoring,
     plane_tilt_deg,
     propagate_series_anchorings,
-    reset_in_progress_to_default_proposals,
     rotate_anchoring,
     scale_anchoring,
     series_default_anchoring,
@@ -625,67 +624,6 @@ def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling()
     assert sections[1].alignment.source == "manual"
     # The untouched third section is seeded: one keyframe, so the end of the series.
     np.testing.assert_allclose(sections[2].alignment.current_anchoring, _coronal(52.7))
-
-
-# ---------------------------------------------------------------------------
-# reset_in_progress_to_default_proposals: what undoes a DeepSlice run
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("include_complete", [False, True], ids=["proposals", "complete"])
-def test_reset_replaces_alignments_by_default_proposals(include_complete):
-    """Proposals (here DeepSlice's) are replaced; with ``include_complete``,
-    saved alignments too."""
-    plane = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-    sections = [
-        make_section(sid, index, cps=[ControlPoint(0.1, 0.2, 0.3, 0.4)], work=(100, 80))
-        for index, sid in enumerate(["s001", "s002"], 1)
-    ]
-    for section in sections:
-        if include_complete:
-            section.alignment = Alignment.from_plane(plane)
-        else:
-            section.alignment.set_auto_proposal(list(plane), source="deepslice")
-
-    changed = reset_in_progress_to_default_proposals(
-        sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1, include_complete=include_complete
-    )
-
-    assert changed == 2
-    for section in sections:
-        assert section.alignment.status == AlignmentStatus.IN_PROGRESS
-        assert section.alignment.source == "series_interpolation"
-        assert section.alignment.current_anchoring != plane
-        assert section.warp.control_points == []
-
-
-def _tilted_plane(ap: float) -> list[float]:
-    """A 456 × 320 voxel plane centred on (ML 228, AP ``ap``, DV 160), turned 18° about DV."""
-    angle = math.radians(18.0)
-    ux, uy = 456.0 * math.cos(angle), 456.0 * math.sin(angle)
-    return [228.0 - ux / 2, ap - uy / 2, 0.0, ux, uy, 0.0, 0.0, 0.0, 320.0]
-
-
-def test_reset_interpolates_unsaved_sections_between_saved_keyframes():
-    """A saved plane is a keyframe: it stays, and the sections between two of
-    them get the plane in between, keeping the tilt the keyframes share."""
-    sections = [
-        make_section("s001", 1, plane=_tilted_plane(500.0), work=(1000, 800)),
-        make_section("s002", 2, work=(1000, 800)),
-        make_section("s003", 3, plane=_tilted_plane(100.0), work=(1000, 800)),
-    ]
-
-    changed = reset_in_progress_to_default_proposals(
-        sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1
-    )
-
-    assert changed == 1
-    assert sections[0].alignment.current_anchoring == _tilted_plane(500.0)
-    assert sections[2].alignment.current_anchoring == _tilted_plane(100.0)
-    assert sections[1].alignment.source == "series_interpolation"
-    np.testing.assert_allclose(
-        sections[1].alignment.current_anchoring, _tilted_plane(300.0), atol=1e-9
-    )
 
 
 # ---------------------------------------------------------------------------

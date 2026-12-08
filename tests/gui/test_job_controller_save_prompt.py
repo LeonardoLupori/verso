@@ -44,7 +44,7 @@ def _discard_to(reloaded: Project):
     """An ``on_prompt`` answering Discard all: the project is reloaded from disk.
 
     The reload makes new section objects; the current section stays at its
-    position, the first in these one-section projects.
+    position, the first in these tests.
     """
 
     def discard(state):
@@ -67,8 +67,9 @@ def _controller(
 
     ``answer`` is the reply to the action's own question; ``proceed`` is what the
     save prompt returns (False: the user cancelled it). ``messages.persisted``
-    lists, in order, the calls that put the project on disk: taking everything
-    as saved, and writing the project file (which writes the saved steps).
+    lists, in order, the calls that put the project on disk: seeding the
+    default proposals, taking everything as saved, and writing the project
+    file (which writes the saved steps).
     """
     monkeypatch.setattr(job_controller, "ElastixWorker", lambda: None)
     messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, persisted=[], masks=[])
@@ -105,8 +106,7 @@ def _controller(
         return proceed
 
     project_controller = SimpleNamespace(
-        interpolation_axis=1,
-        sync_position_mm=lambda _sections: None,
+        seed_default_proposals=lambda: messages.persisted.append("seed"),
         write_project=lambda: messages.persisted.append("write_project"),
     )
     window = SimpleNamespace(
@@ -150,14 +150,18 @@ def test_clear_all_slice_masks_clears_the_project_reloaded_by_discard(monkeypatc
 
 
 def test_clear_all_alignments_clears_the_project_reloaded_by_discard(monkeypatch):
-    old = make_project(_section("s1", saved=True))
-    reloaded = make_project(_section("s1", saved=True))
+    cps = [ControlPoint(1, 2, 3, 4)]
+    old = make_project(_section("s1", saved=True, cps=cps))
+    reloaded = make_project(_section("s1", saved=True, cps=cps), _section("s2", saved=False))
     controller, messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
 
     controller.clear_all_alignments()
 
-    assert not reloaded.sections[0].alignment.is_registered
-    assert messages.persisted == _SAVED_THEN_WRITTEN
+    for section in reloaded.sections:
+        assert not section.alignment.is_registered
+        assert section.warp.control_points == []
+    # The proposals are seeded before the clear is taken as saved and written.
+    assert messages.persisted == ["seed", *_SAVED_THEN_WRITTEN]
 
 
 @pytest.mark.parametrize("auto", [False, True], ids=["manual", "auto"])

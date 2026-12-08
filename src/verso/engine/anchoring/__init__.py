@@ -54,7 +54,6 @@ from verso.engine.anchoring.series_interpolation import (
     interpolate_anchorings,
     pack_series_anchoring,
     propagate_series_anchorings,
-    reset_in_progress_to_default_proposals,
     series_default_anchoring,
     unpack_series_anchoring,
 )
@@ -75,7 +74,6 @@ __all__ = [
     "plane_tilt_deg",
     "project_onto_plane",
     "propagate_series_anchorings",
-    "reset_in_progress_to_default_proposals",
     "rotate_anchoring",
     "scale_anchoring",
     "series_default_anchoring",

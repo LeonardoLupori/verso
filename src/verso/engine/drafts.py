@@ -52,8 +52,8 @@ def reset_alignment(section: Section) -> None:
 
     Clears both the live and saved planes and the dependent warp. Used wherever
     a registration must be discarded: a flip changing the image coordinate frame
-    (so the old plane no longer applies), the Align view's Reset, and reversing
-    the proposal series before any alignment is stored.
+    (so the old plane no longer applies), the Align view's Reset, and Clear all
+    alignments.
     """
     section.alignment.current_anchoring = [0.0] * 9
     section.alignment.position_mm = None

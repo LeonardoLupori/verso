@@ -71,6 +71,10 @@ def build_menus(window: MainWindow) -> None:
     act_save_as.triggered.connect(window._project.save_project_as)
     file_menu.addAction(act_save_as)
 
+    act_revert = QAction("&Revert to saved…", window)
+    act_revert.triggered.connect(window._project.revert_to_saved)
+    file_menu.addAction(act_revert)
+
     file_menu.addSeparator()
 
     act_quit = QAction("&Quit", window)
@@ -109,11 +113,6 @@ def build_menus(window: MainWindow) -> None:
     window._act_deepslice.setEnabled(False)
     window._act_deepslice.triggered.connect(window._jobs.run_deepslice)
     align_menu.addAction(window._act_deepslice)
-
-    window._act_default_proposal = QAction("&Default proposal", window)
-    window._act_default_proposal.setEnabled(False)
-    window._act_default_proposal.triggered.connect(window._jobs.revert_to_default_proposal)
-    align_menu.addAction(window._act_default_proposal)
 
     align_menu.addSeparator()
     window._act_clear_all_alignments = QAction("&Clear all alignments…", window)

@@ -89,7 +89,7 @@ Implemented in `src/verso/gui/views/align_view.py`.
   accepts it; Save all does not). **Clear edits** reverts
   unsaved anchoring back to the last-saved plane (the default proposal on a
   section that was never saved) and brings back the saved control points
-  that DeepSlice or a proposal emptied with the plane. **Reset** wipes the
+  that DeepSlice emptied with the plane. **Reset** wipes the
   alignment + the slice's warp control points (since they were anchored to
   the old plane).
 
@@ -201,7 +201,11 @@ checkable pill buttons. Right-aligned: the current project name.
 ## Menu bar
 
 - **File** — New / Open / Import (QuickNII, VisuAlign) / Import settings /
-  Save all / Save project as… / Export (XML, QuickNII JSON, VisuAlign JSON) / Quit.
+  Save all / Save project as… / Revert to saved… / Quit.
+  - **Revert to saved…** asks Yes / No, then drops every unsaved edit, the
+    annotations' included, by reloading the project as last saved (the same
+    reload as Discard all), on the same view and section. It is how to undo a
+    DeepSlice run before saving it.
   - **Save project as…** asks for a name and a location (`SaveProjectAsDialog`,
     the same fields and folder preview as New Project; a non-empty folder is
     refused) and makes an independent copy: the project's thumbnails, slice
@@ -214,8 +218,7 @@ checkable pill buttons. Right-aligned: the current project name.
   not per-section).
 - **Batch**
   - **Preprocess**: Autodetect slice masks; *Clear all slice masks*.
-  - **Align**: Run DeepSlice; Default proposal; Reverse proposal;
-    *Clear all alignments*.
+  - **Align**: Run DeepSlice; *Clear all alignments*.
   - **Warp**: Auto-generate control points for all slices; *Clear all manual
     control points*; *Clear all automatic control points* (each enabled only
     when control points of that kind exist in the project).

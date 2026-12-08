@@ -459,10 +459,9 @@ sorted by `slice_index`. After interpolation:
 The two non-slicing axes vary erratically and are quicker to fix by
 hand than to clean up from a bad interpolation.
 
-The Batch → Align → *Reverse proposal* action flips the direction of
-the proposal series along the slicing axis (used when the user
-imported their sections back-to-front); it is only available before
-any alignment has been saved.
+There is no command to re-guess the proposals: they are re-seeded whenever the
+saved planes or the section order change, and File ▸ *Revert to saved* drops
+any proposal DeepSlice made since the last save.
 
 ### Future spec (not yet implemented)
 

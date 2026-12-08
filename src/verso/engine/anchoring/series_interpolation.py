@@ -451,7 +451,7 @@ def interpolate_anchorings(
 
 
 def initialize_default_anchorings(
-    sections: list,
+    sections: list[Section],
     atlas_shape: tuple[int, int, int],
     interpolation_axis: int,
     reverse_axis: bool = False,
@@ -504,38 +504,3 @@ def initialize_default_anchorings(
         if section.alignment.has_current_anchoring and section.warp.control_points:
             continue
         section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
-
-
-def reset_in_progress_to_default_proposals(
-    sections: list[Section],
-    atlas_shape: tuple[int, int, int],
-    interpolation_axis: int,
-    reverse_axis: bool = False,
-    include_complete: bool = False,
-) -> int:
-    """Clear editable suggestions and regenerate default series proposals.
-
-    With ``include_complete`` the saved alignments are replaced too.
-    ``interpolation_axis`` is the anchoring voxel axis the series runs along
-    (0 = ML, 1 = AP, 2 = DV; ``Project.interpolation_axis_index``).
-    """
-    keyframes = [None] * len(sections) if include_complete else _saved_keyframes(sections)
-    propagated = propagate_series_anchorings(
-        image_sizes=[section.resolution_thumbnail_wh for section in sections],
-        slice_indices=[section.slice_index for section in sections],
-        atlas_shape=atlas_shape,
-        interpolation_axis=interpolation_axis,
-        stored_anchorings=keyframes,
-        reverse_axis=reverse_axis,
-        center_proposals=True,
-    )
-
-    changed = 0
-    for section, anchoring, keyframe in zip(sections, propagated, keyframes, strict=False):
-        if keyframe is not None:
-            continue
-        section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
-        section.warp.reset()
-        changed += 1
-
-    return changed

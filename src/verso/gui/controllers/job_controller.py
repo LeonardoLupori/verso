@@ -2,7 +2,7 @@
 
 The job *workers* live in :mod:`verso.gui.jobs`; this controller owns their
 orchestration — DeepSlice, batch slice-mask detection, and automatic (elastix)
-control-point generation — plus the batch clear/reverse operations and the warm
+control-point generation — plus the batch clears and the warm
 elastix child process. It holds the job references and exposes
 :meth:`shutdown` for the window's close handling. Every job runs behind a
 modal dialog (see :class:`~verso.gui.jobs.BackgroundJob`), so nothing else
@@ -235,24 +235,6 @@ class JobController:
     def _on_deepslice_finished(self) -> None:
         self._deepslice_job = None
 
-    def revert_to_default_proposal(self) -> None:
-        project = self._state.project
-        atlas = self._state.atlas
-        if project is None or atlas is None:
-            return
-        if not warn_if_missing_dimensions(self._window, project.sections):
-            return
-        from verso.engine.anchoring import reset_in_progress_to_default_proposals
-
-        changed = reset_in_progress_to_default_proposals(
-            project.sections,
-            atlas.shape,
-            interpolation_axis=self._project.interpolation_axis,
-        )
-        self._project.sync_position_mm(project.sections)
-        self._state.notify_sections_changed()
-        self._state.show_status(f"Restored {changed} default proposals")
-
     # ------------------------------------------------------------------
     # Batch clears
     # ------------------------------------------------------------------
@@ -275,25 +257,22 @@ class JobController:
             return
         # Re-fetch after the confirm gate: a "Discard" reloads the project object.
         project = self._state.project
-        atlas = self._state.atlas
-        if project is None or atlas is None:
+        if project is None or self._state.atlas is None:
             return
+        # Before anything is wiped: the proposals that replace the alignments
+        # need every image's size.
         if not warn_if_missing_dimensions(self._window, project.sections):
             return
 
-        from verso.engine.anchoring import reset_in_progress_to_default_proposals
+        from verso.engine.drafts import reset_alignment
 
-        changed = reset_in_progress_to_default_proposals(
-            project.sections,
-            atlas.shape,
-            interpolation_axis=self._project.interpolation_axis,
-            include_complete=True,
-        )
-        self._project.sync_position_mm(project.sections)
+        for section in project.sections:
+            reset_alignment(section)
+        self._project.seed_default_proposals()
         self._state.record_all_saved()
         self._project.write_project()
         self._state.notify_sections_changed()
-        self._state.show_status(f"Cleared all alignments and restored {changed} default proposals")
+        self._state.show_status("Cleared all alignments")
 
     def clear_all_slice_masks(self) -> None:
         if self._state.project is None or not self._state.project.sections:

@@ -431,6 +431,20 @@ class ProjectController:
         self._window._switch_view(view)
         return True
 
+    def revert_to_saved(self) -> None:
+        """File ▸ Revert to saved: drop every unsaved edit, after asking, and reload the project."""
+        if self._state.project is None:
+            return
+        reply = QMessageBox.question(
+            self._window,
+            "Revert to saved",
+            "Discard every unsaved edit and go back to the project as last saved?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.discard_all()
+
     # ------------------------------------------------------------------
     # Flip invalidation (the alignment is tied to the image coordinate frame)
     # ------------------------------------------------------------------

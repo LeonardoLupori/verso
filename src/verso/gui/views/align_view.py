@@ -378,9 +378,9 @@ class AlignView(BaseCanvasView):
         saved = self._state.saved_steps
         section.alignment = saved.alignment(section)
         if not self._state.is_dirty(section.id, "warp"):
-            # DeepSlice and the default proposal empty the control points of the
-            # plane they replace; they come back with it. (Mirrors what Save
-            # records, see AppState.record_view_saved.)
+            # DeepSlice empties the control points of the plane it replaces;
+            # they come back with it. (Mirrors what Save records, see
+            # AppState.record_view_saved.)
             section.warp = saved.warp(section)
         # A section that was never saved is left without a plane here;
         # _after_revert has the window give it the default proposal again.

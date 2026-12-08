@@ -73,7 +73,6 @@ class MainWindow(QMainWindow):
     _view_buttons: list[QPushButton]
     _project_label: QLabel
     _act_deepslice: QAction
-    _act_default_proposal: QAction
     _act_clear_all_alignments: QAction
     _act_clear_all_slice_masks: QAction
     _act_clear_manual_cps: QAction
@@ -698,7 +697,6 @@ class MainWindow(QMainWindow):
         reason = deepslice_unsupported_reason(project) if project is not None else None
         self._act_deepslice.setEnabled(atlas_ready and reason is None)
         self._act_deepslice.setToolTip(reason or "")
-        self._act_default_proposal.setEnabled(atlas_ready)
         self._act_clear_all_alignments.setEnabled(atlas_ready)
         # Mask + warp wipes only need a project with sections; atlas not required.
         self._act_clear_all_slice_masks.setEnabled(has_sections)
