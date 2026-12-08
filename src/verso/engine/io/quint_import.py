@@ -36,7 +36,7 @@ from pathlib import Path
 
 from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.io.image_io import compute_working_scale, image_dimensions
-from verso.engine.io.quint_io import load_visualign, read_quint_document
+from verso.engine.io.quint_io import load_visualign, quint_slices, read_quint_document
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.project import AXIS_NAME_TO_INDEX, Project, thumbnail_filename
 
@@ -45,15 +45,6 @@ _log = logging.getLogger(__name__)
 # Below this filename-similarity ratio an original is treated as unrelated to a
 # section rather than auto-assigned to it — the user assigns those by hand.
 _MIN_ORIGINAL_SIMILARITY = 0.2
-
-
-def _read_slice_entries(json_path: Path) -> list[dict]:
-    """Return the raw per-slice dicts from a QuickNII/VisuAlign JSON or XML, in file order."""
-    data = read_quint_document(Path(json_path))
-    raw = data.get("slices")
-    if raw is None:
-        raw = data.get("sections", [])
-    return list(raw)
 
 
 def filenames_are_thumbnails(filenames: list[str]) -> bool:
@@ -203,7 +194,7 @@ def match_registration_images(
         the resolved :class:`~pathlib.Path`, and ``unmatched`` is a list of
         ``(index, filename)`` for slices with no match (for manual assignment).
     """
-    raw_sections = _read_slice_entries(Path(json_path))
+    raw_sections = quint_slices(read_quint_document(Path(json_path)))
     by_name, by_stem = _index_folder(Path(folder))
 
     matched: dict[int, Path] = {}
@@ -280,7 +271,7 @@ def build_quint_project(
     """
     json_path = Path(json_path)
     thumbnails_dir = Path(project_dir) / THUMBNAILS_DIRNAME
-    raw_sections = _read_slice_entries(json_path)
+    raw_sections = quint_slices(read_quint_document(Path(json_path)))
     original_paths = original_paths or {}
 
     project = load_visualign(json_path)

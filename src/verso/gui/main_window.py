@@ -450,14 +450,14 @@ class MainWindow(QMainWindow):
 
         self._project_label.setText(project.name)
 
-        # Old project files stored channels per-section rather than at project
-        # level, so project.channels may be empty on load.  Probe the first
-        # available image to seed defaults so the canvas shows something.
+        # A project a script saved from load_quicknii / build_quint_project has
+        # no channels. Probe the first available image to seed defaults so the
+        # canvas shows something.
         if not project.channels and project.sections:
             self._seed_channels_from_first_section(project)
 
         self._overview.load_project(project)
-        self._filmstrip.populate(project.sections, project.channels, project.working_scale)
+        self._filmstrip.populate(project.sections, project.working_scale)
         self._prep.set_channels(project.channels)
         self._annotate.set_channels(project.channels)
         self._panel.set_channels(project.channels)
@@ -475,7 +475,7 @@ class MainWindow(QMainWindow):
         self._switch_view(menus.VIEW_OVERVIEW)
 
     def _seed_channels_from_first_section(self, project) -> None:
-        """Populate project.channels when loading an old project that lacks them."""
+        """Populate project.channels for a project saved without them (see load_project)."""
         from verso.engine.project_setup import seed_channels
 
         seed_channels(project)
@@ -570,7 +570,7 @@ class MainWindow(QMainWindow):
         project = self._state.project
         if project is None:
             return
-        self._filmstrip.populate(project.sections, project.channels, project.working_scale)
+        self._filmstrip.populate(project.sections, project.working_scale)
         self._filmstrip.set_current(self._state.section_index)
         self._overview.refresh()
         self._update_slicing_position()

@@ -13,7 +13,6 @@ from verso.engine.io.quint_import import (
     match_registration_images,
 )
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
-from verso.engine.model.project import Project
 
 # A coronal plane as QuickNII/VisuAlign write it, and the same plane in VERSO's
 # convention (Allen 25 µm: AP -> 527 - AP, DV -> 319 - DV, AP/DV vectors negated).
@@ -269,23 +268,3 @@ def test_build_sets_and_overrides_interpolation_axis(tmp_path: Path):
         json_path, tmp_path / "p3", registration_paths=matched, interpolation_axis="nonsense"
     )
     assert ignored.interpolation_axis == "ML"
-
-
-def test_build_saves_and_reloads(tmp_path: Path):
-    json_path, matched = _matched(tmp_path)
-    proj_dir = tmp_path / "proj"
-    proj_dir.mkdir()
-    project = build_quint_project(json_path, proj_dir, registration_paths=matched)
-
-    out = proj_dir / "p_verso.json"
-    project.save(out)
-
-    assert Project.load(out) == project
-    saved_section = json.loads(out.read_text(encoding="utf-8"))["sections"][0]
-    assert saved_section["alignment"] == {"status": "complete", "anchoring": _VERSO_PLANE}
-    assert saved_section["warp"]["control_points"][0] == {
-        "src_x": 500.0,
-        "src_y": 240.0,
-        "dst_x": 520.0,
-        "dst_y": 232.0,
-    }

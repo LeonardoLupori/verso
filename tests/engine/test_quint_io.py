@@ -102,17 +102,8 @@ def _write(tmp_path: Path, name: str, content: dict | str) -> Path:
 
 def test_markers_to_control_points_pixel_array():
     """Native VisuAlign format: pixel coordinates, taken as they are."""
-    cps = _markers_to_control_points([[500.0, 200.0, 600.0, 180.0]], width=1000, height=800)
+    cps = _markers_to_control_points([[500.0, 200.0, 600.0, 180.0]])
     assert cps == [ControlPoint(src_x=500.0, src_y=200.0, dst_x=600.0, dst_y=180.0)]
-
-
-def test_markers_to_control_points_legacy_dict():
-    """Old VERSO exports: normalised {x, y, dx, dy}, scaled by the image size."""
-    markers = [{"x": 0.5, "y": 0.25, "dx": 0.1, "dy": -0.05}]
-    (cp,) = _markers_to_control_points(markers, width=1000, height=800)
-    # src = (0.5 * 1000, 0.25 * 800); dst = ((0.5 + 0.1) * 1000, (0.25 - 0.05) * 800)
-    assert (cp.src_x, cp.src_y) == pytest.approx((500.0, 200.0))
-    assert (cp.dst_x, cp.dst_y) == pytest.approx((600.0, 160.0))
 
 
 def test_control_points_to_markers():

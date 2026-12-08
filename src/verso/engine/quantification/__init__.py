@@ -450,13 +450,13 @@ def quantify_area(
 
 def _load_annotation(project_dir: Path, title: str, *, kind: str):
     """Load a single annotation by title (``kind`` = ``"area"`` or ``"points"``)."""
-    from verso.engine.io.annotation_io import load_annotations
-    from verso.engine.model.annotation import AreaAnnotation, PointSeries
+    from verso.engine.io.annotation_io import annotation_titles, load_annotations
+    from verso.engine.model.annotation import AREA, POINT_SERIES
 
-    want = AreaAnnotation if kind == "area" else PointSeries
-    matches = [a for a in load_annotations(project_dir) if isinstance(a, want) and a.title == title]
+    want = AREA if kind == "area" else POINT_SERIES
+    matches = [a for a in load_annotations(project_dir) if a.type == want and a.title == title]
     if not matches:
-        available = [a.title for a in load_annotations(project_dir) if isinstance(a, want)]
+        available = annotation_titles(project_dir, want)
         raise QuantificationError(f"No {kind} annotation named {title!r}. Available: {available}")
     return matches[0]
 

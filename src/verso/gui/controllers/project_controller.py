@@ -156,7 +156,7 @@ class ProjectController:
         window._prep.set_channels(project.channels)
         if window._brightness_dialog is not None:
             window._brightness_dialog.set_channels(project.channels)
-        window._filmstrip.populate(project.sections, project.channels, project.working_scale)
+        window._filmstrip.populate(project.sections, project.working_scale)
         window._props.warp.cp.apply_style(project.cp_size, project.cp_shape, project.cp_color)
         window._warp.set_cp_style(project.cp_size, project.cp_shape, project.cp_color)
 
@@ -694,7 +694,7 @@ class ProjectController:
         old_index = self._state.section_index
 
         for section in to_remove:
-            for artifact in removed_section_artifacts(section, surviving):
+            for artifact in removed_section_artifacts(section):
                 with contextlib.suppress(OSError):
                     artifact.unlink(missing_ok=True)
             self._state.forget_section(section.id)

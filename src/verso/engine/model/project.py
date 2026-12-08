@@ -56,15 +56,6 @@ def write_project_json(data: dict[str, Any], path: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _default(cls: type, name: str) -> Any:
-    """Return the declared default of dataclass field ``name`` of ``cls``.
-
-    ``from_dict`` methods use this for keys missing from older project files, so
-    each default is written once, on the field.
-    """
-    return cls.__dataclass_fields__[name].default
-
-
 @dataclass
 class AtlasRef:
     """Reference to a brainglobe atlas.
@@ -86,12 +77,12 @@ class AtlasRef:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> AtlasRef:
-        raw_shape = d.get("shape") or (0, 0, 0)
+        ap, dv, lr = d["shape"]
         return cls(
             name=d["name"],
-            source=d.get("source", _default(cls, "source")),
-            resolution_um=float(d.get("resolution_um", _default(cls, "resolution_um"))),
-            shape=(int(raw_shape[0]), int(raw_shape[1]), int(raw_shape[2])),
+            source=d["source"],
+            resolution_um=float(d["resolution_um"]),
+            shape=(int(ap), int(dv), int(lr)),
         )
 
 
@@ -110,13 +101,13 @@ class ChannelSpec:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ChannelSpec:
-        color = d.get("color", _default(cls, "color"))
+        red, green, blue = d["color"]
         return cls(
             name=d["name"],
-            color=(int(color[0]), int(color[1]), int(color[2])),
-            scale=float(d.get("scale", _default(cls, "scale"))),
-            gamma=float(d.get("gamma", _default(cls, "gamma"))),
-            visible=bool(d.get("visible", _default(cls, "visible"))),
+            color=(int(red), int(green), int(blue)),
+            scale=float(d["scale"]),
+            gamma=float(d["gamma"]),
+            visible=bool(d["visible"]),
         )
 
 
@@ -138,11 +129,7 @@ class Preprocessing:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Preprocessing:
-        # Other keys (e.g. a ``slice_mask_path`` stored by earlier versions) are ignored.
-        return cls(
-            flip_horizontal=d.get("flip_horizontal", False),
-            flip_vertical=d.get("flip_vertical", False),
-        )
+        return cls(flip_horizontal=d["flip_horizontal"], flip_vertical=d["flip_vertical"])
 
 
 def image_file_stem(path: str | Path, scene_index: int) -> str:
@@ -243,12 +230,12 @@ class Section:
             slice_index=d["slice_index"],
             original_path=d["original_path"],
             thumbnail_path="",  # set by Project.use_folder
-            scene_index=int(d.get("scene_index", 0)),
-            resolution_original_wh=tuple(d.get("resolution_original_wh", [0, 0])),
-            resolution_thumbnail_wh=tuple(d.get("resolution_thumbnail_wh", [0, 0])),
-            preprocessing=Preprocessing.from_dict(d.get("preprocessing", {})),
-            alignment=Alignment.from_dict(d.get("alignment", {})),
-            warp=WarpState.from_dict(d.get("warp", {})),
+            scene_index=int(d["scene_index"]),
+            resolution_original_wh=tuple(d["resolution_original_wh"]),
+            resolution_thumbnail_wh=tuple(d["resolution_thumbnail_wh"]),
+            preprocessing=Preprocessing.from_dict(d["preprocessing"]),
+            alignment=Alignment.from_dict(d["alignment"]),
+            warp=WarpState.from_dict(d["warp"]),
         )
 
 
@@ -271,7 +258,6 @@ class Project:
     elastix_params: ElastixParams | None = None
     # What every export does when a section is missing a step.
     export_rules: ExportRules = field(default_factory=ExportRules)
-    version: str = SCHEMA_VERSION
 
     @property
     def interpolation_axis_index(self) -> int:
@@ -280,7 +266,7 @@ class Project:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "version": self.version,
+            "version": SCHEMA_VERSION,
             "name": self.name,
             "atlas": self.atlas.to_dict(),
             "interpolation_axis": self.interpolation_axis,
@@ -332,24 +318,20 @@ class Project:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Project:
-        default_axis = _default(cls, "interpolation_axis")
-        raw_axis = str(d.get("interpolation_axis", default_axis)).upper()
-        interpolation_axis = raw_axis if raw_axis in AXIS_NAME_TO_INDEX else default_axis
-        raw_elastix = d.get("elastix_params")
-        elastix_params = ElastixParams.from_dict(raw_elastix) if raw_elastix else None
+        """Build a project from :meth:`to_dict` output; ``version`` is not read."""
+        raw_elastix = d["elastix_params"]
         project = cls(
             name=d["name"],
             atlas=AtlasRef.from_dict(d["atlas"]),
-            sections=[Section.from_dict(s) for s in d.get("sections", [])],
-            channels=[ChannelSpec.from_dict(c) for c in d.get("channels", [])],
-            cp_size=int(d.get("cp_size", _default(cls, "cp_size"))),
-            cp_shape=str(d.get("cp_shape", _default(cls, "cp_shape"))),
-            cp_color=str(d.get("cp_color", _default(cls, "cp_color"))),
-            interpolation_axis=interpolation_axis,
-            working_scale=float(d.get("working_scale", _default(cls, "working_scale"))),
-            elastix_params=elastix_params,
-            export_rules=ExportRules.from_dict(d.get("export_rules", {})),
-            version=str(d.get("version", SCHEMA_VERSION)),
+            sections=[Section.from_dict(s) for s in d["sections"]],
+            channels=[ChannelSpec.from_dict(c) for c in d["channels"]],
+            cp_size=int(d["cp_size"]),
+            cp_shape=str(d["cp_shape"]),
+            cp_color=str(d["cp_color"]),
+            interpolation_axis=str(d["interpolation_axis"]),
+            working_scale=float(d["working_scale"]),
+            elastix_params=ElastixParams.from_dict(raw_elastix) if raw_elastix else None,
+            export_rules=ExportRules.from_dict(d["export_rules"]),
         )
         project.sort_sections()
         return project

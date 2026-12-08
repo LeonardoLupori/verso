@@ -8,7 +8,6 @@ dialog accepted untouched and the engine call recorded, not executed.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,8 +19,10 @@ from fakes import CORONAL_25UM, fake_atlas, make_project, make_section
 from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportPlan, ExportRules, ExportRun, Step
 from verso.engine.io import export_images, export_stack
+from verso.engine.io.annotation_io import save_annotations
 from verso.engine.io.export_images import ExportOptions
 from verso.engine.io.export_stack import ExportStackOptions
+from verso.engine.model.annotation import AreaAnnotation, PointSeries
 from verso.engine.model.project import ChannelSpec
 from verso.engine.quantification import QuantifyOptions
 from verso.gui.controllers import export_controller
@@ -263,23 +264,6 @@ def test_a_cancelled_dialog_exports_nothing(loaded, monkeypatch):
     assert images == stack == quantify == []
 
 
-def _write_annotation(project_dir: Path, folder: str, meta: str) -> None:
-    path = project_dir / "annotations" / folder / "annotation.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(meta, encoding="utf-8")
-
-
-def test_annotation_titles_are_read_by_kind_without_loading_the_points(tmp_path):
-    _write_annotation(tmp_path, "a", json.dumps({"type": "area", "title": "lesion"}))
-    _write_annotation(tmp_path, "b", json.dumps({"type": "point_series", "title": "cells"}))
-    _write_annotation(tmp_path, "c", json.dumps({"title": "old points"}))  # no type: points
-    _write_annotation(tmp_path, "d", "not json")
-
-    assert ExportController._annotation_titles(tmp_path, "area") == ["lesion"]
-    assert ExportController._annotation_titles(tmp_path, "dots") == ["cells", "old points"]
-    assert ExportController._annotation_titles(tmp_path / "no-project", "dots") == []
-
-
 def test_quantify_runs_the_engine_in_a_job_and_reports_the_folder(
     loaded, qtbot, monkeypatch, done_boxes, tmp_path
 ):
@@ -299,16 +283,16 @@ def test_quantify_runs_the_engine_in_a_job_and_reports_the_folder(
 
 
 @pytest.mark.parametrize(
-    ("kind", "engine_function", "meta"),
+    ("kind", "engine_function", "annotation"),
     [
-        ("dots", "quantify_dots", {"type": "point_series", "title": "cells"}),
-        ("area", "quantify_area", {"type": "area", "title": "lesion"}),
+        ("dots", "quantify_dots", PointSeries(title="cells")),
+        ("area", "quantify_area", AreaAnnotation(title="lesion")),
     ],
 )
 def test_quantify_hands_the_engine_the_chosen_annotation(
-    loaded, qtbot, monkeypatch, done_boxes, tmp_path, kind, engine_function, meta
+    loaded, qtbot, monkeypatch, done_boxes, tmp_path, kind, engine_function, annotation
 ):
-    _write_annotation(tmp_path, "a", json.dumps(meta))
+    save_annotations(tmp_path, [annotation])
     calls = _record(monkeypatch, verso.engine, engine_function)
     controller = ExportController(loaded)
 
@@ -316,7 +300,7 @@ def test_quantify_hands_the_engine_the_chosen_annotation(
     qtbot.waitUntil(lambda: controller._quant_job is None and bool(done_boxes))
 
     ((args, _kwargs),) = calls
-    assert args == (loaded._state.project, meta["title"])
+    assert args == (loaded._state.project, annotation.title)
 
 
 def test_quantify_says_so_when_there_is_no_annotation_to_quantify(loaded, monkeypatch):

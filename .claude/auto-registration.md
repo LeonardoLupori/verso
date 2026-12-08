@@ -57,8 +57,7 @@ runs the real library in a subprocess (marked `slow`: `uv run pytest -m slow`).
 
 ## Parameters (`ElastixParams`)
 
-All lengths are in µm, except `max_step`. A stored dict of the earlier schema (lengths in working
-pixels) is replaced by the defaults on load (logged).
+All lengths are in µm, except `max_step`.
 
 | Field | Default | Meaning |
 |---|---|---|

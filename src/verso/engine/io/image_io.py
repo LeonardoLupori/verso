@@ -426,9 +426,10 @@ def _canonical_thumbnail(section) -> Path:
     """Return the canonical OME-TIFF thumbnail path for *section*.
 
     Uses the parent directory of the existing ``thumbnail_path`` when it has a
-    real parent (i.e. is not a bare filename resolving to CWD).  Falls back to
-    a ``thumbnails/`` subfolder next to the original image — this covers
-    QuickNII-imported sections where ``thumbnail_path`` was never set.
+    real parent (i.e. is not a bare filename resolving to CWD). Falls back to
+    a ``thumbnails/`` subfolder next to the original image: a project that
+    ``load_quicknii`` / ``load_visualign`` / ``load_deepslice`` returns has no
+    thumbnail paths, and a script may export it without saving it first.
     """
     existing = Path(section.thumbnail_path) if section.thumbnail_path else None
     if existing and existing.parent != Path("."):
@@ -444,14 +445,9 @@ def ensure_working_copy(
 ) -> np.ndarray | None:
     """Return the working-resolution multichannel array for a section.
 
-    Thumbnail resolution strategy (tried in order):
-
-    1. Canonical OME-TIFF path — the expected ``{thumbnails_dir}/{stem}-thumb.ome.tif``.
-       Used directly if it exists.
-    2. Legacy thumbnail path — for old projects whose ``thumbnail_path`` still
-       points to a ``.png``.  Loaded, then immediately re-saved as OME-TIFF at
-       the canonical path so future calls hit path 1.
-    3. Original image — loaded, downscaled, saved as OME-TIFF at canonical path.
+    1. The canonical OME-TIFF ``{thumbnails_dir}/{stem}-thumb.ome.tif`` is used
+       if it exists and reads.
+    2. Otherwise the original image is loaded, downscaled and saved there.
 
     ``section.thumbnail_path`` is updated to the canonical path after any
     successful load.
@@ -459,8 +455,8 @@ def ensure_working_copy(
     Args:
         section: A :class:`~verso.engine.model.project.Section` instance.
         working_scale: The project's :attr:`Project.working_scale`. Used only
-            when regenerating from the original (path 3); path 1 returns the
-            cached copy unchanged and path 2 the legacy thumbnail, stretched.
+            when regenerating from the original (2); a cached copy is returned
+            unchanged.
             **Always pass the project value** —
             every section in a project must share one scale, so this is required
             (no default) to make an accidental mis-scaled regeneration impossible.
@@ -469,7 +465,6 @@ def ensure_working_copy(
         uint8 ``(H, W, C)`` array, or ``None`` if no source image is available.
     """
     canonical = _canonical_thumbnail(section)
-    existing = Path(section.thumbnail_path) if section.thumbnail_path else None
 
     # 1. Canonical OME-TIFF already on disk.
     if canonical.exists():
@@ -480,22 +475,7 @@ def ensure_working_copy(
         except Exception:
             _log.warning("Cached thumbnail %s unreadable; regenerating", canonical, exc_info=True)
 
-    # 2. Legacy thumbnail (e.g. PNG from old project) — load and migrate.
-    if existing and existing != canonical and existing.exists():
-        try:
-            raw = load_image(existing)
-            img = to_multichannel(raw)
-            try:
-                canonical.parent.mkdir(parents=True, exist_ok=True)
-                _save_ome_tiff(img, canonical, channel_names=_default_channel_names(img.shape[2]))
-                section.thumbnail_path = str(canonical)
-            except OSError:
-                _log.warning("Could not migrate legacy thumbnail to %s", canonical, exc_info=True)
-            return img
-        except Exception:
-            _log.warning("Legacy thumbnail %s unreadable; regenerating", existing, exc_info=True)
-
-    # 3. No cached thumbnail — generate from original image.
+    # 2. No cached thumbnail — generate from original image.
     orig = Path(section.original_path)
     scene_index = section.scene_index
     if not orig.exists():
@@ -662,23 +642,16 @@ def _extract_ome_channel_names(ome_xml: str) -> list[str]:
     return re.findall(r'<Channel[^>]*Name="([^"]+)"', ome_xml)
 
 
-def load_filmstrip_thumbnail(
-    section,
-    working_scale: float,
-    channels=None,
-) -> np.ndarray | None:
+def load_filmstrip_thumbnail(section, working_scale: float) -> np.ndarray | None:
     """Return a tiny (≤ FILMSTRIP_MAX_SIDE) grayscale RGB tile for the filmstrip.
 
-    Uses a max-projection across channels so any signal channel contributes.
-    The ``channels`` parameter is accepted for API compatibility but ignored —
-    filmstrip thumbnails are always grayscale to avoid recompositing on every
-    channel change.
+    Uses a max-projection across channels so any signal channel contributes;
+    tiles are grayscale so a channel change does not recomposite them.
 
     Args:
         section: The section to render.
         working_scale: The project's :attr:`Project.working_scale`, forwarded to
             :func:`ensure_working_copy` for any on-demand regeneration.
-        channels: Ignored (see above).
     """
     arr = ensure_working_copy(section, working_scale)
     if arr is None:

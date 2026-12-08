@@ -87,18 +87,15 @@ class PointSeries:
 
     @classmethod
     def from_metadata(cls, d: dict[str, Any], points: list[AnnotationPoint]) -> PointSeries:
-        """Rebuild a series from its metadata dict plus already-loaded points.
-
-        A legacy ``opacity`` key (point series used to carry one) is ignored.
-        """
-        color = d.get("color", [255, 64, 64])
+        """Rebuild a series from its metadata dict plus already-loaded points."""
+        red, green, blue = d["color"]
         return cls(
             title=d["title"],
-            color=(int(color[0]), int(color[1]), int(color[2])),
-            visible=bool(d.get("visible", True)),
+            color=(int(red), int(green), int(blue)),
+            visible=bool(d["visible"]),
             points=list(points),
-            point_size=int(d.get("point_size", 9)),
-            type=str(d.get("type", POINT_SERIES)),
+            point_size=int(d["point_size"]),
+            type=str(d["type"]),
         )
 
 
@@ -149,14 +146,14 @@ class AreaAnnotation:
     @classmethod
     def from_metadata(cls, d: dict[str, Any], masks: dict[str, np.ndarray]) -> AreaAnnotation:
         """Rebuild an area from its metadata dict plus already-loaded masks."""
-        color = d.get("color", [255, 64, 64])
+        red, green, blue = d["color"]
         return cls(
             title=d["title"],
-            color=(int(color[0]), int(color[1]), int(color[2])),
-            opacity=float(d.get("opacity", 0.5)),
-            visible=bool(d.get("visible", True)),
+            color=(int(red), int(green), int(blue)),
+            opacity=float(d["opacity"]),
+            visible=bool(d["visible"]),
             masks=dict(masks),
-            type=str(d.get("type", AREA)),
+            type=str(d["type"]),
         )
 
 

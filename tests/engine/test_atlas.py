@@ -340,16 +340,20 @@ def test_slice_reference_is_gray_and_opaque_only_inside_the_brain():
 
 
 def test_atlas_volume_is_built_from_the_brainglobe_atlas(monkeypatch):
-    """Loads the volumes, the resolution and one colour per structure (no download here)."""
+    """Loads the volumes, the resolution, the hemisphere values and one colour per structure."""
+    template = np.full((4, 3, 5), 510, np.uint16)
+    template[0, 0, 0] = 102
 
     class FakeBrainGlobeAtlas:
         resolution = (25.0, 25.0, 25.0)
         annotation = np.zeros((4, 3, 5), np.int32)
-        template = np.full((4, 3, 5), 510, np.uint16)
         hemispheres = np.ones((4, 3, 5), np.uint8)
+        left_hemisphere_value = 5
+        right_hemisphere_value = 6
 
         def __init__(self, name: str, check_latest: bool) -> None:
             assert (name, check_latest) == ("some_atlas", False)
+            self.template = template
             self.structures = {7: {"rgb_triplet": [10, 20, 30]}, 9: {}}
 
     monkeypatch.setitem(
@@ -360,6 +364,12 @@ def test_atlas_volume_is_built_from_the_brainglobe_atlas(monkeypatch):
 
     assert (atlas.atlas_name, atlas.resolution_um) == ("some_atlas", 25.0)
     assert atlas.shape == (4, 3, 5)
-    assert atlas._reference_scale == 0.5  # 510 maps to 255
-    assert (atlas._left_val, atlas._right_val) == (1, 2)
-    assert atlas._color_dict == {0: (0, 0, 0), 7: (10, 20, 30), 9: (128, 128, 128)}
+    gray, _ = atlas.sample_reference_at(np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]))
+    assert gray.tolist() == [51, 255]  # the brightest voxel maps to 255
+    # The displayed left is BrainGlobe's right (hemisphere_label).
+    assert [atlas.hemisphere_label(v) for v in (6, 5, 1)] == ["l", "r", "none"]
+    assert atlas.colorize_labels(np.array([0, 7, 9])).tolist() == [
+        [0, 0, 0],
+        [10, 20, 30],
+        [128, 128, 128],
+    ]

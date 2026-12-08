@@ -32,10 +32,12 @@ from pathlib import Path
 
 import numpy as np
 
-from fakes import fake_atlas
+from fakes import fake_atlas, make_project, make_section
 from verso.engine.anchoring import anchoring_to_vectors
 from verso.engine.atlas import AtlasVolume, _sample_voxel_indices
 from verso.engine.constants import SUPPORTED_ATLASES
+from verso.engine.model.alignment import AlignmentStatus, ControlPoint
+from verso.engine.model.project import AtlasRef, Section
 from verso.engine.registration import VersoRegistration
 from verso.engine.warping import (
     warp_points_atlas_to_section,
@@ -66,51 +68,36 @@ def _section(
     *,
     flip_h: bool = False,
     flip_v: bool = False,
-    control_points: list[dict] | None = None,
+    control_points: list[tuple[float, float, float, float]] = (),
     work: tuple[int, int] = (48, 32),
     full: tuple[int, int] = (96, 64),
-    status: str = "complete",
-) -> dict:
-    return {
-        "id": sid,
-        "slice_index": int(position),
-        "original_path": f"{sid}.tif",
-        "thumbnail_path": f"{sid}.ome.tif",
-        "resolution_original_wh": list(full),
-        "resolution_thumbnail_wh": list(work),
-        "preprocessing": {
-            "flip_horizontal": flip_h,
-            "flip_vertical": flip_v,
-            "slice_mask_path": "",
-        },
-        "alignment": {
-            "anchoring": _canonical_anchoring(position),
-            "position_mm": 0,
-            "status": status,
-            "source": "manual",
-        },
-        "warp": {"control_points": control_points or [], "status": "in_progress"},
-    }
+    complete: bool = True,
+) -> Section:
+    """A section with a saved plane at ``position``; not ``complete``: the plane, not saved."""
+    section = make_section(
+        sid,
+        int(position),
+        flip_h=flip_h,
+        flip_v=flip_v,
+        plane=_canonical_anchoring(position),
+        cps=[ControlPoint(*cp) for cp in control_points],
+        work=work,
+        full=full,
+    )
+    if not complete:
+        section.alignment.status = AlignmentStatus.IN_PROGRESS
+    return section
 
 
-def _project(sections: list[dict]) -> dict:
-    return {
-        "version": "1.3",
-        "name": "parity",
-        "atlas": {
-            "name": "allen_mouse_25um",  # supported; tests never load it by name
-            "source": "brainglobe",
-            "resolution_um": _RES_UM,
-            "shape": [_AP, _DV, _LR],
-        },
-        "interpolation_axis": "AP",
-        "channels": [],
-        "cp_size": 10,
-        "cp_shape": "Cross",
-        "cp_color": "#fff500",
-        "working_scale": 0.5,
-        "sections": sections,
-    }
+def _project(sections: list[Section]) -> dict:
+    """The project file's content, as the MATLAB side reads it."""
+    project = make_project(
+        *sections,
+        name="parity",
+        atlas=AtlasRef(name="allen_mouse_25um", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
+        working_scale=0.5,
+    )
+    return json.loads(json.dumps(project.to_dict()))
 
 
 def _reg(project: dict) -> VersoRegistration:
@@ -296,10 +283,10 @@ def _image_cases(projects: dict[str, dict]) -> list[dict]:
                 "s1",
                 10.0,
                 control_points=[
-                    {"src_x": 12.0, "src_y": 8.0, "dst_x": 16.0, "dst_y": 8.0},
-                    {"src_x": 36.0, "src_y": 24.0, "dst_x": 32.0, "dst_y": 20.0},
-                    {"src_x": 24.0, "src_y": 16.0, "dst_x": 24.0, "dst_y": 12.0},
-                    {"src_x": 8.0, "src_y": 28.0, "dst_x": 10.0, "dst_y": 26.0},
+                    (12.0, 8.0, 16.0, 8.0),
+                    (36.0, 24.0, 32.0, 20.0),
+                    (24.0, 16.0, 24.0, 12.0),
+                    (8.0, 28.0, 10.0, 26.0),
                 ],
                 work=(48, 32),
                 full=(48, 32),
@@ -346,9 +333,9 @@ def _image_to_atlas_cases(projects: dict[str, dict]) -> list[dict]:
                 "s1",
                 10.0,
                 control_points=[
-                    {"src_x": 10.0, "src_y": 8.0, "dst_x": 14.0, "dst_y": 6.0},
-                    {"src_x": 30.0, "src_y": 20.0, "dst_x": 26.0, "dst_y": 24.0},
-                    {"src_x": 40.0, "src_y": 12.0, "dst_x": 38.0, "dst_y": 16.0},
+                    (10.0, 8.0, 14.0, 6.0),
+                    (30.0, 20.0, 26.0, 24.0),
+                    (40.0, 12.0, 38.0, 16.0),
                 ],
                 work=(48, 32),
                 full=(48, 32),
@@ -418,7 +405,7 @@ def _atlas_to_image_cases(projects: dict[str, dict]) -> list[dict]:
         # voxel nearest s1's plane (1 voxel away) matches s2 instead (5 away).
         _atlas_to_image_case(
             "only_complete_alignments",
-            _project([_section("s1", 8.0, status="in_progress"), _section("s2", 14.0)]),
+            _project([_section("s1", 8.0, complete=False), _section("s2", 14.0)]),
             [[12.0, 9.0, 8.0]],
             projects,
         ),

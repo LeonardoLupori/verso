@@ -45,7 +45,7 @@ from verso.engine.io.quint_import import (
     match_originals_by_similarity,
     match_registration_images,
 )
-from verso.engine.io.quint_io import document_atlas, read_quint_document
+from verso.engine.io.quint_io import document_atlas, quint_slices, read_quint_document
 from verso.engine.model.project import (
     AXIS_INDEX_TO_NAME,
     AXIS_TO_SLICING_ORIENTATION,
@@ -247,13 +247,9 @@ class ImportQuintDialog(ProjectCreationDialog):
                 self, "Cannot read file", f"Could not parse the alignment file:\n\n{exc}"
             )
             return
-        raw_sections = data.get("slices")
-        if raw_sections is None:
-            raw_sections = data.get("sections", [])
+        raw_sections = quint_slices(data)
         if not raw_sections:
-            QMessageBox.warning(
-                self, "No sections", "This file contains no slices/sections to import."
-            )
+            QMessageBox.warning(self, "No sections", "This file contains no slices to import.")
             return
         try:
             atlas = document_atlas(data)
@@ -560,7 +556,7 @@ class ImportQuintDialog(ProjectCreationDialog):
             data = read_quint_document(self._json_path)
         except Exception:
             return True
-        raw = data.get("slices") or data.get("sections", [])
+        raw = quint_slices(data)
         mismatches: list[str] = []
         for i, orig in original_paths.items():
             if i >= len(raw):

@@ -123,8 +123,8 @@ def test_full_project_leaves_no_persisted_field_at_its_default():
         *_fields_left_at_default(section.warp),
         *_fields_left_at_default(section.warp.control_points[1]),
     ]
-    # The schema version is stamped, not chosen; position_mm is never persisted.
-    assert left == ["Project.version", "Alignment.position_mm"]
+    # position_mm is never persisted.
+    assert left == ["Alignment.position_mm"]
 
 
 # ---------------------------------------------------------------------------
@@ -230,7 +230,7 @@ def test_a_copied_project_folder_does_not_touch_the_files_of_its_source(tmp_path
     copy = Project.load(tmp_path / "copy" / "project.json")
 
     first, second = copy.sections
-    removable = removed_section_artifacts(first, [])
+    removable = removed_section_artifacts(first)
     assert removable and all(path.is_relative_to(tmp_path / "copy") for path in removable)
     assert second.preprocessing.slice_mask_path == str(
         tmp_path / "copy" / "masks" / "slide07-scene02-slice-mask.png"
@@ -241,25 +241,6 @@ def test_a_section_has_a_saved_mask_exactly_when_its_file_is_in_the_folder(tmp_p
     project = Project.load(_project_in(tmp_path / "p", with_mask=False))
 
     assert [s.preprocessing.slice_mask_path for s in project.sections] == [None, None]
-
-
-def test_paths_stored_by_an_earlier_version_are_ignored(tmp_path: Path):
-    """Earlier files stored both paths, absolute: they may point into another project."""
-    project_file = _project_in(tmp_path / "p", with_mask=False)
-    data = json.loads(project_file.read_text(encoding="utf-8"))
-    for section in data["sections"]:
-        section["thumbnail_path"] = str(tmp_path / "other" / "thumbnails" / "x-thumb.ome.tif")
-        section["preprocessing"]["slice_mask_path"] = str(tmp_path / "other" / "masks" / "x.png")
-    project_file.write_text(json.dumps(data), encoding="utf-8")
-
-    project = Project.load(project_file)
-
-    assert (
-        _artifact_paths(project)
-        == [(tmp_path / "p" / "thumbnails" / "slide07-scene02-thumb.ome.tif", None)] * 2
-    )
-    assert "thumbnail_path" not in json.dumps(project.to_dict())
-    assert "slice_mask_path" not in json.dumps(project.to_dict())
 
 
 def test_project_file_content(tmp_path: Path):
@@ -285,7 +266,7 @@ def test_project_file_content(tmp_path: Path):
         },
         "warp": {
             "control_points": [
-                {"src_x": 10.0, "src_y": 20.0, "dst_x": 12.5, "dst_y": 19.0},
+                {"src_x": 10.0, "src_y": 20.0, "dst_x": 12.5, "dst_y": 19.0, "auto": False},
                 {"src_x": 50.0, "src_y": 60.0, "dst_x": 52.0, "dst_y": 58.0, "auto": True},
             ],
             "status": "complete",
@@ -348,58 +329,6 @@ def test_project_without_elastix_params_round_trips_as_none():
     assert Project.from_dict(data).elastix_params is None
 
 
-def test_missing_optional_keys_load_as_the_declared_defaults():
-    """A file with only the required keys loads as the model's own defaults.
-
-    The keys are optional because fields were added after the first project
-    files were written (``scene_index``, ``gamma``, ``interpolation_axis``...).
-    """
-    loaded = Project.from_dict(
-        {
-            "name": "minimal",
-            "atlas": {"name": "allen_mouse_25um"},
-            "channels": [{"name": "DAPI"}],
-            "sections": [{"id": "s001", "slice_index": 1, "original_path": "a.tif"}],
-        }
-    )
-    assert loaded == Project(
-        name="minimal",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        channels=[ChannelSpec(name="DAPI")],
-        sections=[Section(id="s001", slice_index=1, original_path="a.tif", thumbnail_path="")],
-    )
-    # ... and those defaults are:
-    section = loaded.sections[0]
-    assert (loaded.interpolation_axis, loaded.version, loaded.elastix_params) == ("AP", "1.0", None)
-    assert (section.scene_index, section.resolution_original_wh) == (0, (0, 0))
-    assert section.alignment.status == AlignmentStatus.NOT_STARTED
-    assert loaded.channels[0].gamma == 1.0
-
-
-def test_a_file_with_the_removed_dialog_prefs_key_still_loads():
-    """Files written before the flip warning lost its "do not show again" box carry the key."""
-    data = _full_project().to_dict()
-    data["dialog_prefs"] = {"show_align_deletion": False}
-
-    project = Project.from_dict(data)
-
-    assert project.to_dict() == _full_project().to_dict()
-    assert "dialog_prefs" not in project.to_dict()
-
-
-def test_project_keeps_the_version_string_of_the_file():
-    data = _full_project().to_dict()
-    data["version"] = "0.9"
-    assert Project.from_dict(data).version == "0.9"
-
-
-@pytest.mark.parametrize(("stored", "expected"), [("ml", "ML"), ("DV", "DV"), ("nonsense", "AP")])
-def test_project_interpolation_axis_is_normalised_on_load(stored, expected):
-    data = _full_project().to_dict()
-    data["interpolation_axis"] = stored
-    assert Project.from_dict(data).interpolation_axis == expected
-
-
 @pytest.mark.parametrize(("axis", "index"), [("ML", 0), ("AP", 1), ("DV", 2)])
 def test_interpolation_axis_index_is_the_anchoring_component(axis, index):
     project = _full_project()
@@ -442,16 +371,6 @@ def test_project_load_refuses_an_unsupported_atlas(tmp_path: Path):
 # ---------------------------------------------------------------------------
 # ControlPoint
 # ---------------------------------------------------------------------------
-
-
-def test_control_point_auto_flag_is_written_only_when_set():
-    manual = ControlPoint(src_x=10.0, src_y=20.0, dst_x=15.0, dst_y=18.0)
-    assert manual.to_dict() == {"src_x": 10.0, "src_y": 20.0, "dst_x": 15.0, "dst_y": 18.0}
-    assert ControlPoint.from_dict(manual.to_dict()) == manual
-
-    auto = ControlPoint(src_x=10.0, src_y=20.0, dst_x=15.0, dst_y=18.0, auto=True)
-    assert auto.to_dict()["auto"] is True
-    assert ControlPoint.from_dict(auto.to_dict()) == auto
 
 
 # ---------------------------------------------------------------------------

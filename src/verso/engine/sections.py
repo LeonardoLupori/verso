@@ -263,29 +263,11 @@ def make_added_sections(
     return sections, skipped
 
 
-def removed_section_artifacts(section: Section, surviving_sections: list[Section]) -> list[Path]:
-    """Return generated files safe to delete when ``section`` is removed.
+def removed_section_artifacts(section: Section) -> list[Path]:
+    """Return the generated files to delete when ``section`` is removed.
 
-    Covers the section's working-resolution thumbnail and slice mask.
-    A path is excluded when any surviving section maps to the same file (possible
-    in a project made before images with the same name were refused), so a removal
-    never deletes a file
-    another section still relies on. Original images are never included.
-
-    Args:
-        section: The section being removed.
-        surviving_sections: Sections that remain after the removal.
-
-    Returns:
-        Canonical artifact paths that are safe to ``unlink``.
+    Its working-resolution thumbnail and slice mask. No other section shares
+    them: images with the same file name are refused. Original images are never
+    included.
     """
-    surviving_paths: set[str] = set()
-    for s in surviving_sections:
-        surviving_paths.add(_norm(s.thumbnail_path))
-        surviving_paths.add(_norm(slice_mask_path_for(s)))
-
-    candidates = [
-        Path(section.thumbnail_path),
-        slice_mask_path_for(section),
-    ]
-    return [p for p in candidates if _norm(p) not in surviving_paths]
+    return [Path(section.thumbnail_path), slice_mask_path_for(section)]

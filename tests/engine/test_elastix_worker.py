@@ -108,7 +108,7 @@ def _progress(stdout: str) -> list[dict]:
 
 def test_process_job_registers_each_section_with_its_own_inputs(tmp_path, registrations, capsys):
     mask = np.array([[True, False, False], [False, False, True]])
-    manual = {"src_x": 5.0, "src_y": 6.0, "dst_x": 7.0, "dst_y": 8.0}
+    manual = ControlPoint(5.0, 6.0, 7.0, 8.0).to_dict()
     job_dir = _write_job(
         tmp_path / "job", [{"id": "a"}, {"id": "b", "mask": mask, "manual_cps": [manual]}]
     )

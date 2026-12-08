@@ -694,11 +694,12 @@ def _load_suggestions(
     (``section_ids_by_file``). A row for a file VERSO didn't stage, or with an
     invalid plane, is dropped and logged.
     """
+    from verso.engine.io.quint_io import quint_slices
+
     raw = json.loads(path.read_text(encoding="utf-8"))
-    raw_sections = raw.get("slices") or raw.get("sections", [])
     suggestions: list[DeepSliceSectionSuggestion] = []
 
-    for raw_section in raw_sections:
+    for raw_section in quint_slices(raw):
         filename = Path(raw_section.get("filename", "")).name
         section_id = section_ids_by_file.get(filename)
         if section_id is None:

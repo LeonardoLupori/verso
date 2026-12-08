@@ -433,6 +433,8 @@ class ExportController:
 
     def _quantify(self, kind: str) -> None:
         from verso.engine import quantify_area, quantify_dots, quantify_intensity
+        from verso.engine.io.annotation_io import annotation_titles
+        from verso.engine.model.annotation import AREA, POINT_SERIES
         from verso.engine.quantification import QUANTIFY_USES
         from verso.engine.quantification.aggregate import region_grouping_unsupported_reason
         from verso.gui.dialogs.quantify_dialog import QuantifyDialog
@@ -445,7 +447,7 @@ class ExportController:
 
         titles = None
         if kind in ("area", "dots"):
-            titles = self._annotation_titles(project_dir, kind)
+            titles = annotation_titles(project_dir, AREA if kind == "area" else POINT_SERIES)
             if not titles:
                 label = "area annotations" if kind == "area" else "point series"
                 QMessageBox.information(
@@ -556,31 +558,6 @@ class ExportController:
 
     def _on_quantify_error(self, exc: Exception) -> None:
         QMessageBox.warning(self._window, "Quantification could not run", str(exc))
-
-    @staticmethod
-    def _annotation_titles(project_dir: Path, kind: str) -> list[str]:
-        """Titles of annotations of ``kind`` (``"area"``/``"dots"``) without loading points."""
-        import json
-
-        from verso.engine.io.annotation_io import annotations_dir
-        from verso.engine.model.annotation import AREA, POINT_SERIES
-
-        want = AREA if kind == "area" else POINT_SERIES
-        root = annotations_dir(project_dir)
-        titles: list[str] = []
-        if not root.exists():
-            return titles
-        for child in sorted(root.iterdir()):
-            meta_path = child / "annotation.json"
-            if not (child.is_dir() and meta_path.exists()):
-                continue
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if str(meta.get("type", POINT_SERIES)) == want and meta.get("title"):
-                titles.append(str(meta["title"]))
-        return titles
 
     def _show_export_done(self, out_dir: Path, message: str) -> None:
         """Completion box with an "Open folder" shortcut to the export dir.

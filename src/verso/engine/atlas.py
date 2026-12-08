@@ -160,8 +160,8 @@ class AtlasVolume:
         self._annotation: np.ndarray = self._bg.annotation  # (AP, DV, LR)
         self._reference: np.ndarray = self._bg.template  # (AP, DV, LR)
         self._hemispheres: np.ndarray = self._bg.hemispheres  # (AP, DV, LR), 1=left 2=right
-        self._left_val: int = int(getattr(self._bg, "left_hemisphere_value", 1))
-        self._right_val: int = int(getattr(self._bg, "right_hemisphere_value", 2))
+        self._left_val: int = int(self._bg.left_hemisphere_value)
+        self._right_val: int = int(self._bg.right_hemisphere_value)
         ref_max = float(self._reference.max())
         self._reference_scale: float = 255.0 / ref_max if ref_max > 0 else 1.0
         self._color_dict: dict[int, tuple[int, int, int]] = self._build_color_dict()

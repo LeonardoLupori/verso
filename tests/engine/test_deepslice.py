@@ -532,8 +532,9 @@ def _png_source_project(tmp_path: Path, channels) -> Project:
     tmp_path.mkdir(parents=True, exist_ok=True)
     img_path = tmp_path / "s001.png"
     Image.new("RGB", (50, 40), color=(40, 90, 200)).save(img_path)
+    thumb = tmp_path / "thumbnails" / "s001-thumb.ome.tif"  # made from the PNG
     return make_project(
-        make_section("s001", original_path=str(img_path), thumbnail_path=str(img_path)),
+        make_section("s001", original_path=str(img_path), thumbnail_path=str(thumb)),
         channels=list(channels),
     )
 
@@ -554,11 +555,10 @@ def _channels(**third_channel) -> list[ChannelSpec]:
     ]
 
 
-# A JPEG/PNG import takes the same staging path as an OME-TIFF one: its planes
+# A JPEG/PNG original takes the same staging path as an OME-TIFF one: its planes
 # were a photograph's R/G/B once, but ``ensure_working_copy`` stretches each of
-# them independently at import, so there is no photograph left to hand to
-# DeepSlice's own luminance conversion. The QUINT import path produces PNG
-# working images, so this is every QuickNII/VisuAlign project.
+# them independently, so there is no photograph left to hand to DeepSlice's own
+# luminance conversion.
 _either_source = pytest.mark.parametrize(
     "make_project", [_ome_tiff_project, _png_source_project], ids=["ome_tiff", "png"]
 )

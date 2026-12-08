@@ -42,18 +42,7 @@ _SHAPE_25UM = (528, 320, 456)
 # ---------------------------------------------------------------------------
 
 
-def test_control_point_auto_round_trip():
-    auto = ControlPoint(0.5, 0.5, 0.51, 0.49, auto=True)
-    assert ControlPoint.from_dict(auto.to_dict()).auto is True
-    # auto=False stays out of the serialized dict (legacy-compatible JSON).
-    manual = ControlPoint(0.1, 0.2, 0.3, 0.4)
-    assert "auto" not in manual.to_dict()
-    assert ControlPoint.from_dict(manual.to_dict()).auto is False
-    # Legacy dicts without the key default to manual.
-    assert ControlPoint.from_dict({"src_x": 0, "src_y": 0, "dst_x": 0, "dst_y": 0}).auto is False
-
-
-def test_elastix_params_round_trip_and_partial_defaults():
+def test_elastix_params_round_trip():
     params = ElastixParams(
         similarity="labels",
         contrast="none",
@@ -64,10 +53,6 @@ def test_elastix_params_round_trip_and_partial_defaults():
         fold_guard=False,
     )
     assert ElastixParams.from_dict(json.loads(json.dumps(params.to_dict()))) == params
-    # Missing keys fall back to defaults; unknown keys are ignored.
-    partial = ElastixParams.from_dict({"grid_spacing_um": 800, "no_such_setting": 1})
-    assert partial == ElastixParams(grid_spacing_um=800.0)
-    assert isinstance(partial.grid_spacing_um, float)
 
 
 @pytest.mark.parametrize("channel", ["auto", "mean", "DAPI", 0, 3])
@@ -75,22 +60,6 @@ def test_the_registration_channel_is_a_name_or_an_index(channel):
     stored = json.loads(json.dumps(ElastixParams(registration_channel=channel).to_dict()))
     loaded = ElastixParams.from_dict(stored).registration_channel
     assert loaded == channel and type(loaded) is type(channel)
-
-
-def test_parameters_stored_in_pixels_are_replaced_by_the_defaults(caplog):
-    """The previous schema cannot be converted without each section's pixel size."""
-    stored = {
-        "grid_spacing": 64,
-        "n_resolutions": 4,
-        "max_iterations": 250,
-        "n_samples": 4096,
-        "registration_scale": 0.5,
-        "mask_dilation_register": 50,
-        "mask_dilation_cp": 80,
-    }
-    with caplog.at_level("INFO", logger="verso.engine.model.elastix"):
-        assert ElastixParams.from_dict(stored) == ElastixParams()
-    assert "in pixels" in caplog.text
 
 
 def test_unknown_similarity_or_contrast_is_refused():
@@ -794,6 +763,7 @@ for line in sys.stdin:
                 "src_y": float(np.load(job_dir / f"template_{{i}}.npy").sum()),
                 "dst_x": float(mask),
                 "dst_y": float(np.load(job_dir / f"labels_{{i}}.npy").sum()),
+                "auto": False,
             }}
             seen = {{k: s[k] for k in ("anchoring", "manual_cps")}}
             seen.update({{k: job[k] for k in job if k != "sections"}})
@@ -871,7 +841,7 @@ def test_generate_hands_the_child_the_arrays_and_settings_to_register_with(fake_
     (echoed,) = errors
     seen = json.loads(echoed)
     assert seen["anchoring"] == CORONAL_25UM
-    assert seen["manual_cps"] == [{"src_x": 1.0, "src_y": 2.0, "dst_x": 3.0, "dst_y": 4.0}]
+    assert seen["manual_cps"] == [ControlPoint(1.0, 2.0, 3.0, 4.0).to_dict()]
     assert seen["atlas_shape"] == [8, 6, 10]
     assert seen["atlas_resolution_um"] == 10.0
     assert seen["channel_names"] == ["DAPI", "GFP"]

@@ -456,24 +456,6 @@ def test_working_copy_from_cache_keeps_its_layout(tmp_path: Path, shape):
     np.testing.assert_array_equal(from_cache, generated)
 
 
-def test_working_copy_migrates_a_legacy_thumbnail(tmp_path: Path):
-    """A thumbnail at a non-canonical path is loaded and re-saved as the canonical OME-TIFF."""
-    old = tmp_path / "thumbnails" / "brain.png"
-    old.parent.mkdir()
-    Image.new("L", (20, 10), color=77).save(old)
-    section = make_section(
-        original_path=str(tmp_path / "gone" / "brain.tif"), thumbnail_path=str(old)
-    )
-
-    out = ensure_working_copy(section, 0.5)
-
-    assert out.shape == (10, 20, 1)
-    assert (out == 77).all()
-    canonical = tmp_path / "thumbnails" / "brain-thumb.ome.tif"
-    assert section.thumbnail_path == str(canonical)
-    assert (to_multichannel(load_image(canonical)) == 77).all()
-
-
 def test_working_copy_without_a_thumbnail_path_goes_next_to_the_original(tmp_path: Path):
     original = _two_channel_tiff(tmp_path / "raw" / "brain.tif")
     section = make_section(original_path=str(original), thumbnail_path="", scene_index=0)
@@ -524,11 +506,9 @@ def test_filmstrip_thumbnail_without_an_image_is_none(tmp_path: Path):
     assert load_filmstrip_thumbnail(section, 1.0) is None
 
 
-@pytest.mark.parametrize("thumbnail", ["brain-thumb.ome.tif", "old-name.png"])
-def test_an_unreadable_thumbnail_is_regenerated_from_the_original(tmp_path: Path, thumbnail):
-    """Whether it is the cached working copy or a thumbnail from an older project."""
+def test_an_unreadable_thumbnail_is_regenerated_from_the_original(tmp_path: Path):
     original = _two_channel_tiff(tmp_path / "raw" / "brain.tif", 40, 90)
-    broken = tmp_path / "thumbnails" / thumbnail
+    broken = tmp_path / "thumbnails" / "brain-thumb.ome.tif"
     broken.parent.mkdir()
     broken.write_text("not an image")
     section = make_section(original_path=str(original), thumbnail_path=str(broken))

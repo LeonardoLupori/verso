@@ -1,20 +1,12 @@
 from __future__ import annotations
 
-import logging
 from dataclasses import asdict, dataclass, fields
 from typing import Any
-
-_log = logging.getLogger(__name__)
 
 #: Allowed values of :attr:`ElastixParams.similarity`.
 SIMILARITY_MODES = ("atlas+labels", "atlas", "labels")
 #: Allowed values of :attr:`ElastixParams.contrast`.
 CONTRAST_MODES = ("clahe", "none")
-
-# Keys of the previous schema, whose lengths were in working-resolution pixels.
-_PIXEL_SCHEMA_KEYS = frozenset(
-    {"grid_spacing", "registration_scale", "mask_dilation_register", "mask_dilation_cp"}
-)
 
 
 @dataclass
@@ -116,20 +108,10 @@ class ElastixParams:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ElastixParams:
-        """Build from a stored dict; missing keys take their defaults.
-
-        A dict of the previous schema (lengths in working-resolution pixels)
-        cannot be converted without each section's pixel size, so it is
-        replaced by the defaults. Unknown keys are ignored.
-        """
-        if _PIXEL_SCHEMA_KEYS & d.keys():
-            _log.info("Stored elastix parameters are in pixels; using the current defaults")
-            return cls()
+        """Build from :meth:`to_dict` output. Unknown keys are ignored."""
         defaults = cls()
         values: dict[str, Any] = {}
         for f in fields(cls):
-            if f.name not in d:
-                continue
             value = d[f.name]
             if f.name == "registration_channel":
                 # A number is a channel index, anything else a name or mode.

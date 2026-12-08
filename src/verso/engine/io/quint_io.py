@@ -18,9 +18,7 @@ section's working resolution:
     dst = (dst_x, dst_y) — matching position on the histological section
 
 VERSO stores control points in working-resolution pixel coordinates too, so
-markers pass through with no scaling. A legacy normalised dict form
-``{"x", "y", "dx", "dy"}`` (with ``dst = (x + dx, y + dy)``) is still accepted on
-load for backward compatibility but is never written.
+markers pass through with no scaling.
 """
 
 from __future__ import annotations
@@ -119,47 +117,17 @@ def _parse_section_quicknii(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _markers_to_control_points(
-    markers: list,
-    width: int,
-    height: int,
-) -> list[ControlPoint]:
-    """Convert VisuAlign pixel-coordinate markers to VERSO control points.
+def _markers_to_control_points(markers: list) -> list[ControlPoint]:
+    """Convert VisuAlign markers to VERSO control points.
 
-    VisuAlign marker format: each marker is a 4-element array
-        [src_x_px, src_y_px, dst_x_px, dst_y_px]
-    where coordinates are in image pixels at the working resolution.
-
-    Also accepts the legacy VERSO dict format ``{"x", "y", "dx", "dy"}``
-    in normalised [0,1] coords for backward compatibility when loading old exports.
-
-    Args:
-        markers: List of 4-element arrays or legacy dicts.
-        width: Section image width in pixels.
-        height: Section image height in pixels.
-
-    Returns:
-        List of :class:`ControlPoint` with working-resolution pixel coordinates.
+    Each marker is ``[src_x, src_y, dst_x, dst_y]`` in image pixels at the
+    working resolution, the unit of VERSO's control points, so the values pass
+    straight through.
     """
-    cps: list[ControlPoint] = []
-    for m in markers:
-        if isinstance(m, (list, tuple)) and len(m) == 4:
-            sx, sy, dx, dy = float(m[0]), float(m[1]), float(m[2]), float(m[3])
-            cps.append(ControlPoint(src_x=sx, src_y=sy, dst_x=dx, dst_y=dy))
-        elif isinstance(m, dict):
-            x, y = float(m["x"]), float(m["y"])
-            ddx, ddy = float(m["dx"]), float(m["dy"])
-            w = float(width) if width else 1.0
-            h = float(height) if height else 1.0
-            cps.append(
-                ControlPoint(
-                    src_x=x * w,
-                    src_y=y * h,
-                    dst_x=(x + ddx) * w,
-                    dst_y=(y + ddy) * h,
-                )
-            )
-    return cps
+    return [
+        ControlPoint(src_x=float(sx), src_y=float(sy), dst_x=float(dx), dst_y=float(dy))
+        for sx, sy, dx, dy in markers
+    ]
 
 
 def _control_points_to_markers(
@@ -269,8 +237,9 @@ def _loads_native_json(text: str) -> dict[str, Any]:
         data = json.loads(text)
     except json.JSONDecodeError:
         return json.loads(as_written)
-    slices = data.get("slices") or data.get("sections") or []
-    filenames = [str(raw.get("filename", "")) for raw in slices if isinstance(raw, dict)]
+    filenames = [
+        str(raw.get("filename", "")) for raw in quint_slices(data) if isinstance(raw, dict)
+    ]
     if any(ord(char) < 32 for name in filenames for char in name):
         return json.loads(as_written)
     return data
@@ -291,6 +260,15 @@ def read_quint_document(path: Path) -> dict[str, Any]:
     return _loads_native_json(path.read_text(encoding="utf-8"))
 
 
+def quint_slices(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The per-slice entries of a QuickNII/VisuAlign/DeepSlice document, in file order.
+
+    Args:
+        data: Parsed document, as returned by :func:`read_quint_document`.
+    """
+    return list(data.get("slices", []))
+
+
 # ---------------------------------------------------------------------------
 # Public load functions
 # ---------------------------------------------------------------------------
@@ -309,9 +287,7 @@ def read_quint_document(path: Path) -> dict[str, Any]:
 def load_quicknii(path: Path) -> Project:
     """Load a QuickNII JSON or XML file into a VERSO :class:`Project`.
 
-    Supports both ``"slices"`` (native QuickNII) and ``"sections"`` (VERSO)
-    as the section list key. The atlas is the one the file targets (see
-    :func:`document_atlas`).
+    The atlas is the one the file targets (see :func:`document_atlas`).
 
     Args:
         path: Path to the QuickNII ``*.json`` or ``*.xml`` file.
@@ -326,12 +302,9 @@ def load_quicknii(path: Path) -> Project:
     atlas = document_atlas(data)
     project_name = data.get("name", Path(path).stem)
 
-    # QuickNII/VisuAlign use "slices"; accept "sections" for forward compatibility
-    raw_sections = data.get("slices") or data.get("sections", [])
-
     sections: list[Section] = []
     anchorings: list[list[float]] = []
-    for i, raw in enumerate(raw_sections):
+    for i, raw in enumerate(quint_slices(data)):
         parsed = _parse_section_quicknii(raw)
         anchoring = parsed["anchoring"]
         # QuickNII files store anchoring in QuickNII convention; convert to the
@@ -370,9 +343,7 @@ def load_visualign(path: Path) -> Project:
     """Load a VisuAlign JSON file (with control points) into a VERSO :class:`Project`.
 
     Markers are 4-element ``[src_x, src_y, dst_x, dst_y]`` pixel arrays at the
-    section's working resolution and map directly onto VERSO control points (a
-    legacy normalised-dict form is also accepted; see
-    :func:`_markers_to_control_points`).
+    section's working resolution and map directly onto VERSO control points.
 
     Args:
         path: Path to the VisuAlign ``*.json`` file.
@@ -385,12 +356,11 @@ def load_visualign(path: Path) -> Project:
     """
     project = load_quicknii(path)
 
-    data = read_quint_document(Path(path))
-    raw_sections = data.get("slices") or data.get("sections", [])
+    raw_sections = quint_slices(read_quint_document(Path(path)))
     for section, raw in zip(project.sections, raw_sections, strict=False):
         markers = raw.get("markers", [])
         if markers:
-            cps = _markers_to_control_points(markers, *section.resolution_thumbnail_wh)
+            cps = _markers_to_control_points(markers)
             section.warp = WarpState(
                 control_points=cps,
                 status=AlignmentStatus.COMPLETE,

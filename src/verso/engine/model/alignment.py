@@ -36,16 +36,13 @@ class ControlPoint:
     auto: bool = False
 
     def to_dict(self) -> dict[str, float]:
-        d: dict[str, Any] = {
+        return {
             "src_x": self.src_x,
             "src_y": self.src_y,
             "dst_x": self.dst_x,
             "dst_y": self.dst_y,
+            "auto": self.auto,
         }
-        # Only emit when set, so legacy/manual-only projects keep identical JSON.
-        if self.auto:
-            d["auto"] = True
-        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ControlPoint:
@@ -54,7 +51,7 @@ class ControlPoint:
             src_y=d["src_y"],
             dst_x=d["dst_x"],
             dst_y=d["dst_y"],
-            auto=bool(d.get("auto", False)),
+            auto=bool(d["auto"]),
         )
 
 
@@ -178,7 +175,7 @@ class Alignment:
         stored = d.get("anchoring")
         return cls(
             current_anchoring=list(stored) if stored is not None else [0.0] * 9,
-            status=AlignmentStatus(d.get("status", "not_started")),
+            status=AlignmentStatus(d["status"]),
             source=d.get("source"),
             stored_anchoring=stored,
         )
@@ -204,8 +201,7 @@ class WarpState:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> WarpState:
-        cps = [ControlPoint.from_dict(cp) for cp in d.get("control_points", [])]
         return cls(
-            control_points=cps,
-            status=AlignmentStatus(d.get("status", "not_started")),
+            control_points=[ControlPoint.from_dict(cp) for cp in d["control_points"]],
+            status=AlignmentStatus(d["status"]),
         )

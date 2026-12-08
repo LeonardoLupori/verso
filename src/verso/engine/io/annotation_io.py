@@ -290,7 +290,7 @@ def load_annotation(folder: str | Path) -> Annotation:
     """
     folder = Path(folder)
     meta = json.loads((folder / _METADATA_FILENAME).read_text(encoding="utf-8"))
-    ann_type = str(meta.get("type", POINT_SERIES))
+    ann_type = str(meta["type"])
     annotation: Annotation
     if ann_type == POINT_SERIES:
         points_path = folder / _POINTS_FILENAME
@@ -330,6 +330,11 @@ def load_annotations(project_dir: str | Path) -> list[Annotation]:
             except (OSError, ValueError, KeyError, json.JSONDecodeError):
                 continue
     return out
+
+
+def annotation_titles(project_dir: str | Path, ann_type: str) -> list[str]:
+    """Titles of the project's annotations of ``ann_type`` (``POINT_SERIES`` or ``AREA``)."""
+    return [a.title for a in load_annotations(project_dir) if a.type == ann_type]
 
 
 def save_annotations(

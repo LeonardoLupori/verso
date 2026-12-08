@@ -252,26 +252,16 @@ def test_make_added_sections_dedups_existing_scene(tmp_path, monkeypatch):
 def test_removed_section_artifacts_lists_own_files(tmp_path):
     thumbs = tmp_path / "thumbnails"
     section = _section("s001", 1, "a/img_01.tif", thumbs)
-    others = [_section("s002", 2, "a/img_02.tif", thumbs)]
-    assert removed_section_artifacts(section, others) == [
+    assert removed_section_artifacts(section) == [
         thumbs / "img_01-thumb.ome.tif",
         tmp_path / "masks" / "img_01-slice-mask.png",
     ]
 
 
-def test_removed_section_artifacts_excludes_shared_files(tmp_path):
-    # A surviving section sharing the same stem must keep its files.
+def test_removed_section_artifacts_are_the_files_of_that_scene_only(tmp_path):
     thumbs = tmp_path / "thumbnails"
-    section = _section("s001", 1, "a/img_01.tif", thumbs)
-    survivor = _section("s002", 2, "b/img_01.tif", thumbs)  # same stem
-    assert removed_section_artifacts(section, [survivor]) == []
-
-
-def test_removed_section_artifacts_keeps_other_scenes_of_the_same_file(tmp_path):
-    thumbs = tmp_path / "thumbnails"
-    scene0 = _section("s001", 1, "a/slide.czi", thumbs, scene=0)
     scene1 = _section("s002", 2, "a/slide.czi", thumbs, scene=1)
-    assert removed_section_artifacts(scene1, [scene0]) == [
+    assert removed_section_artifacts(scene1) == [
         thumbs / "slide-scene01-thumb.ome.tif",
         tmp_path / "masks" / "slide-scene01-slice-mask.png",
     ]

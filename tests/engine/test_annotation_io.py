@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from verso.engine.io.annotation_io import (
+    annotation_titles,
     annotations_dir,
     guess_point_columns,
     load_annotation,
@@ -43,13 +44,6 @@ def test_point_series_metadata_round_trip():
     restored = PointSeries.from_metadata(series.metadata_to_dict(), series.points)
     assert restored == series
     assert restored.type == POINT_SERIES
-
-
-def test_point_series_metadata_defaults():
-    series = PointSeries.from_metadata({"title": "x"}, [])
-    assert series.color == (255, 64, 64)
-    assert series.visible is True
-    assert series.points == []
 
 
 # ---------------------------------------------------------------------------
@@ -211,13 +205,6 @@ def test_area_metadata_round_trip():
     restored = AreaAnnotation.from_metadata(area.metadata_to_dict(), {})
     assert restored == area
     assert restored.type == AREA
-
-
-def test_area_metadata_defaults():
-    area = AreaAnnotation.from_metadata({"title": "x", "type": AREA}, {})
-    assert area.opacity == 0.5  # areas default to semi-transparent
-    assert area.visible is True
-    assert area.masks == {}
 
 
 def test_area_save_load_round_trip(tmp_path: Path):
@@ -404,3 +391,11 @@ def test_mask_key_is_the_image_key_when_the_area_has_no_mask_for_it():
     area = AreaAnnotation(title="a", masks={"s001.tif": np.ones((2, 2), bool)})
     assert area.mask_key("S001.TIF") == "s001.tif"
     assert area.mask_key("s002.tif") == "s002.tif"
+
+
+def test_annotation_titles_are_those_of_one_type(tmp_path: Path):
+    save_annotations(tmp_path, [AreaAnnotation(title="lesion"), PointSeries(title="cells")])
+
+    assert annotation_titles(tmp_path, AREA) == ["lesion"]
+    assert annotation_titles(tmp_path, POINT_SERIES) == ["cells"]
+    assert annotation_titles(tmp_path / "no-project", POINT_SERIES) == []

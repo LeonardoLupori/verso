@@ -170,11 +170,6 @@ at the I/O boundary:
 - **Save**: `[src_x, src_y, dst_x, dst_y]` — pixel values pass straight through
   (see `_control_points_to_markers` in `engine/io/quint_io.py`).
 
-A legacy normalised-dict form `{"x", "y", "dx", "dy"}` (in `[0, 1]`, where
-`dst = (x+dx, y+dy)`) is still accepted on load for backward compatibility with
-old VERSO exports — that legacy form *is* normalised and gets multiplied by
-`(w, h)` on load — but is never written.
-
 > **Corner anchors are not exported.** Both tools synthesise four identity
 > anchors 10% outside the frame on load (`_CORNERS` / `Slice.triangulate()`), so
 > only real markers belong in the JSON. Do **not** inject image-corner markers
@@ -230,9 +225,8 @@ These are exposed in the File menu (Import QuickNII, Open VisuAlign,
 Export QuickNII XML / JSON, Export VisuAlign JSON).
 
 Internal helpers:
-- `_markers_to_control_points(markers, width, height)` — `[[ox, oy, nx, ny]]`
-  pixel arrays (or legacy `{x, y, dx, dy}` dicts) → `[ControlPoint]`
-  (working-resolution pixels; only the legacy normalised dicts are multiplied by `width`/`height`).
+- `_markers_to_control_points(markers)` — `[[ox, oy, nx, ny]]` pixel arrays →
+  `[ControlPoint]` (working-resolution pixels, no scaling).
 - `_control_points_to_markers(cps)` — `[ControlPoint]` →
   `[[src_x, src_y, dst_x, dst_y]]` pixel arrays (rounded to 6 dp; pixel values pass
   straight through, no scaling).

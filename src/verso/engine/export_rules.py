@@ -148,7 +148,7 @@ class ExportRules:
 
     @classmethod
     def from_dict(cls, d: dict[str, str]) -> ExportRules:
-        return cls(**{rule.setting: d[rule.setting] for rule in RULES if rule.setting in d})
+        return cls(**{rule.setting: d[rule.setting] for rule in RULES})
 
 
 def has_slice_mask(section: Section) -> bool:

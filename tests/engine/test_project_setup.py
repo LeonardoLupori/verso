@@ -10,6 +10,7 @@ import pytest
 import tifffile
 from PIL import Image
 
+from fakes import make_project, make_section
 from verso.engine.cancel import Cancelled
 from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.project_metadata import AtlasUnavailableError
@@ -115,25 +116,9 @@ def test_default_channel_specs_palettes():
 
 
 def test_seed_channels_skips_missing_images(tmp_path: Path):
-    project = Project.from_dict(
-        {
-            "name": "t",
-            "atlas": {"name": "allen_mouse_25um"},
-            "sections": [
-                {
-                    "id": "s001",
-                    "slice_index": 1,
-                    "original_path": str(tmp_path / "gone.tif"),
-                    "thumbnail_path": "",
-                },
-                {
-                    "id": "s002",
-                    "slice_index": 2,
-                    "original_path": str(_tiff(tmp_path / "b.tif", 20, 10, channels=2)),
-                    "thumbnail_path": "",
-                },
-            ],
-        }
+    project = make_project(
+        make_section("s001", 1, original_path=str(tmp_path / "gone.tif")),
+        make_section("s002", 2, original_path=str(_tiff(tmp_path / "b.tif", 20, 10, channels=2))),
     )
     assert seed_channels(project)
     assert [(c.name, c.color) for c in project.channels] == [
@@ -143,15 +128,7 @@ def test_seed_channels_skips_missing_images(tmp_path: Path):
 
 
 def test_seed_channels_without_images_leaves_channels(tmp_path: Path):
-    project = Project.from_dict(
-        {
-            "name": "t",
-            "atlas": {"name": "allen_mouse_25um"},
-            "sections": [
-                {"id": "s001", "slice_index": 1, "original_path": "nope.tif", "thumbnail_path": ""}
-            ],
-        }
-    )
+    project = make_project(make_section("s001", 1, original_path="nope.tif"))
     assert not seed_channels(project)
     assert project.channels == []
 
