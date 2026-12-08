@@ -80,13 +80,14 @@ needed is a resolution rescale — **no flips**.
   the section's flips *internally* so the returned array indexes on-disk pixels.)
 - **Slice / area masks** — stored in the **on-disk working-res frame** (the Prep
   and Annotate views allocate the mask over the un-flipped working image and flip
-  it only *for display* — `prep_view._masked_overlay` lines 494-498,
-  `annotate_view._build_area_layers` line 339). So: load the working-res mask
+  it only *for display* — `PrepView._mask_for_display`,
+  `AnnotateView._build_area_layers`). So: load the working-res mask
   (`load_mask` / `load_area_masks`) and **nearest-neighbour upsample to
   `(full_h, full_w)`** — no flip.
-- **Points** — `AnnotationPoint.(x,y)` are on-disk **original-resolution** pixels
-  (the Annotate view scales + flips them only at render time, `annotate_view.py`
-  line 316), matching `coord_image_to_atlas(space="full")` directly.
+- **Points** — `AnnotationPoint.(x,y)` are on-disk **original-resolution**
+  continuous coordinates (pixel `i` covers `[i, i + 1)`; the Annotate view scales
+  and flips them only at render time, `AnnotateView._build_point_layers`),
+  matching `coord_image_to_atlas(space="full")` directly.
 
 The **scope mask** per section is then (no `label > 0` term — see §2):
 - **Intensity**: `slice_mask` (or the whole frame when unmasked + box ticked).
@@ -99,9 +100,10 @@ silent filter.
 
 `region_map(reg, section, atlas, *, slice_mask_policy) -> (labels, scope)` is the
 one function that assembles this. **All mask/label resizing uses nearest-neighbour**
-(these are integer maps): the working→full-res mask upsample, the area-mask
-upsample, and the atlas label resampling (`image_to_atlas` already samples labels
-with `cv2.INTER_NEAREST` internally).
+(these are integer maps): the working→full-res mask upsample and the area-mask
+upsample. The atlas labels are not resized at all: `image_to_atlas` maps every
+full-resolution pixel to its atlas voxel and reads the label there
+(`AtlasVolume.sample_labels_at`, VisuAlign's voxel selection).
 
 ---
 
