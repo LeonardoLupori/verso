@@ -486,8 +486,7 @@ class MainWindow(QMainWindow):
         if atlas is not None:
             project = self._state.project
             if project is not None:
-                self._project.initialize_default_anchorings(project.sections)
-                self._project.sync_position_mm(project.sections)
+                self._project.seed_default_proposals()
                 self._panel.update_overlay()
                 self._update_slicing_position()
                 self._update_batch_actions()
@@ -681,11 +680,9 @@ class MainWindow(QMainWindow):
 
     def _on_alignments_updated(self) -> None:
         """Store or Clear was clicked — re-interpolate all non-stored sections."""
-        project = self._state.project
-        if project is None:
+        if self._state.project is None:
             return
-        self._project.initialize_default_anchorings(project.sections)
-        self._project.sync_position_mm(project.sections)
+        self._project.seed_default_proposals()
         self.sync_dependent_ui()
 
     def _update_batch_actions(self) -> None:

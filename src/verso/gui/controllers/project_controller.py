@@ -76,21 +76,29 @@ class ProjectController:
                     section.alignment.current_anchoring
                 )
 
-    def initialize_default_anchorings(self, sections: list[Section]) -> None:
-        """Seed empty section planes with default proposals (engine does the math)."""
+    def seed_default_proposals(self) -> None:
+        """Give every section without a plane of its own the default proposal.
+
+        Runs :func:`verso.engine.anchoring.initialize_default_anchorings` over the
+        project, then recomputes every section's ``position_mm``, since re-seeding
+        a proposal clears it. Does nothing without an atlas, or after warning
+        when a section's image size is unknown.
+        """
+        project = self._state.project
         atlas = self._state.atlas
-        if atlas is None:
+        if project is None or atlas is None:
             return
-        if not warn_if_missing_dimensions(self._window, sections):
+        if not warn_if_missing_dimensions(self._window, project.sections):
             return
 
         from verso.engine.anchoring import initialize_default_anchorings
 
         initialize_default_anchorings(
-            sections,
+            project.sections,
             atlas_shape=atlas.shape,
             interpolation_axis=self.interpolation_axis,
         )
+        self.sync_position_mm(project.sections)
 
     # ------------------------------------------------------------------
     # Persistence
@@ -297,10 +305,8 @@ class ProjectController:
                 commit_warp(section)
                 self._state.clear_dirty(section.id, "warp")
 
-        # 3. Re-interpolate non-stored sections now that all saves are COMPLETE,
-        #    and keep position_mm in sync for the AP plot.
-        self.initialize_default_anchorings(project.sections)
-        self.sync_position_mm(project.sections)
+        # 3. Re-seed the proposals now that the saved planes may have changed.
+        self.seed_default_proposals()
 
         # 4. Single project.json write + dependent-UI refresh. Nothing is
         #    flagged unsaved any more: the file is to equal the screen.
@@ -454,22 +460,8 @@ class ProjectController:
 
         reset_alignment(section)
         self._state.record_saved(section, "align", "warp")
-        self.seed_alignment_to_default_proposal(section)
-
-    def seed_alignment_to_default_proposal(self, section) -> None:
-        """Re-seed a wiped section with the default interpolated proposal.
-
-        After a flip the anchoring is all-zeros. This produces the
-        same result as clicking the Align "Reset" button: re-running the series
-        interpolation so the section gets the best available positional guess
-        based on its neighbours. Without a non-zero anchoring every canvas drag
-        handler bails out silently.
-        """
-        project = self._state.project
-        if project is None or self._state.atlas is None:
-            return
-        self.initialize_default_anchorings(project.sections)
-        self.sync_position_mm([section])
+        # The wiped section needs a plane to be dragged in Align.
+        self.seed_default_proposals()
 
     # ------------------------------------------------------------------
     # Section list edits (add / remove / reorder)

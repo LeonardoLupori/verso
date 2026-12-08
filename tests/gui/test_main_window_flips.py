@@ -85,6 +85,21 @@ def test_a_flip_with_nothing_aligned_leaves_only_a_proposal():
     assert not state.saved_steps.alignment(section).is_registered
 
 
+def test_a_flip_keeps_the_ap_position_of_the_other_sections():
+    """The flip re-seeds every proposal, so every section's position is recomputed."""
+    flipped, neighbour = make_section("s1", 1), make_section("s2", 2)
+    state = _state(flipped, neighbour)
+    state._atlas = fake_atlas(resolution_um=25)
+    controller = _controller(state)
+    controller.seed_default_proposals()
+    assert neighbour.alignment.position_mm is not None
+
+    controller.flip_changed(flipped)
+
+    assert neighbour.alignment.position_mm is not None
+    assert flipped.alignment.position_mm is not None
+
+
 def _flip_dialog(monkeypatch, *, confirmed: bool = True) -> list:
     """Answer the flip warning; returns the list of times it was shown."""
     shown: list = []
