@@ -439,8 +439,8 @@ tooltip) and makes `run_deepslice_suggestions` refuse.
 When some sections are aligned and others are not, VERSO fills the
 unaligned ones with linearly-interpolated proposals so the user starts
 each section near the right pose. Implementation:
-`engine/anchoring.py` (`propagate_series_anchorings`,
-`interpolate_anchorings`); ported from QuickNII's `MgmtPanel.dointerpolate`
+`engine/anchoring/series_interpolation.py` (`propagate_series_anchorings`,
+`initialize_default_anchorings`); ported from QuickNII's `MgmtPanel.dointerpolate`
 algorithm (see [quint-compat.md](quint-compat.md)).
 
 The 9-float anchoring is unpacked into 11 components (midpoint xyz,

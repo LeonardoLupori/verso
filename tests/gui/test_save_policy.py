@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from fakes import SMALL_CORONAL, make_project, make_section
 from verso.engine import deepslice, drafts
+from verso.engine.anchoring import anchoring_center
 from verso.engine.drafts import SavedSteps
 from verso.engine.export_rules import ExportRules
 from verso.engine.io.annotation_io import load_annotations
@@ -508,6 +509,55 @@ def test_save_all_also_saves_unsaved_annotations(opened):
 
 def test_save_all_without_a_project_saves_nothing(main_window):
     assert main_window._project.save_all() is False
+
+
+# ----------------------------------------------------------------------
+# A new section order
+# ----------------------------------------------------------------------
+
+
+def _coronal_at(ap: float) -> list[float]:
+    """A coronal plane of the small atlas at ``ap``."""
+    return [0.0, ap, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]
+
+
+def test_a_new_slice_index_keeps_unsaved_planes_and_reseeds_only_untouched_proposals(
+    open_project, tmp_path
+):
+    sections = [
+        make_section(sid, index, plane=plane, work=(100, 80), full=(1000, 800))
+        for sid, index, plane in [
+            ("s1", 1, _coronal_at(10.0)),
+            ("s2", 2, None),
+            ("s3", 3, None),
+            ("s4", 4, None),
+            ("s5", 5, _coronal_at(30.0)),
+        ]
+    ]
+    path = tmp_path / "project-verso.json"
+    window = open_project(make_project(*sections, channels=[ChannelSpec("c0")]), path)
+    window.show()  # the Overview fills its table only while shown
+    _s1, moved, with_point, untouched, last = window._state.project.sections
+    edited = _edit_plane(window, moved)
+    under_point = list(with_point.alignment.current_anchoring)
+    point = _add_point(window, with_point)
+    # The untouched proposal lies 3/4 of the way from s1 to s5.
+    assert anchoring_center(untouched.alignment.current_anchoring)[1] == pytest.approx(25.0)
+
+    window._overview._table.item(4, 0).setText("9")  # s5 becomes slice 9
+
+    assert last.slice_index == 9
+    assert moved.alignment.current_anchoring == edited
+    assert window._state.is_dirty(moved.id, "align")
+    assert with_point.alignment.current_anchoring == under_point
+    assert with_point.warp.control_points == [point]
+    # Slice 4 now lies 3/8 of the way from slice 1 to slice 9.
+    assert anchoring_center(untouched.alignment.current_anchoring)[1] == pytest.approx(17.5)
+
+    assert window._project.save_all() is True
+
+    assert _in_file(path, 1).alignment.stored_anchoring == edited
+    assert _in_file(path, 2).alignment.stored_anchoring == under_point
 
 
 # ----------------------------------------------------------------------

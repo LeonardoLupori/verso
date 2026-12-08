@@ -113,7 +113,7 @@ def _flip_dialog(monkeypatch, *, confirmed: bool = True) -> list:
 
 
 def test_confirm_flip_skips_dialog_for_auto_interpolated_alignment(monkeypatch):
-    """A section only carrying ``interpolate_anchorings``'s default guess.
+    """A section only carrying the default proposal (``initialize_default_anchorings``).
 
     ``status`` is IN_PROGRESS and ``anchoring`` is non-zero, but nothing was ever
     saved (``stored_anchoring`` is None) and there is no unsaved edit — so the

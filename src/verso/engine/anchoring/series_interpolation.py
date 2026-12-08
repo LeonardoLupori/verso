@@ -3,8 +3,8 @@
 The heaviest, most stateful block of the anchoring package: the
 midpoint/unit-vector/stretch packing used for interpolation, the
 series-propagation algorithm that fills in not-yet-registered sections from
-their neighbours, and the model-aware wrappers that apply propagated
-anchorings to a list of sections. See :mod:`verso.engine.anchoring` for the
+their neighbours, and :func:`initialize_default_anchorings`, which gives a
+project's sections those proposals. See :mod:`verso.engine.anchoring` for the
 vector-format spec.
 """
 
@@ -398,93 +398,43 @@ def _regression_extrapolated_unpacked(
 
 
 # ---------------------------------------------------------------------------
-# Anchoring interpolation (model-aware wrappers)
+# Default proposals for a project's sections
 # ---------------------------------------------------------------------------
-
-
-def _saved_keyframes(sections: list) -> list[list[float] | None]:
-    """Each section's saved plane (a series keyframe), or ``None`` when it has none.
-
-    Only registered alignments act as keyframes; proposals and unsaved edits
-    never steer the interpolation.
-    """
-    keyframes: list[list[float] | None] = []
-    for section in sections:
-        plane = section.alignment.registered_anchoring
-        keyframes.append(list(plane) if plane is not None else None)
-    return keyframes
-
-
-def interpolate_anchorings(
-    sections: list,
-    atlas_shape: tuple[int, int, int],
-    interpolation_axis: int,
-    reverse_axis: bool = False,
-    center_proposals: bool = True,
-) -> None:
-    """Propagate anchorings for non-stored sections from their neighbours.
-
-    Handles the no-stored-anchoring and one-stored-anchoring cases, where
-    endpoint controls are synthesized (from ``atlas_shape``) before linear
-    interpolation. ``interpolation_axis`` is the anchoring voxel axis the
-    series runs along (0 = ML, 1 = AP, 2 = DV; ``Project.interpolation_axis_index``).
-    """
-    ordered = sorted(sections, key=lambda s: s.slice_index)
-    propagated_anchorings = propagate_series_anchorings(
-        image_sizes=[section.resolution_thumbnail_wh for section in ordered],
-        slice_indices=[section.slice_index for section in ordered],
-        atlas_shape=atlas_shape,
-        interpolation_axis=interpolation_axis,
-        stored_anchorings=_saved_keyframes(ordered),
-        reverse_axis=reverse_axis,
-        center_proposals=center_proposals,
-    )
-
-    for section, anchoring in zip(ordered, propagated_anchorings, strict=False):
-        if section.alignment.is_registered:
-            continue
-        # Tagged as a proposal (the same tag initialize_default_anchorings
-        # uses) so a later re-interpolation re-seeds it instead of treating it
-        # as a manual edit — otherwise a newly saved keyframe's angle would
-        # never propagate here.
-        section.alignment.set_auto_proposal(anchoring, source="series_interpolation")
 
 
 def initialize_default_anchorings(
     sections: list[Section],
     atlas_shape: tuple[int, int, int],
     interpolation_axis: int,
-    reverse_axis: bool = False,
 ) -> None:
     """Seed not-yet-aligned sections with default series proposals.
 
-    Like :func:`interpolate_anchorings`, but *preserves* existing manual work:
-    a section keeps its current plane unless it is still an untouched
-    ``"series_interpolation"`` proposal or has no plane at all. A section that
-    was saved or hand-edited is never overwritten — including a same-index
-    sibling of a stored section, whose own manual plane would otherwise be
-    silently reset to mirror the sibling. A proposal that carries control points
-    is kept too: the points were placed on that plane, so re-guessing it would
-    leave the warp on a different one (see ``drafts.commit_warp``).
+    The saved planes are the keyframes; proposals and unsaved edits never steer
+    the series. Existing work is preserved: a section keeps its current plane
+    unless it is still an untouched ``"series_interpolation"`` proposal or has
+    no plane at all. A section that was saved or hand-edited is never
+    overwritten — including a same-index sibling of a stored section, whose own
+    manual plane would otherwise be silently reset to mirror the sibling. A
+    proposal that carries control points is kept too: the points were placed on
+    that plane, so re-guessing it would leave the warp on a different one (see
+    ``drafts.commit_warp``).
 
     Args:
-        sections: The project's sections (in series order).
+        sections: The project's sections, in any order (the series runs by
+            ``slice_index``).
         atlas_shape: BrainGlobe annotation shape ``(AP, DV, LR)``.
         interpolation_axis: Anchoring voxel axis the series runs along (0 = ML,
             1 = AP, 2 = DV; ``Project.interpolation_axis_index``).
-        reverse_axis: Reverse the default proposal direction along that axis.
     """
     from verso.engine.model.alignment import AlignmentStatus
 
-    keyframes = _saved_keyframes(sections)
+    keyframes = [section.alignment.registered_anchoring for section in sections]
     propagated = propagate_series_anchorings(
         image_sizes=[section.resolution_thumbnail_wh for section in sections],
         slice_indices=[section.slice_index for section in sections],
         atlas_shape=atlas_shape,
         interpolation_axis=interpolation_axis,
         stored_anchorings=keyframes,
-        reverse_axis=reverse_axis,
-        center_proposals=True,
     )
 
     for section, anchoring, keyframe in zip(sections, propagated, keyframes, strict=False):

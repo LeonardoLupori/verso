@@ -29,7 +29,6 @@ from verso.gui.dialogs.about import show_about_dialog
 from verso.gui.dialogs.brightness import BrightnessDialog
 from verso.gui.dialogs.info import show_info_dialog
 from verso.gui.state import AppState
-from verso.gui.utils import warn_if_missing_dimensions
 
 if TYPE_CHECKING:
     from PyQt6.QtGui import QAction, QShortcut
@@ -438,19 +437,6 @@ class MainWindow(QMainWindow):
         self._panel.canvas.set_orientation_labels(labels)
         self._annotate.canvas.set_orientation_labels(labels)
 
-        # Series interpolation needs atlas dimensions for the no-anchor and
-        # one-anchor endpoint controls. If the atlas is still loading,
-        # _on_atlas_loaded performs the exact series propagation.
-        if self._state.atlas is not None and warn_if_missing_dimensions(self, project.sections):
-            from verso.engine.anchoring import interpolate_anchorings
-
-            interpolate_anchorings(
-                project.sections,
-                atlas_shape=self._state.atlas.shape,
-                interpolation_axis=project.interpolation_axis_index,
-            )
-        self._project.sync_position_mm(project.sections)
-
         self._project_label.setText(project.name)
 
         # A project a script saved from load_quicknii / build_quint_project has
@@ -472,6 +458,8 @@ class MainWindow(QMainWindow):
         self._warp.set_cp_style(project.cp_size, project.cp_shape, project.cp_color)
         self._update_batch_actions()
 
+        # The default proposals are seeded once the atlas is there (see
+        # _on_atlas_loaded): at once when it is already loaded.
         if project.atlas:
             self._state.load_atlas(project.atlas.name)
 
@@ -491,6 +479,7 @@ class MainWindow(QMainWindow):
             if project is not None:
                 self._project.seed_default_proposals()
                 self._panel.update_overlay()
+                self._overview.refresh()  # the AP column shows the seeded positions
                 self._update_slicing_position()
                 self._update_batch_actions()
 

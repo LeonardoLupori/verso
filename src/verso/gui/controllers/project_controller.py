@@ -496,25 +496,14 @@ class ProjectController:
         """Recompute everything that depends on section order, then persist.
 
         Called after a slice-index edit in Overview and after add/remove/reorder.
-        The model recompute (series interpolation + position_mm) happens here; the
+        The untouched proposals are re-seeded for the new order; planes moved by
+        hand, DeepSlice's and proposals carrying control points are kept. The
         list-dependent widgets are rebuilt by the window's ``structure_changed``
         slot, which this emits before writing the project once.
         """
-        project = self._state.project
-        if project is None:
+        if self._state.project is None:
             return
-
-        if self._state.atlas is not None and warn_if_missing_dimensions(
-            self._window, project.sections
-        ):
-            from verso.engine.anchoring import interpolate_anchorings
-
-            interpolate_anchorings(
-                project.sections,
-                atlas_shape=self._state.atlas.shape,
-                interpolation_axis=project.interpolation_axis_index,
-            )
-        self.sync_position_mm(project.sections)
+        self.seed_default_proposals()
         self._state.structure_changed.emit()
         self.write_project()
 

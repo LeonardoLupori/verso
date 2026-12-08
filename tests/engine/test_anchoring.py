@@ -14,7 +14,6 @@ from verso.engine.anchoring import (
     clamp_rotation_to_max_tilt,
     infer_interpolation_axis,
     initialize_default_anchorings,
-    interpolate_anchorings,
     is_valid_plane,
     make_atlas_sample_grid,
     normalized_to_atlas,
@@ -514,15 +513,17 @@ def test_proposals_keep_the_keyframes_tilt():
 
 
 # ---------------------------------------------------------------------------
-# interpolate_anchorings / initialize_default_anchorings (model-aware wrappers)
+# initialize_default_anchorings: the default proposals of a project's sections
 # ---------------------------------------------------------------------------
 
 
-def test_interpolate_anchorings_fills_unsaved_sections_between_saved_keyframes():
+def test_initialize_default_anchorings_fills_unsaved_sections_between_saved_keyframes():
     first, middle, last = _sections([_coronal(500.0), None, _coronal(100.0)])
 
-    # Passed out of series order: the wrapper sorts by slice_index.
-    interpolate_anchorings([last, first, middle], atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
+    # Passed out of series order: the series runs by slice_index.
+    initialize_default_anchorings(
+        [last, first, middle], atlas_shape=ATLAS_SHAPE, interpolation_axis=1
+    )
 
     np.testing.assert_allclose(middle.alignment.current_anchoring, _coronal(300.0))
     assert middle.alignment.status == AlignmentStatus.IN_PROGRESS
@@ -533,40 +534,15 @@ def test_interpolate_anchorings_fills_unsaved_sections_between_saved_keyframes()
     assert last.alignment.registered_anchoring == _coronal(100.0)
 
 
-def test_interpolate_anchorings_uses_each_sections_working_size():
+def test_initialize_default_anchorings_uses_each_sections_working_size():
     # The half-size section gets a half-size plane (same stretch per pixel).
     sections = _sections([_coronal(500.0), None], sizes=[SIZE, (500, 400)])
 
-    interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
+    initialize_default_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
 
     np.testing.assert_allclose(
         sections[1].alignment.current_anchoring, [114, 52.7, 80, 228, 0, 0, 0, 0, 160]
     )
-
-
-def test_interpolate_anchorings_ignores_unsaved_planes_as_keyframes():
-    # The middle section's hand-placed, unsaved plane neither steers the
-    # series nor survives: only saved planes are keyframes.
-    sections = _sections([_coronal(500.0), None, _coronal(100.0)])
-    _set_manual_edit(sections[1], _coronal(20.0))
-
-    interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
-
-    np.testing.assert_allclose(sections[1].alignment.current_anchoring, _coronal(300.0))
-
-
-def test_interpolated_proposal_drops_a_stale_saved_plane():
-    # A non-COMPLETE section must never keep a saved plane next to its proposal,
-    # or the stale plane would be written to project.json.
-    sections = _sections([_coronal(527.0), _coronal(263.5), _coronal(0.0)])
-    sections[1].alignment.status = AlignmentStatus.IN_PROGRESS  # saved plane, but not COMPLETE
-
-    interpolate_anchorings(sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1)
-
-    middle = sections[1].alignment
-    assert middle.stored_anchoring is None
-    assert middle.source == "series_interpolation"
-    assert not middle.is_registered
 
 
 def test_initialize_default_anchorings_preserves_manual_edits():

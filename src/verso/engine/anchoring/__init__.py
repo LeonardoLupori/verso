@@ -51,7 +51,6 @@ from verso.engine.anchoring.series_interpolation import (
     # atlas.py; see F12 for folding the axis-convention helpers into one home.
     _in_plane_axes,  # noqa: F401
     initialize_default_anchorings,
-    interpolate_anchorings,
     pack_series_anchoring,
     propagate_series_anchorings,
     series_default_anchoring,
@@ -66,7 +65,6 @@ __all__ = [
     "clamp_rotation_to_max_tilt",
     "infer_interpolation_axis",
     "initialize_default_anchorings",
-    "interpolate_anchorings",
     "is_valid_plane",
     "make_atlas_sample_grid",
     "normalized_to_atlas",
