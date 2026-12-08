@@ -13,6 +13,7 @@ stands in for the worker; the child's own code is tested in
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 import sys
@@ -272,6 +273,44 @@ def test_the_point_file_has_four_decimals(tmp_path: Path):
     elastix._write_point_file(path, np.array([[1.0, 2.123456789], [300.5, 0.00004]]))
 
     assert path.read_text() == "point\n2\n1.0000 2.1235\n300.5000 0.0000\n"
+
+
+# ---------------------------------------------------------------------------
+# The fitted transform, read back without elastix
+# ---------------------------------------------------------------------------
+
+
+def test_one_bspline_coefficient_moves_points_along_its_axis_around_its_node():
+    # An 8 x 6 grid with nodes 3 apart in x and 5 apart in y from (-10, 4). Its
+    # one non-zero coefficient is 36, in the y block (x block first, x fastest)
+    # at column 5, row 2: the node at (-10 + 5·3, 4 + 2·5) = (5, 14).
+    nx, ny = 8, 6
+    coefficients = np.zeros(2 * nx * ny)
+    coefficients[nx * ny + 2 * nx + 5] = 36.0
+    parameter_map = {
+        "TransformParameters": [str(c) for c in coefficients],
+        "GridSize": [str(nx), str(ny)],
+        "GridOrigin": ["-10.0", "4.0"],
+        "GridSpacing": ["3.0", "5.0"],
+        "GridDirection": ["1", "0", "0", "1"],
+    }
+    # Cubic B-spline weights at a node: 1/6, 4/6, 1/6 for the nodes 1, 0, -1
+    # spacing away, and 0 from 2 away; half a spacing away it is 23/48.
+    points = [
+        (5.0, 14.0),  # on the node: 36·(4/6)·(4/6)
+        (2.0, 14.0),  # one x spacing left: 36·(1/6)·(4/6)
+        (5.0, 19.0),  # one y spacing down: 36·(4/6)·(1/6)
+        (2.0, 19.0),  # both: 36·(1/6)·(1/6)
+        (3.5, 14.0),  # half an x spacing left: 36·(23/48)·(4/6)
+        (6.5, 14.0),  # half an x spacing right
+        (-1.0, 14.0),  # two x spacings left: outside the node's support
+        (8.0, 14.0),  # one x spacing right: grid index 6 = nx - 2, outside the grid's support
+    ]
+
+    displacement = elastix._BSplineDisplacement(parameter_map)(np.array(points))
+
+    expected_y = [16.0, 4.0, 4.0, 1.0, 11.5, 11.5, 0.0, 0.0]
+    np.testing.assert_allclose(displacement, np.column_stack([np.zeros(8), expected_y]), atol=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -697,7 +736,7 @@ def test_prepare_registration_inputs_stops_when_cancelled():
 # section id selects a behaviour:
 #   "slow"  sleeps for a minute (a job to cancel)
 #   "crash" kills the child before the section is answered
-#   "echo"  answers with what the child read from the job directory instead
+#   "bad"   is reported as an error, as the real child reports a section that fails
 _FAKE_CHILD = f"""
 import json, os, sys, time
 from pathlib import Path
@@ -716,23 +755,12 @@ for line in sys.stdin:
             time.sleep(60)
         if s["id"] == "crash":
             os._exit(1)
-        point = {{"src_x": os.getpid(), "src_y": 0, "dst_x": 0, "dst_y": 0, "auto": True}}
-        if s["id"] == "echo":
-            import numpy as np
-            i = s["index"]
-            mask = np.load(job_dir / f"mask_{{i}}.npy").sum() if s["has_mask"] else -1
-            point = {{
-                "src_x": float(np.load(job_dir / f"section_{{i}}.npy").sum()),
-                "src_y": float(np.load(job_dir / f"template_{{i}}.npy").sum()),
-                "dst_x": float(mask),
-                "dst_y": float(np.load(job_dir / f"labels_{{i}}.npy").sum()),
-                "auto": False,
-            }}
-            seen = {{k: s[k] for k in ("anchoring", "manual_cps")}}
-            seen.update({{k: job[k] for k in job if k != "sections"}})
-            out["errors"].append(json.dumps(seen))
-        info = {{"similarity": "atlas", "candidates": 3, "dropped": {{"excluded": 2}}}}
-        out["results"][s["id"]] = {{"control_points": [point], "info": info}}
+        if s["id"] == "bad":
+            out["errors"].append("bad: cannot read the section image")
+        else:
+            point = {{"src_x": os.getpid(), "src_y": 0, "dst_x": 0, "dst_y": 0, "auto": True}}
+            info = {{"similarity": "atlas", "candidates": 3, "dropped": {{"excluded": 2}}}}
+            out["results"][s["id"]] = {{"control_points": [point], "info": info}}
         (job_dir / "result.json").write_text(json.dumps(out))
     print({elastix._WORKER_DONE!r}, flush=True)
 """
@@ -782,33 +810,31 @@ def test_generate_returns_the_child_results_and_reuses_the_warm_child(fake_worke
     assert _child_pid(fake_worker) == point.src_x  # the same child ran the next job
 
 
-def test_generate_hands_the_child_the_arrays_and_settings_to_register_with(fake_worker):
-    mask = np.zeros((4, 4), dtype=bool)
-    mask[0, :3] = True
-    prepared = _input(
-        "echo",
-        section=np.full((4, 4, 1), 2.0),
-        template=np.full((2, 2), 12.0),
-        labels=np.full((2, 2), 5, dtype=np.int32),
-        mask=mask,
-        manual_cps=[ControlPoint(1.0, 2.0, 3.0, 4.0)],
-    )
+def test_generate_writes_the_job_with_the_atlas_params_and_channels_it_is_given(
+    fake_worker, monkeypatch
+):
+    write_job = elastix._write_job
+    signature = inspect.signature(write_job)
+    written: list[dict] = []
+
+    def record(*args, **kwargs):
+        written.append(dict(signature.bind(*args, **kwargs).arguments))
+        write_job(*args, **kwargs)
+
+    monkeypatch.setattr(elastix, "_write_job", record)
     params = ElastixParams(grid_spacing_um=900.0)
 
     results, errors = fake_worker.generate(
-        [_input(), prepared], _ATLAS_SHAPE, 10.0, params, channel_names=["DAPI", "GFP"]
+        [_input("s1"), _input("s2")], _ATLAS_SHAPE, 10.0, params, channel_names=["DAPI", "GFP"]
     )
 
-    # Sums of the arrays saved for *this* section (index 1): 16·2, 4·12, 3 True, 4·5.
-    assert results["echo"].control_points == [ControlPoint(32.0, 48.0, 3.0, 20.0)]
-    (echoed,) = errors
-    seen = json.loads(echoed)
-    assert seen["anchoring"] == CORONAL_25UM
-    assert seen["manual_cps"] == [ControlPoint(1.0, 2.0, 3.0, 4.0).to_dict()]
-    assert seen["atlas_shape"] == [8, 6, 10]
-    assert seen["atlas_resolution_um"] == 10.0
-    assert seen["channel_names"] == ["DAPI", "GFP"]
-    assert ElastixParams(**seen["params"]) == params
+    (job,) = written
+    assert [section["id"] for section in job["inputs"]] == ["s1", "s2"]
+    assert tuple(job["atlas_shape"]) == (8, 6, 10)
+    assert job["atlas_resolution_um"] == 10.0
+    assert job["params"] == params
+    assert list(job["channel_names"]) == ["DAPI", "GFP"]
+    assert (list(results), errors) == (["s1", "s2"], [])  # the child got the job written
 
 
 def test_generate_reports_each_section_the_child_starts(fake_worker):
@@ -831,13 +857,58 @@ def test_generate_without_inputs_starts_no_child(fake_worker, monkeypatch):
     assert fake_worker.generate([], _ATLAS_SHAPE, 25.0, ElastixParams()) == ({}, [])
 
 
+def test_a_section_the_child_reports_as_failed_leaves_the_others_and_the_warm_child(fake_worker):
+    first_pid = _child_pid(fake_worker)
+
+    results, errors = fake_worker.generate(
+        [_input("s1"), _input("bad"), _input("s3")], _ATLAS_SHAPE, 25.0, ElastixParams()
+    )
+
+    assert list(results) == ["s1", "s3"]
+    assert errors == ["bad: cannot read the section image"]
+    assert _child_pid(fake_worker) == first_pid  # a failed section is not a crash
+
+
+def test_a_broken_pipe_to_the_child_is_reported_as_not_available(fake_worker):
+    first_pid = _child_pid(fake_worker)
+    checks = 0
+
+    def child_dies_before_the_job_is_sent() -> bool:
+        # The second check is the one after the job is written, before it is
+        # sent: the child that is to take the job dies there. Its output ends
+        # only once it is gone; on Windows the venv's python.exe is a launcher,
+        # and the interpreter it started, which holds the pipe, dies after it.
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            fake_worker._proc.kill()
+            fake_worker._proc.stdout.read()
+        return False
+
+    with pytest.raises(RuntimeError, match=r"^automatic-registration worker is not available$"):
+        fake_worker.generate(
+            [_input()],
+            _ATLAS_SHAPE,
+            25.0,
+            ElastixParams(),
+            should_cancel=child_dies_before_the_job_is_sent,
+        )
+
+    assert _child_pid(fake_worker) != first_pid  # the next job gets a new child
+
+
 @pytest.mark.parametrize(
     ("section_ids", "finished", "expected_errors"),
     [
         (
-            ["s1", "crash"],
+            # The child's own error for "bad" is kept; "s4", never started, is
+            # only covered by the crash message.
+            ["s1", "bad", "crash", "s4"],
             ["s1"],
-            ["automatic-registration worker crashed; partial results returned"],
+            [
+                "bad: cannot read the section image",
+                "automatic-registration worker crashed; partial results returned",
+            ],
         ),
         (["crash"], [], ["automatic-registration worker crashed"]),
     ],

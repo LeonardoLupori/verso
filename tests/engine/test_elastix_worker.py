@@ -59,38 +59,28 @@ def registrations(monkeypatch) -> list[dict]:
     return calls
 
 
-def _write_job(job_dir: Path, sections: list[dict]) -> Path:
-    """Write a job directory as ``ElastixWorker.generate`` does.
+def _job_dir(job_dir: Path, sections: list[dict]) -> Path:
+    """Write a job directory with the parent's own writer, ``elastix._write_job``.
 
-    Each section dict has ``id`` and may have ``anchoring``, ``mask`` and
-    ``manual_cps``; section ``i`` gets an image filled with ``i + 1``, a
-    template filled with ``10 * (i + 1)`` and labels filled with ``100 * (i + 1)``.
+    Each section dict has ``id`` and may override ``anchoring``, ``mask`` and
+    ``manual_cps`` of a prepared input; section ``i`` gets an image filled with
+    ``i + 1``, a template filled with ``10 * (i + 1)`` and labels filled with
+    ``100 * (i + 1)``.
     """
     job_dir.mkdir()
-    meta = []
-    for i, section in enumerate(sections):
-        np.save(job_dir / f"section_{i}.npy", np.full((2, 3), i + 1))
-        np.save(job_dir / f"template_{i}.npy", np.full((2, 3), 10 * (i + 1)))
-        np.save(job_dir / f"labels_{i}.npy", np.full((2, 3), 100 * (i + 1)))
-        if "mask" in section:
-            np.save(job_dir / f"mask_{i}.npy", section["mask"])
-        meta.append(
-            {
-                "id": section["id"],
-                "index": i,
-                "anchoring": section.get("anchoring", CORONAL_25UM),
-                "manual_cps": section.get("manual_cps", []),
-                "has_mask": "mask" in section,
-            }
-        )
-    job = {
-        "atlas_shape": [8, 6, 10],
-        "atlas_resolution_um": 10.0,
-        "params": _PARAMS.to_dict(),
-        "channel_names": ["DAPI", "GFP"],
-        "sections": meta,
-    }
-    (job_dir / "job.json").write_text(json.dumps(job))
+    inputs = [
+        {
+            "anchoring": CORONAL_25UM,
+            "manual_cps": [],
+            "mask": None,
+            "section": np.full((2, 3), i + 1),
+            "template": np.full((2, 3), 10 * (i + 1)),
+            "labels": np.full((2, 3), 100 * (i + 1)),
+        }
+        | section
+        for i, section in enumerate(sections)
+    ]
+    elastix._write_job(job_dir, inputs, (8, 6, 10), 10.0, _PARAMS, ["DAPI", "GFP"])
     return job_dir
 
 
@@ -108,8 +98,8 @@ def _progress(stdout: str) -> list[dict]:
 
 def test_process_job_registers_each_section_with_its_own_inputs(tmp_path, registrations, capsys):
     mask = np.array([[True, False, False], [False, False, True]])
-    manual = ControlPoint(5.0, 6.0, 7.0, 8.0).to_dict()
-    job_dir = _write_job(
+    manual = ControlPoint(5.0, 6.0, 7.0, 8.0)
+    job_dir = _job_dir(
         tmp_path / "job", [{"id": "a"}, {"id": "b", "mask": mask, "manual_cps": [manual]}]
     )
 
@@ -125,7 +115,7 @@ def test_process_job_registers_each_section_with_its_own_inputs(tmp_path, regist
     assert second["template_img"].tolist() == [[20, 20, 20], [20, 20, 20]]
     assert second["labels_img"].tolist() == [[200, 200, 200], [200, 200, 200]]
     assert second["mask"].tolist() == mask.tolist()
-    assert second["manual_cps"] == [ControlPoint(5.0, 6.0, 7.0, 8.0)]
+    assert second["manual_cps"] == [manual]
     for call in registrations:
         assert call["anchoring"] == CORONAL_25UM
         assert call["atlas_shape"] == (8, 6, 10)
@@ -140,7 +130,7 @@ def test_process_job_registers_each_section_with_its_own_inputs(tmp_path, regist
 
 
 def test_a_failing_section_is_reported_and_the_others_still_run(tmp_path, registrations):
-    job_dir = _write_job(
+    job_dir = _job_dir(
         tmp_path / "job", [{"id": "a"}, {"id": "bad", "anchoring": _FAILING}, {"id": "c"}]
     )
 
@@ -151,7 +141,7 @@ def test_a_failing_section_is_reported_and_the_others_still_run(tmp_path, regist
 
 def test_results_are_on_disk_before_the_next_section_starts(tmp_path, monkeypatch):
     """A native crash on a later section must not lose the earlier ones."""
-    job_dir = _write_job(tmp_path / "job", [{"id": "a"}, {"id": "b"}])
+    job_dir = _job_dir(tmp_path / "job", [{"id": "a"}, {"id": "b"}])
     on_disk: list[dict] = []
 
     def stub(*args, **kwargs):
@@ -169,10 +159,10 @@ def test_results_are_on_disk_before_the_next_section_starts(tmp_path, monkeypatc
 
 
 def test_serve_answers_every_job_and_stops_at_quit(tmp_path, registrations, monkeypatch, capsys):
-    good = _write_job(tmp_path / "good", [{"id": "a"}])
+    good = _job_dir(tmp_path / "good", [{"id": "a"}])
     broken = tmp_path / "broken"  # a job directory without a job.json
     broken.mkdir()
-    after_quit = _write_job(tmp_path / "after_quit", [{"id": "z"}])
+    after_quit = _job_dir(tmp_path / "after_quit", [{"id": "z"}])
     commands = [str(good), str(broken), elastix._WORKER_QUIT, str(after_quit)]
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(commands) + "\n"))
 

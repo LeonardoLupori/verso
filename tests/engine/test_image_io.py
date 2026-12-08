@@ -158,19 +158,59 @@ def test_probe_channels_reads_ome_names(tmp_path: Path):
     assert probe_channels(path) == ["DAPI", "GFP"]
 
 
-def test_probe_channels_falls_back_to_generic_names(tmp_path: Path):
-    """No OME names: the count comes from the axes (channels first, or RGB samples)."""
-    gray = _write_tiff(tmp_path / "plain.tif", 20, 30)
-    stack = _two_channel_tiff(tmp_path / "stack.tif")
-    rgb = tmp_path / "rgb.tif"
-    tifffile.imwrite(str(rgb), np.zeros((20, 30, 3), dtype=np.uint8))
-    rgba_png = tmp_path / "a.png"
-    Image.new("RGBA", (30, 20)).save(rgba_png)
+@pytest.mark.parametrize(
+    ("name", "write", "names"),
+    [
+        pytest.param("plain.tif", lambda p: _write_tiff(p, 20, 30), ["Ch 0"], id="gray"),
+        # RGB samples, an "S" axis: last (YXS), or first when stored planar (SYX).
+        pytest.param(
+            "rgb.tif",
+            lambda p: tifffile.imwrite(str(p), np.zeros((20, 30, 3), np.uint8), photometric="rgb"),
+            ["Ch 0", "Ch 1", "Ch 2"],
+            id="rgb_samples_last",
+        ),
+        pytest.param(
+            "planar.tif",
+            lambda p: tifffile.imwrite(
+                str(p), np.zeros((3, 20, 30), np.uint8), photometric="rgb", planarconfig="separate"
+            ),
+            ["Ch 0", "Ch 1", "Ch 2"],
+            id="rgb_samples_first",
+        ),
+        # Channels first, unlabelled (tifffile reports a generic axis) or labelled C.
+        pytest.param(
+            "stack.tif",
+            lambda p: _two_channel_tiff(p, hw=(20, 30)),
+            ["Ch 0", "Ch 1"],
+            id="channels_first",
+        ),
+        pytest.param(
+            "cyx.tif",
+            lambda p: tifffile.imwrite(
+                str(p),
+                np.zeros((2, 20, 30), np.uint8),
+                photometric="minisblack",
+                metadata={"axes": "CYX"},
+            ),
+            ["Ch 0", "Ch 1"],
+            id="channels_first_labelled",
+        ),
+        # Alpha is dropped on load.
+        pytest.param(
+            "a.png",
+            lambda p: Image.new("RGBA", (30, 20)).save(p),
+            ["Ch 0", "Ch 1", "Ch 2"],
+            id="rgba_png",
+        ),
+    ],
+)
+def test_probe_channels_names_each_channel_the_image_loads_with(tmp_path: Path, name, write, names):
+    """No OME names: one generic name per channel of the 30 x 20 image as loaded."""
+    path = tmp_path / name
+    write(path)
 
-    assert probe_channels(gray) == ["Ch 0"]
-    assert probe_channels(stack) == ["Ch 0", "Ch 1"]
-    assert probe_channels(rgb) == ["Ch 0", "Ch 1", "Ch 2"]
-    assert probe_channels(rgba_png) == ["Ch 0", "Ch 1", "Ch 2"]  # alpha is dropped on load
+    assert probe_channels(path) == names
+    assert load_full_res_raw(path).shape == (20, 30, len(names))
 
 
 # ---------------------------------------------------------------------------

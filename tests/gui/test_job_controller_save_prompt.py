@@ -62,9 +62,12 @@ def _controller(
     """A JobController on a fake window. ``on_prompt(state)`` runs at the save prompt.
 
     ``answer`` is the reply to the action's own question; ``proceed`` is what the
-    save prompt returns (False: the user cancelled it).
+    save prompt returns (False: the user cancelled it). ``messages.persisted``
+    lists, in order, the calls that put the project on disk: taking everything
+    as saved, and writing the project file (which writes the saved steps).
     """
     monkeypatch.setattr(job_controller, "ElastixWorker", lambda: None)
+    messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, persisted=[], masks=[])
     state = SimpleNamespace(
         project=project,
         atlas=fake_atlas(),
@@ -73,10 +76,9 @@ def _controller(
         show_status=lambda _message: None,
         # Unsaved draft payloads by (section id, step), e.g. an edited slice mask.
         working={},
-        record_all_saved=lambda: None,
+        record_all_saved=lambda: messages.persisted.append("record_all_saved"),
     )
     state.get_working = lambda section_id, step: state.working.get((section_id, step))
-    messages = SimpleNamespace(questions=[], infos=[], save_prompts=0, writes=0, masks=[])
 
     class _Box:
         StandardButton = QMessageBox.StandardButton
@@ -98,13 +100,10 @@ def _controller(
             on_prompt(state)
         return proceed
 
-    def write_project():
-        messages.writes += 1
-
     project_controller = SimpleNamespace(
         interpolation_axis=1,
         sync_position_mm=lambda _sections: None,
-        write_project=write_project,
+        write_project=lambda: messages.persisted.append("write_project"),
     )
     window = SimpleNamespace(
         _state=state,
@@ -126,28 +125,35 @@ def _controller(
 # Batch clears and batch masks
 # ----------------------------------------------------------------------
 
+# A batch clear is not a draft: it is taken as saved, then the project file is
+# written. The file holds the saved steps, so the other order would write the
+# project as it was before the clear.
+_SAVED_THEN_WRITTEN = ["record_all_saved", "write_project"]
+
 
 def test_clear_all_slice_masks_clears_the_project_reloaded_by_discard(monkeypatch, tmp_path):
     mask = tmp_path / "s1-slice-mask.png"
     mask.write_bytes(b"png")
     old = make_project(_section("s1", saved=True, mask_path=str(mask)))
     reloaded = make_project(_section("s1", saved=True, mask_path=str(mask)))
-    controller, _messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
+    controller, messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
 
     controller.clear_all_slice_masks()
 
     assert not mask.exists()
     assert reloaded.sections[0].preprocessing.slice_mask_path is None
+    assert messages.persisted == _SAVED_THEN_WRITTEN
 
 
 def test_clear_all_alignments_clears_the_project_reloaded_by_discard(monkeypatch):
     old = make_project(_section("s1", saved=True))
     reloaded = make_project(_section("s1", saved=True))
-    controller, _messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
+    controller, messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
 
     controller.clear_all_alignments()
 
     assert not reloaded.sections[0].alignment.is_registered
+    assert messages.persisted == _SAVED_THEN_WRITTEN
 
 
 @pytest.mark.parametrize("auto", [False, True], ids=["manual", "auto"])
@@ -157,7 +163,7 @@ def test_clear_all_cps_clears_the_project_reloaded_by_discard(monkeypatch, auto)
         return make_project(_section("s1", saved=True, cps=cps))
 
     reloaded = project()
-    controller, _messages, _runs = _controller(
+    controller, messages, _runs = _controller(
         monkeypatch, project(), on_prompt=_discard_to(reloaded)
     )
 
@@ -167,6 +173,7 @@ def test_clear_all_cps_clears_the_project_reloaded_by_discard(monkeypatch, auto)
         controller.clear_all_manual_cps()
 
     assert [cp.auto for cp in reloaded.sections[0].warp.control_points] == [not auto]
+    assert messages.persisted == _SAVED_THEN_WRITTEN
 
 
 def test_batch_masks_detect_on_the_project_reloaded_by_discard(monkeypatch):
@@ -320,7 +327,7 @@ def test_cancel_at_the_save_prompt_changes_nothing(monkeypatch, tmp_path, action
     assert result.messages.save_prompts == 1
     assert result.unchanged
     assert not result.started
-    assert result.messages.writes == 0
+    assert result.messages.persisted == []
 
 
 @pytest.mark.parametrize("action", _ACTIONS)
@@ -330,7 +337,7 @@ def test_no_at_the_question_changes_nothing(monkeypatch, tmp_path, action):
     assert len(result.messages.questions) == 1
     assert result.unchanged
     assert not result.started
-    assert result.messages.writes == 0
+    assert result.messages.persisted == []
     # The batch run lists its sections after the save prompt, so it has asked by
     # then; the others ask their own question first and never reach the prompt.
     expected_prompts = 1 if action == "batch_auto_generate_warps" else 0

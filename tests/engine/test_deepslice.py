@@ -623,6 +623,19 @@ def test_staged_png_is_in_the_displayed_frame(tmp_path: Path, monkeypatch, flip_
     assert [[arr[0, 0], arr[0, -1]], [arr[-1, 0], arr[-1, -1]]] == corners
 
 
+def test_a_single_plane_image_stages_as_its_plane(tmp_path: Path, monkeypatch):
+    """A single-channel section's working copy is ``(H, W, 1)``."""
+    planes = np.zeros((20, 30, 1), dtype=np.uint8)
+    planes[:10, :15] = 255  # the top-left quarter, on disk
+    project = _ome_tiff_project(tmp_path, [ChannelSpec(name="Ch 0")], planes, flip_h=True)
+
+    mode, arr = _staged(project, monkeypatch)
+
+    assert (mode, arr.shape) == ("L", (299, 299))
+    # The flip mirrors the bright quarter to the top right.
+    assert [[arr[0, 0], arr[0, -1]], [arr[-1, 0], arr[-1, -1]]] == [[0, 255], [0, 0]]
+
+
 # ---------------------------------------------------------------------------
 # Cancelling
 # ---------------------------------------------------------------------------

@@ -292,6 +292,24 @@ def test_create_project_fails_when_an_image_size_cannot_be_read(tmp_path: Path, 
     assert not (tmp_path / "p").exists()  # nothing left in the way of a retry
 
 
+def test_a_failed_project_in_a_chosen_empty_folder_empties_it_but_keeps_it(
+    tmp_path: Path, stub_atlas
+):
+    chosen = tmp_path / "p"
+    chosen.mkdir()
+    good = _tiff(tmp_path / "raw" / "a.tif", 10, 10)
+    broken = tmp_path / "raw" / "broken.tif"
+    broken.write_text("not an image")
+
+    with pytest.raises(FileNotFoundError):
+        create_project("p", tmp_path, [(good, 0, 1), (broken, 0, 2)], atlas_name="allen_mouse_25um")
+
+    # The project file and thumbnails/ (with a.tif's working copy) were written
+    # before the failure; the folder the user chose stays.
+    assert chosen.is_dir()
+    assert list(chosen.iterdir()) == []
+
+
 def test_create_project_refuses_an_unsupported_atlas(tmp_path: Path, offline_atlas):
     """Refused before the metadata fetch (offline would raise otherwise) and before writing."""
     with pytest.raises(UnsupportedAtlasError):

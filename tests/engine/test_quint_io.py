@@ -434,12 +434,29 @@ def test_save_quicknii_xml_file_content(tmp_path: Path):
 
 def test_save_quicknii_xml_escapes_the_project_name(tmp_path: Path):
     name = "Tom's <A&B> brain"
+    project = _export_project(name)
+    project.sections[0].original_path = "/raw/Tom's A&B.tif"
     path = tmp_path / "out.xml"
-    save_quicknii_xml(_export_project(name), path)
+    save_quicknii_xml(project, path)
 
     root = ET.fromstring(path.read_text(encoding="utf-8"))
     assert root.get("name") == name
-    assert len(root.findall("slice")) == 2
+    assert [s.get("filename") for s in root.findall("slice")] == [
+        "thumbnails/Tom's A&B-thumb.png",
+        "thumbnails/slide-scene01-thumb.png",
+    ]
+
+
+@pytest.mark.parametrize("save", [save_quicknii, save_quicknii_xml, save_visualign])
+def test_writers_refuse_an_unsupported_atlas_and_write_nothing(tmp_path: Path, save):
+    project = _export_project()
+    project.atlas = AtlasRef(name="kim_mouse_25um")
+    path = tmp_path / "out"
+
+    with pytest.raises(UnsupportedAtlasError, match="kim_mouse_25um"):
+        save(project, path)
+
+    assert not path.exists()
 
 
 def test_written_files_are_read_back_by_every_reader(tmp_path: Path):

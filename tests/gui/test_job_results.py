@@ -237,6 +237,60 @@ def test_a_deepslice_failure_is_shown(monkeypatch):
 
 
 # ----------------------------------------------------------------------
+# Batch > Align > Default proposal
+# ----------------------------------------------------------------------
+
+# Coronal planes over the whole ML x DV face of fake_atlas (ML 10, AP 8, DV 6
+# voxels), at AP 1 and AP 7, for 100 x 80 sections.
+_AT_AP1 = [0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 6.0]
+_AT_AP7 = [0.0, 7.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 6.0]
+
+
+def test_default_proposal_reguesses_only_the_sections_without_a_saved_alignment(monkeypatch):
+    """Saved sections keep everything; the others get a new proposal and lose their points.
+
+    The proposal is interpolated between the saved planes. It is not an edit:
+    it is not marked unsaved and nothing is written.
+    """
+    first = make_section("s1", 1, plane=_AT_AP1, cps=[_MANUAL], work=(100, 80))
+    old_guess = [2.0, 2.0, 2.0, 8.0, 1.0, 0.0, 0.0, 0.0, 5.0]
+    guessed = make_section("s2", 2, plane=old_guess, saved=False, work=(100, 80))
+    last = make_section("s3", 4, plane=_AT_AP7, work=(100, 80))
+    h = _Harness(monkeypatch, first, guessed, last)
+    saved_guess = h.state.saved_steps.alignment(guessed)
+    # Unsaved edits: the saved plane of slice 1 moved, a point on the old proposal.
+    edited = [0.0, 1.5, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 6.0]
+    first.alignment.current_anchoring = list(edited)
+    h.state.mark_dirty("s1", "align")
+    guessed.warp.control_points = [copy.deepcopy(_OLD_AUTO)]
+    h.state.mark_dirty("s2", "warp")
+
+    h.controller.revert_to_default_proposal()
+
+    # Slice 2 lies a third of the way from slice 1 to slice 4: AP 1 + (7 - 1) / 3.
+    # The unsaved move of slice 1 does not steer it.
+    assert guessed.alignment.current_anchoring == pytest.approx(
+        [0.0, 3.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 6.0]
+    )
+    assert guessed.alignment.source == "series_interpolation"
+    assert not guessed.alignment.is_registered
+    assert guessed.warp.control_points == []  # they were placed on the old plane
+    # The saved sections keep their planes, their points and the unsaved edit.
+    assert first.alignment.stored_anchoring == _AT_AP1
+    assert first.alignment.current_anchoring == edited
+    assert first.warp.control_points == [_MANUAL]
+    assert last.alignment.is_registered and last.alignment.current_anchoring == _AT_AP7
+    assert h.state.is_dirty("s1", "align")
+    assert not h.state.is_dirty("s2", "align") and not h.state.is_dirty("s3", "align")
+    # The file and "Clear edits" still have what was saved.
+    assert h.writes == []
+    assert h.state.saved_steps.alignment(guessed) == saved_guess
+    assert h.state.saved_steps.alignment(first).stored_anchoring == _AT_AP1
+    assert h.synced == [[first, guessed, last]] and h.refreshes == [None]
+    assert h.statuses == ["Restored 1 default proposals"]
+
+
+# ----------------------------------------------------------------------
 # Automatic control points: batch
 # ----------------------------------------------------------------------
 
@@ -465,5 +519,7 @@ def test_clearing_control_points_sets_the_warp_status_from_what_is_left(
     assert section.warp.status == status
     assert untouched.warp.control_points == [other]
     assert untouched.warp.status == other_status
+    # Taken as saved, so the file written next holds the clear.
+    assert h.state.saved_steps.warp(section) == section.warp
     assert h.writes == [None] and h.refreshes == [None]
     assert h.statuses == [f"Cleared {kind} control points on 1 sections"]

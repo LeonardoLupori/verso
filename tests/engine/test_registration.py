@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from fakes import fake_atlas, make_project, make_section
+from verso.engine import registration
 from verso.engine.anchoring import (
     anchoring_center,
     make_atlas_sample_grid,
@@ -486,6 +487,31 @@ def test_image_to_atlas_working_space():
     assert labels.shape == (32, 48)
     np.testing.assert_array_equal(labels, reg.image_to_atlas("s1", kind="annotation")[::2, ::2])
     np.testing.assert_array_equal(labels[10], [1] * 24 + [2] * 24)
+
+
+@pytest.mark.parametrize("flip_v", [False, True])
+@pytest.mark.parametrize("rows_per_chunk", [None, 7], ids=["one_chunk", "7_rows"])
+def test_image_to_atlas_gives_the_same_map_in_row_chunks(monkeypatch, rows_per_chunk, flip_v):
+    # Every voxel has its own label, 1 + its flat index 384 ap + 24 dv + lr, so a
+    # chunk's rows written or sampled in the wrong place show. Seven-row chunks
+    # split the 64 rows 9 x 7 + 1.
+    annotation = 1 + np.arange(_AP * _DV * _LR, dtype=np.int32).reshape(_AP, _DV, _LR)
+    reg = _reg([_section("s1", 10.0, flip_v=flip_v, full=(96, 64), work=(48, 32))])
+    reg._atlas_volume = fake_atlas(annotation)
+    if rows_per_chunk is not None:
+        monkeypatch.setattr(registration, "_IMAGE_TO_ATLAS_CHUNK_PIXELS", rows_per_chunk * 96)
+
+    labels = reg.image_to_atlas("s1", kind="annotation")
+
+    # On-disk row r is displayed as row d (63 - r when flipped), which reads DV
+    # voxel ceil(d / 4); d > 60 reads DV 16, outside the atlas. Column c reads
+    # LR voxel c // 4. The plane is at AP 10.
+    rows = np.arange(64)
+    shown = 63 - rows if flip_v else rows
+    dv = -(-shown // 4)
+    expected = 1 + 384 * 10 + 24 * dv[:, None] + (np.arange(96) // 4)[None, :]
+    expected[shown > 60] = 0
+    np.testing.assert_array_equal(labels, expected)
 
 
 def test_image_to_atlas_bad_kind_raises():

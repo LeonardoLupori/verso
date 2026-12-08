@@ -254,15 +254,6 @@ def test_missing_image_gates_ok_until_manual_assign(tmp_path: Path, monkeypatch)
     assert _ok_enabled(dlg)
 
 
-def test_reuse_toggle_reveals_originals_row(tmp_path: Path):
-    dlg = ImportQuintDialog()
-    dlg._load_json(_write_json(tmp_path))
-
-    assert not dlg._orig_row.isVisibleTo(dlg)  # hidden while reusing registration images
-    dlg._reuse_check.setChecked(False)
-    assert dlg._orig_row.isVisibleTo(dlg)
-
-
 # ----------------------------------------------------------------------
 # OK: what the import is started with, and when it is refused
 # ----------------------------------------------------------------------
@@ -385,6 +376,25 @@ def test_ok_with_originals_of_the_same_shape_imports_them_unasked(tmp_path, monk
 
     assert warnings == []
     assert [run["original_paths"] for run in started] == [{0: originals[0], 1: originals[1]}]
+
+
+def test_ticking_use_as_originals_again_imports_without_the_added_originals(tmp_path, monkeypatch):
+    """The user added originals, then chose to import with the registration images after all."""
+    dlg, _originals = _dialog_with_originals(tmp_path, monkeypatch, (4000, 3200))
+    started = _started_imports(dlg, monkeypatch)
+    assert dlg._orig_row.isVisibleTo(dlg)
+
+    dlg._reuse_check.setChecked(True)
+
+    assert not dlg._orig_row.isVisibleTo(dlg)
+    _click_ok(dlg)
+    assert len(started) == 1
+    assert started[0]["original_paths"] is None
+    thumbs = tmp_path / "align" / "thumbnails"
+    assert started[0]["registration_paths"] == {
+        0: thumbs / "IMG_0001-thumb.png",
+        1: thumbs / "IMG_0002-thumb.png",
+    }
 
 
 def test_originals_of_another_shape_are_imported_only_if_the_user_insists(tmp_path, monkeypatch):

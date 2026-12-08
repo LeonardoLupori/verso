@@ -598,6 +598,55 @@ _WORKER_QUIT = "VERSO_ELASTIX_QUIT"
 _WORKER_PROGRESS = "VERSO_ELASTIX_PROGRESS "
 
 
+def _write_job(
+    job_dir: Path,
+    inputs: Sequence[Mapping[str, Any]],
+    atlas_shape: Sequence[int],
+    atlas_resolution_um: float,
+    params: ElastixParams,
+    channel_names: Sequence[str],
+) -> None:
+    """Write a registration job for the worker child into ``job_dir``.
+
+    The child (:mod:`verso.engine._elastix_worker`) reads it: ``job.json`` and,
+    for section ``i``, ``section_<i>.npy``, ``template_<i>.npy``,
+    ``labels_<i>.npy`` and, if it has a mask, ``mask_<i>.npy``.
+
+    Args:
+        job_dir: An existing, empty directory.
+        inputs: The prepared sections (:func:`prepare_registration_inputs`).
+        atlas_shape: Project atlas annotation shape ``(AP, DV, LR)``.
+        atlas_resolution_um: Atlas voxel size in µm.
+        params: Registration parameters.
+        channel_names: The project's channel names.
+    """
+    sections_meta = []
+    for i, inp in enumerate(inputs):
+        np.save(job_dir / f"section_{i}.npy", np.asarray(inp["section"]))
+        np.save(job_dir / f"template_{i}.npy", np.asarray(inp["template"]))
+        np.save(job_dir / f"labels_{i}.npy", np.asarray(inp["labels"]))
+        has_mask = inp["mask"] is not None
+        if has_mask:
+            np.save(job_dir / f"mask_{i}.npy", np.asarray(inp["mask"]))
+        sections_meta.append(
+            {
+                "id": inp["id"],
+                "index": i,
+                "anchoring": list(inp["anchoring"]),
+                "manual_cps": [cp.to_dict() for cp in inp["manual_cps"]],
+                "has_mask": has_mask,
+            }
+        )
+    job = {
+        "atlas_shape": list(atlas_shape),
+        "atlas_resolution_um": float(atlas_resolution_um),
+        "params": params.to_dict(),
+        "channel_names": list(channel_names),
+        "sections": sections_meta,
+    }
+    (job_dir / "job.json").write_text(json.dumps(job))
+
+
 class ElastixWorker:
     """Manages a persistent child process that runs elastix registrations.
 
@@ -691,31 +740,7 @@ class ElastixWorker:
         proc = self._proc
         tmp = Path(tempfile.mkdtemp(prefix="verso_elastix_"))
         try:
-            sections_meta = []
-            for i, inp in enumerate(inputs):
-                np.save(tmp / f"section_{i}.npy", np.asarray(inp["section"]))
-                np.save(tmp / f"template_{i}.npy", np.asarray(inp["template"]))
-                np.save(tmp / f"labels_{i}.npy", np.asarray(inp["labels"]))
-                has_mask = inp["mask"] is not None
-                if has_mask:
-                    np.save(tmp / f"mask_{i}.npy", np.asarray(inp["mask"]))
-                sections_meta.append(
-                    {
-                        "id": inp["id"],
-                        "index": i,
-                        "anchoring": list(inp["anchoring"]),
-                        "manual_cps": [cp.to_dict() for cp in inp["manual_cps"]],
-                        "has_mask": has_mask,
-                    }
-                )
-            job = {
-                "atlas_shape": list(atlas_shape),
-                "atlas_resolution_um": float(atlas_resolution_um),
-                "params": params.to_dict(),
-                "channel_names": list(channel_names),
-                "sections": sections_meta,
-            }
-            (tmp / "job.json").write_text(json.dumps(job))
+            _write_job(tmp, inputs, atlas_shape, atlas_resolution_um, params, channel_names)
             # Checked again before sending: a cancel while the inputs were being
             # saved leaves the warm child idle and alive.
             check_cancelled(should_cancel)

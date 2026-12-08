@@ -384,13 +384,16 @@ def test_overlay_export_writes_nothing_when_every_section_is_skipped(tmp_path):
 # --- export_section, nothing replaced ----------------------------------------
 
 
-def _write_half_bright_section(tmp_path, *, flip_h: bool) -> tuple[Section, Project]:
-    """A 40 x 30 image, dark on its on-disk left half and bright on its right."""
-    image = np.zeros((_DV, _LR), dtype=np.uint8)
-    image[:, _LR // 2 :] = 200
+def _write_half_bright_section(
+    tmp_path, *, flip_h: bool = False, wh: tuple[int, int] = (_LR, _DV), plane=_PLANE
+) -> tuple[Section, Project]:
+    """A ``wh`` image (40 x 30), dark on its on-disk left half and bright on its right."""
+    width, height = wh
+    image = np.zeros((height, width), dtype=np.uint8)
+    image[:, width // 2 :] = 200
     path = tmp_path / "img.tif"
     tifffile.imwrite(str(path), image)
-    section = make_section(original_path=str(path), flip_h=flip_h, plane=_PLANE)
+    section = make_section(original_path=str(path), flip_h=flip_h, plane=plane)
     project = make_project(section, channels=[ChannelSpec(name="c")])
     return section, project
 
@@ -432,6 +435,32 @@ def test_export_section_burns_the_overlay_onto_the_image(tmp_path):
     assert tuple(burnt[20, 140]) == (0, 255, 0)  # region 2, over the dark half
     assert tuple(burnt[100, 60]) == (255, 255, 255)  # no region: the bright image shows
     assert tuple(burnt[100, 140]) == (0, 0, 0)  # no region: the dark image shows
+
+
+def test_export_section_keeps_a_portrait_section_upright(tmp_path):
+    """A section taller than wide exports taller than wide, overlay included.
+
+    The 20 x 30 image is anchored over the atlas's left 20 LR x 30 DV voxels:
+    at scale 4 the long side is 4 x 30 = 120 px, so the export is 80 x 120 and
+    each voxel is a 4 x 4 block.
+    """
+    portrait = [0.0, 1.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, float(_DV)]
+    section, project = _write_half_bright_section(tmp_path, wh=(20, _DV), plane=portrait)
+    options = ExportOptions(burn_overlay=False, scale=4.0, smoothing=0.0, overlay_style="filled")
+
+    image_path, overlay_path = export_images.export_section(
+        section, project, _blocks_atlas(), options, tmp_path
+    )
+
+    image = np.asarray(Image.open(image_path))
+    overlay = np.asarray(Image.open(overlay_path))
+    assert image.shape == (120, 80, 3) and overlay.shape == (120, 80, 4)
+    assert (image[:, :20] == 0).all()  # the dark left half, away from the edge at 40
+    assert (image[:, 60:] == 255).all()
+    assert (overlay[20, 20] == (255, 0, 0, 255)).all()  # LR 5, DV 5: region 1
+    assert (overlay[100, 20] == (0, 0, 255, 255)).all()  # LR 5, DV 25: region 3
+    assert overlay[100, 60, 3] == 0  # LR 15, DV 25: no region
+    assert overlay[20, 70, 3] == 0  # LR 17, DV 5: no region (2 starts at LR 20)
 
 
 # --- Per-scene file names (issue #80) ----------------------------------------

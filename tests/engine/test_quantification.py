@@ -356,8 +356,9 @@ def _known_project(
     flip_horizontal: bool = False,
     flip_vertical: bool = False,
     with_mask: bool = False,
+    n_sections: int = 1,
 ) -> tuple[Project, Path, AtlasVolume]:
-    """One aligned, un-warped section whose numbers can be worked out by hand.
+    """Aligned, un-warped sections whose numbers can be worked out by hand.
 
     The 16 x 12 image is anchored to a full coronal plane (``u = +LR``), so
     on-disk rows 1-10 split into region 10 (columns 0-7) and region 20 (columns
@@ -365,6 +366,8 @@ def _known_project(
     is 1000 on the on-disk left half and 0 on the right, ``C1`` is 10 on the
     left half and 20 on the right. ``with_mask`` adds a slice mask over the
     on-disk left half. ``original_path`` is relative to the project folder.
+    ``n_sections`` sections ``s1``, ``s2``… each get their own copy of that
+    image, mask and plane.
     """
     full_w, full_h = 16, 12
     work_w, work_h = 8, 6
@@ -372,30 +375,35 @@ def _known_project(
     arr[0, :, : full_w // 2] = 1000
     arr[1, :, : full_w // 2] = 10
     arr[1, :, full_w // 2 :] = 20
-    tifffile.imwrite(str(tmp_path / "s1.tif"), arr)
-    mask_path = None
-    if with_mask:
-        mask = np.zeros((work_h, work_w), dtype=bool)
-        mask[:, : work_w // 2] = True
-        mask_path = tmp_path / "masks" / "s1-slice-mask.png"
-        save_mask(mask, mask_path)
-    section = Section(
-        id="s1",
-        slice_index=1,
-        original_path="s1.tif",
-        thumbnail_path="thumbnails/s1-thumb.ome.tif",
-        resolution_original_wh=(full_w, full_h),
-        resolution_thumbnail_wh=(work_w, work_h),
-        preprocessing=Preprocessing(
-            flip_horizontal=flip_horizontal,
-            flip_vertical=flip_vertical,
-            slice_mask_path=str(mask_path) if mask_path else None,
-        ),
-        alignment=Alignment.from_plane(_anchoring(3.0)),
-        warp=WarpState(control_points=[]),
-    )
+    sections: list[Section] = []
+    for i in range(n_sections):
+        stem = f"s{i + 1}"
+        tifffile.imwrite(str(tmp_path / f"{stem}.tif"), arr)
+        mask_path = None
+        if with_mask:
+            mask = np.zeros((work_h, work_w), dtype=bool)
+            mask[:, : work_w // 2] = True
+            mask_path = tmp_path / "masks" / f"{stem}-slice-mask.png"
+            save_mask(mask, mask_path)
+        sections.append(
+            Section(
+                id=stem,
+                slice_index=i + 1,
+                original_path=f"{stem}.tif",
+                thumbnail_path=f"thumbnails/{stem}-thumb.ome.tif",
+                resolution_original_wh=(full_w, full_h),
+                resolution_thumbnail_wh=(work_w, work_h),
+                preprocessing=Preprocessing(
+                    flip_horizontal=flip_horizontal,
+                    flip_vertical=flip_vertical,
+                    slice_mask_path=str(mask_path) if mask_path else None,
+                ),
+                alignment=Alignment.from_plane(_anchoring(3.0)),
+                warp=WarpState(control_points=[]),
+            )
+        )
     project = make_project(
-        section,
+        *sections,
         atlas=AtlasRef(name="allen_mouse_25um", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
         channels=[ChannelSpec(name="C0"), ChannelSpec(name="C1")],
         working_scale=work_w / full_w,
@@ -722,6 +730,30 @@ def test_quantify_area_is_the_area_inside_the_slice_mask(tmp_path):
     assert rows[0]["mean_ch_C1"] == 10.0
 
 
+def test_an_area_quantifies_nothing_on_a_section_it_has_no_mask_for(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path, with_mask=True, n_sections=2)
+    amask = np.zeros((6, 8), dtype=bool)
+    amask[1:3, 2:6] = True  # on s1: 16 px of region 10 inside the slice mask, as above
+    save_annotations(pdir, [AreaAnnotation(title="inj", masks={"s1.tif": amask})])
+    rules = ExportRules(no_control_points="alignment_only")
+
+    pooled = quantify_area(project, "inj", project_dir=pdir, atlas=atlas, rules=rules)
+    per = quantify_area(
+        project,
+        "inj",
+        project_dir=pdir,
+        atlas=atlas,
+        rules=rules,
+        options=QuantifyOptions(per_slice=True),
+    )
+
+    # Counting s2's whole slice mask instead would add 80 px of region 10 and
+    # 16 of background.
+    assert [(r["region_id"], r["n_pixels"]) for r in pooled["regions"]] == [(10, 16)]
+    assert [(r["region_id"], r["n_pixels"]) for r in per["s1"]["regions"]] == [(10, 16)]
+    assert per["s2"] == {"regions": []}
+
+
 def test_unknown_annotation_is_an_error(tmp_path):
     project, pdir, atlas = _known_project(tmp_path)
     save_annotations(pdir, [AreaAnnotation(title="inj"), PointSeries(title="cells")])
@@ -849,6 +881,39 @@ def test_quantify_dots_keeps_only_dots_inside_the_slice_mask(tmp_path):
     assert {rid: r["n_dots"] for rid, r in regions.items()} == {0: 0, 10: 3, 20: 0}
     # The pixel footprint is the slice mask: 10 columns x 12 rows.
     assert sum(r["n_pixels"] for r in regions.values()) == 120
+
+
+def test_a_section_without_dots_still_counts_in_the_density_denominator(tmp_path):
+    project, pdir, atlas = _known_project(tmp_path, n_sections=2)
+    _add_points(pdir, project.sections[0], [(4.0, 6.0)])  # region 10 of s1; none on s2
+
+    res = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
+
+    regions = _by_region(res["regions"])
+    # Each section adds 80 px to regions 10 and 20, and 32 to the background.
+    assert {rid: (r["n_pixels"], r["n_dots"]) for rid, r in regions.items()} == {
+        0: (64, 0),
+        10: (160, 1),
+        20: (160, 0),
+    }
+    assert regions[10]["dots_density"] == 1 / 160
+
+
+@pytest.mark.parametrize(("image_file", "points_say"), [("s1.tif", "S1.TIF"), ("S1.TIF", "s1.tif")])
+def test_dots_find_their_section_whatever_the_letter_case_of_the_image_name(
+    tmp_path, image_file, points_say
+):
+    project, pdir, atlas = _known_project(tmp_path)
+    (pdir / "s1.tif").rename(pdir / image_file)
+    project.sections[0].original_path = image_file
+    points = [AnnotationPoint(x=4.0, y=6.0, image=points_say)]
+    save_annotations(pdir, [PointSeries(title="cells", points=points)])
+
+    res = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
+
+    assert [(r["x"], r["y"], r["image"], r["region_id"]) for r in res["dots"]] == [
+        (4.0, 6.0, image_file, 10)
+    ]
 
 
 @pytest.mark.parametrize(
