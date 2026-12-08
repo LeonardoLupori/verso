@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from verso.engine.anchoring.core import anchoring_to_vectors, vectors_to_anchoring
+from verso.engine.anchoring.core import (
+    anchoring_center,
+    anchoring_to_vectors,
+    vectors_to_anchoring,
+)
 
 
 def set_position_along_axis(
@@ -49,7 +53,7 @@ def set_center_position_along_axis(
     center rather than the anchoring origin.
     """
     o, u, v = anchoring_to_vectors(anchoring)
-    center = o + (u + v) / 2.0
+    center = anchoring_center(anchoring)
     o = o.copy()
     o[axis] += voxel - center[axis]
     return vectors_to_anchoring(o, u, v)
@@ -168,11 +172,11 @@ def tilt_plane_about_atlas_axis(anchoring: list[float], axis: int, deg: float) -
     Returns:
         New 9-element anchoring vector.
     """
-    o, u, v = anchoring_to_vectors(anchoring)
+    _o, u, v = anchoring_to_vectors(anchoring)
     axis_unit = np.zeros(3)
     axis_unit[axis] = 1.0
     angle_rad = np.radians(deg)
-    center = o + u / 2.0 + v / 2.0
+    center = anchoring_center(anchoring)
     u_new = _rodrigues(u, axis_unit, angle_rad)
     v_new = _rodrigues(v, axis_unit, angle_rad)
     o_new = center - u_new / 2.0 - v_new / 2.0

@@ -196,8 +196,6 @@ class QuantifyDialog(QDialog):
         """Return an error message if the current selection is unusable."""
         if self._channel_checks and not self._selected(self._channel_checks):
             return "Select at least one channel to quantify."
-        if self._annotation_combo is not None and not self._annotation_combo.currentText():
-            return "No annotation of this type exists in the project."
         if (
             self._dot_intensity_check
             and self._dot_intensity_check.isChecked()

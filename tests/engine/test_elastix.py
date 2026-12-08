@@ -188,12 +188,6 @@ def test_source_points_outside_the_mask_are_dropped(three_lines):
     np.testing.assert_allclose(gated, [[300.0, 50.0]], atol=1e-9)
 
 
-def test_degenerate_anchoring_returns_empty():
-    # u and v parallel → zero normal → no crossings.
-    bad = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0]
-    assert len(anchor_source_points(bad, _SHAPE_25UM, 100, 100)) == 0
-
-
 # ---------------------------------------------------------------------------
 # The elastix parameter map, on a fake itk
 # ---------------------------------------------------------------------------

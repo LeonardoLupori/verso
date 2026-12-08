@@ -604,10 +604,3 @@ class AtlasVolume:
         if hi > 0:
             gray = (gray / hi * 255).clip(0, 255)
         return np.stack([gray.astype(np.uint8)] * 3, axis=-1)
-
-    def cut_center(self, anchoring: list[float]) -> np.ndarray:
-        """Return the (LR, AP, DV) center of the cut plane in atlas voxels."""
-        o = np.array(anchoring[:3])
-        u = np.array(anchoring[3:6])
-        v = np.array(anchoring[6:9])
-        return o + u / 2.0 + v / 2.0

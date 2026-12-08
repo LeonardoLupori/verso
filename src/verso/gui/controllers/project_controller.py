@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, cast
 
 from PyQt6.QtWidgets import QMessageBox
 
+from verso.engine.anchoring import anchoring_center
 from verso.engine.constants import THUMBNAILS_DIRNAME
 from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
@@ -61,7 +62,7 @@ class ProjectController:
         atlas = self._state.atlas
         if atlas is None:
             return 0.0
-        center = atlas.cut_center(anchoring)
+        center = anchoring_center(anchoring)
         return atlas.voxel_to_mm(center[self.interpolation_axis])
 
     def sync_position_mm(self, sections: list[Section]) -> None:

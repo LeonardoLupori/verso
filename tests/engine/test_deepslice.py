@@ -164,7 +164,6 @@ def test_run_deepslice_suggestions_reads_generated_json(tmp_path: Path, monkeypa
     assert [(s.filename, s.section_id, s.anchoring) for s in result.suggestions] == [
         ("001_s001.png", "s001", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0])
     ]
-    assert result.stdout == "ok"
 
 
 def test_a_row_without_a_usable_plane_is_dropped(tmp_path: Path, monkeypatch):
@@ -320,7 +319,7 @@ def test_the_child_script_follows_the_run_options(tmp_path: Path, monkeypatch):
 def test_apply_deepslice_suggestions_marks_editable_and_clears_warp():
     project = _bare_project([1, 2])
     project.sections[0].warp.control_points.append(ControlPoint(0.1, 0.2, 0.3, 0.4))
-    result = DeepSliceRunResult(run_id="run-1", suggestions=[_suggest("s001", _plane(1.0))])
+    result = DeepSliceRunResult(suggestions=[_suggest("s001", _plane(1.0))])
 
     touched = apply_deepslice_suggestions(project, result)
 
@@ -353,7 +352,7 @@ def test_apply_converts_a_prediction_to_the_project_atlas_and_convention(atlas, 
     # Raw DeepSlice output: QuickNII convention on the Allen 25 µm grid.
     raw = [10.0, 400.0, 100.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0]
 
-    apply_deepslice_suggestions(project, DeepSliceRunResult("run-1", [_suggest("s001", raw)]))
+    apply_deepslice_suggestions(project, DeepSliceRunResult([_suggest("s001", raw)]))
 
     assert project.sections[0].alignment.current_anchoring == expected
 
@@ -364,7 +363,6 @@ def test_apply_deepslice_discards_bad_predictions_and_interpolates():
     project = _bare_project([1, 2, 3])
     project.sections[1].warp.control_points.append(ControlPoint(0.1, 0.2, 0.3, 0.4))
     result = DeepSliceRunResult(
-        run_id="run-1",
         suggestions=[
             # Full coronal planes as DeepSlice writes them (QuickNII: DV counted upwards).
             _suggest("s001", [0.0, 100.0, 319.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]),
@@ -407,9 +405,9 @@ def test_apply_deepslice_orients_series_to_verso_convention():
         for i in range(3)
     ]
     forward = _bare_project([1, 2, 3])
-    apply_deepslice_suggestions(forward, DeepSliceRunResult("r", suggestions), reverse_axis=False)
+    apply_deepslice_suggestions(forward, DeepSliceRunResult(suggestions), reverse_axis=False)
     reversed_ = _bare_project([1, 2, 3])
-    apply_deepslice_suggestions(reversed_, DeepSliceRunResult("r", suggestions), reverse_axis=True)
+    apply_deepslice_suggestions(reversed_, DeepSliceRunResult(suggestions), reverse_axis=True)
 
     def ap_centres(project: Project) -> list[float]:
         return [anchoring_center(s.alignment.current_anchoring)[1] for s in project.sections]
@@ -421,7 +419,7 @@ def test_apply_deepslice_orients_series_to_verso_convention():
 
 def test_apply_skips_a_prediction_for_a_section_no_longer_in_the_project():
     project = _bare_project([1, 2])
-    result = DeepSliceRunResult(run_id="run-1", suggestions=[_suggest("s999", _plane(1.0))])
+    result = DeepSliceRunResult(suggestions=[_suggest("s999", _plane(1.0))])
 
     assert apply_deepslice_suggestions(project, result) == set()
 

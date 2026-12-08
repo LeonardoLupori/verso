@@ -171,10 +171,6 @@ class SectionVerdict:
     unsaved_plane_edits: bool = False  # always stops, until the edits are saved or discarded
 
     @property
-    def stops_export(self) -> bool:
-        return bool(self.stops) or self.unsaved_plane_edits
-
-    @property
     def skipped(self) -> bool:
         return Step.ALIGNMENT in self.fallbacks
 

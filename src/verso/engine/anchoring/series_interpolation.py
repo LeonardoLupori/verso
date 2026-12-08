@@ -15,7 +15,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from verso.engine.anchoring.core import anchoring_to_vectors, is_valid_plane, vectors_to_anchoring
+from verso.engine.anchoring.core import (
+    anchoring_center,
+    anchoring_to_vectors,
+    is_valid_plane,
+    vectors_to_anchoring,
+)
 from verso.engine.constants import SERIES_END_MARGIN
 
 if TYPE_CHECKING:
@@ -126,8 +131,8 @@ def unpack_series_anchoring(
     if image_width <= 0 or image_height <= 0:
         raise ValueError("image dimensions must be positive")
 
-    o, u, v = anchoring_to_vectors(anchoring)
-    midpoint = o + (u + v) / 2.0
+    _o, u, v = anchoring_to_vectors(anchoring)
+    midpoint = anchoring_center(anchoring)
 
     u_len = float(np.linalg.norm(u))
     v_len = float(np.linalg.norm(v))

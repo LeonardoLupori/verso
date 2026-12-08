@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from verso.engine.anchoring import anchoring_center
 from verso.engine.drafts import commit_alignment
 from verso.gui.utils import require
 from verso.gui.views.base_canvas_view import BaseCanvasView
@@ -191,7 +192,7 @@ class AlignView(BaseCanvasView):
         atlas = self._panel.atlas
         if section is None or atlas is None:
             return
-        center = atlas.cut_center(anchoring)
+        center = anchoring_center(anchoring)
         section.alignment.position_mm = atlas.voxel_to_mm(center[self._interpolation_axis])
 
     # ------------------------------------------------------------------

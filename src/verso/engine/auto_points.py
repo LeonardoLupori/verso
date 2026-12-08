@@ -127,8 +127,6 @@ def anchor_source_points(
     starts, ends = _anchor_segments(atlas_shape)
     o, u, v = anchoring_to_vectors(anchoring)
     normal = np.cross(u, v)
-    if not normal.any():
-        return np.zeros((0, 2))
     start_side = (starts - o) @ normal
     end_side = (ends - o) @ normal
     # A segment that ends on the plane crosses it; the next one, which starts

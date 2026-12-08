@@ -208,13 +208,11 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   scalar copy in `get_region_info`. The copies disagree on zeroing
   out-of-bounds labels.
 - **Smaller repeats:**
-  - Plane centre `o+(u+v)/2`: 7 places.
+  - ~~Plane centre `o+(u+v)/2`: 7 places.~~ **Solved:** every place calls
+    `anchoring_center`.
   - Control points → array: 6 copies.
-  - `_to_units`
-    ([registration.py:544](../src/verso/engine/registration.py#L544)) and
-    `_scale_distance`
-    ([registration.py:551](../src/verso/engine/registration.py#L551)) are the
-    same function.
+  - ~~`_to_units` and `_scale_distance` in `registration.py` are the same
+    function.~~ **Solved:** `_scale_distance` is gone.
 
 **Paths and naming:**
 

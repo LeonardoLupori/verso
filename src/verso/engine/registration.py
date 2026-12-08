@@ -347,7 +347,7 @@ class VersoRegistration:
             xy[better, 1] = py
 
         covered = np.isfinite(best_dist)
-        distance = self._scale_distance(best_dist, units)
+        distance = self._to_units(best_dist, units)
         valid = covered.copy()
         if max_distance is not None:
             valid &= distance <= max_distance
@@ -540,10 +540,3 @@ class VersoRegistration:
         if units == "um":
             return voxel * self._resolution_um
         return voxel * self._resolution_um / 1000.0  # "mm"
-
-    def _scale_distance(self, dist_voxel: np.ndarray, units: str) -> np.ndarray:
-        if units == "voxel":
-            return dist_voxel
-        if units == "um":
-            return dist_voxel * self._resolution_um
-        return dist_voxel * self._resolution_um / 1000.0  # "mm"

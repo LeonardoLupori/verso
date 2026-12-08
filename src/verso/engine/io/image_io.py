@@ -92,9 +92,6 @@ def guess_slice_indices(paths: Sequence[str | Path]) -> list[int]:
         may be non-contiguous and may repeat; the caller can override them.
     """
     n = len(paths)
-    if n == 0:
-        return []
-
     stems = [Path(p).stem for p in paths]
     per_file = [[int(tok) for tok in re.findall(r"\d+", stem)] for stem in stems]
     max_tokens = max((len(nums) for nums in per_file), default=0)

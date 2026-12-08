@@ -46,6 +46,7 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.anchoring import (
+    anchoring_center,
     clamp_rotation_to_max_tilt,
     tilt_plane_about_atlas_axis,
 )
@@ -365,10 +366,9 @@ class _SliceView(QWidget):
 
     def set_cut(self, anchoring: list[float]) -> None:
         self._anchoring = anchoring
-        o = np.array(anchoring[:3])
         u = np.array(anchoring[3:6])
         v = np.array(anchoring[6:9])
-        center = o + u / 2.0 + v / 2.0
+        center = anchoring_center(anchoring)
 
         # The cut plane is edge-on in this view, so it reads as a line. Draw the
         # plane's midline along whichever spanning vector lies in the view (the
@@ -550,10 +550,9 @@ class _SliceView(QWidget):
         if self._drag_start_anchoring is None:
             return
         anchoring = self._drag_start_anchoring
-        o = np.array(anchoring[:3])
         u = np.array(anchoring[3:6])
         v = np.array(anchoring[6:9])
-        old_center = o + u / 2.0 + v / 2.0
+        old_center = anchoring_center(anchoring)
 
         cur_atlas = self._unproj_normalized(cx / _VIEW_W, cy / self._view_h)
 
@@ -795,7 +794,7 @@ class NavigatorPanel(QWidget):
             for view in (self._sag, self._cor, self._hor):
                 view.set_buttons_enabled(False)
             return
-        center = self._atlas.cut_center(self._anchoring)
+        center = anchoring_center(self._anchoring)
         idx_for = {0: round(center[0]), 1: round(center[1]), 2: round(center[2])}
         views_by_axis = {0: self._sag, 1: self._cor, 2: self._hor}
 

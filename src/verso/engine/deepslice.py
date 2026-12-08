@@ -12,7 +12,6 @@ import logging
 import subprocess
 import sys
 import textwrap
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -84,17 +83,14 @@ class DeepSliceSectionSuggestion:
 
 @dataclass
 class DeepSliceRunResult:
-    """Suggestions and diagnostics from one DeepSlice run."""
+    """Suggestions from one DeepSlice run."""
 
-    run_id: str
     suggestions: list[DeepSliceSectionSuggestion]
     # Section IDs the user flagged as bad before the run.  DeepSlice still
     # returns predictions for them (the model can't skip an image), but the
     # apply path discards those values and lets VERSO's standard interpolation
     # fill them in from the surrounding good sections.
     bad_section_ids: list[str] = field(default_factory=list)
-    stdout: str = ""
-    stderr: str = ""
 
 
 class DeepSliceError(RuntimeError):
@@ -152,7 +148,6 @@ def run_deepslice_suggestions(
     if reason is not None:
         raise DeepSliceError(reason)
     opts = options or DeepSliceOptions()
-    run_id = uuid.uuid4().hex
     executable = sys.executable
     _log.info(
         "Running DeepSlice on %d section(s) (model=%s, reverse=%s)",
@@ -212,11 +207,7 @@ def run_deepslice_suggestions(
         _log.info("DeepSlice produced %d suggestion(s)", len(suggestions))
 
         return DeepSliceRunResult(
-            run_id=run_id,
-            suggestions=suggestions,
-            bad_section_ids=list(opts.bad_section_ids),
-            stdout=completed.stdout,
-            stderr=completed.stderr,
+            suggestions=suggestions, bad_section_ids=list(opts.bad_section_ids)
         )
 
 

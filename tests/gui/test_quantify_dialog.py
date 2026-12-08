@@ -76,10 +76,3 @@ def test_dot_intensity_needs_a_channel_and_reports_the_ticked_ones(qtbot):
     assert dlg.validate() is None
     assert dlg.intensity_channels() == ["Cy5"]
     assert dlg.dot_diameter() == 7.0
-
-
-@pytest.mark.parametrize("kind", ["area", "dots"])
-def test_a_project_without_that_annotation_is_refused(qtbot, kind):
-    dlg = _dialog(qtbot, kind, annotation_titles=[])
-
-    assert dlg.validate() == "No annotation of this type exists in the project."

@@ -84,7 +84,7 @@ def test_rules_summary_lists_only_the_steps_the_export_uses():
 
 def test_complete_section_is_ready():
     verdict = section_verdict(_section("a"), ExportRules(), _ALL, has_mask=True)
-    assert not verdict.stops_export and not verdict.fallbacks and not verdict.skipped
+    assert verdict.stops == verdict.fallbacks == () and not verdict.skipped
 
 
 def test_unsaved_section_is_judged_on_its_alignment_alone():
@@ -94,7 +94,7 @@ def test_unsaved_section_is_judged_on_its_alignment_alone():
     assert stop.stops == (Step.ALIGNMENT,) and stop.fallbacks == ()
 
     skip = section_verdict(section, ExportRules(no_alignment="skip"), _ALL, has_mask=False)
-    assert skip.skipped and not skip.stops_export
+    assert skip.skipped and skip.stops == ()
 
 
 def test_missing_steps_stop_or_fall_back_per_rule():
@@ -108,7 +108,7 @@ def test_missing_steps_stop_or_fall_back_per_rule():
 def test_steps_the_export_does_not_use_are_ignored():
     uses = {Step.ALIGNMENT, Step.CONTROL_POINTS}  # e.g. images with overlay
     verdict = section_verdict(_section("a"), ExportRules(), uses, has_mask=False)
-    assert not verdict.stops_export
+    assert verdict.stops == ()
 
 
 def test_unsaved_plane_edits_still_report_the_missing_steps():

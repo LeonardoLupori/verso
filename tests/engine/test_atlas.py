@@ -288,10 +288,6 @@ def test_voxel_to_mm_uses_the_atlas_resolution():
     assert atlas.voxel_to_mm(40.0) == 1.0
 
 
-def test_cut_center_is_the_middle_of_the_plane():
-    np.testing.assert_allclose(_small_atlas().cut_center(_WIDE_PLANE), [2.5, 2.0, 1.5])
-
-
 def test_slice_reference_is_gray_and_opaque_only_inside_the_brain():
     # A plane across the whole (LR, DV) face at AP voxel 2: gray = 0.5 x 8 x flat index.
     plane = [0.0, 1.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 3.0]

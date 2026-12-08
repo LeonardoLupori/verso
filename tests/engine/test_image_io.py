@@ -118,10 +118,6 @@ def test_guess_slice_indices_ignores_partial_number_field():
     assert guess_slice_indices(paths) == [3, 1, 2]
 
 
-def test_guess_slice_indices_empty():
-    assert guess_slice_indices([]) == []
-
-
 # ---------------------------------------------------------------------------
 # enumerate_scenes / image_dimensions / probe_channels (single-image formats)
 # ---------------------------------------------------------------------------

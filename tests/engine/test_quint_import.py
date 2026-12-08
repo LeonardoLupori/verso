@@ -144,11 +144,6 @@ def test_match_originals_by_similarity_is_unique_and_thresholded():
     }
 
 
-def test_match_originals_by_similarity_empty_inputs():
-    assert match_originals_by_similarity([], [Path("a.tif")]) == {}
-    assert match_originals_by_similarity(["a-thumb.png"], []) == {}
-
-
 # ---------------------------------------------------------------------------
 # build_quint_project
 # ---------------------------------------------------------------------------

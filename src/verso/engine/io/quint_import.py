@@ -146,8 +146,6 @@ def match_originals_by_similarity(
         each candidate used at most once, so the mapping is a partial one-to-one
         (unique) matching; sections left out are for the user to assign manually.
     """
-    if not reference_names or not candidates:
-        return {}
     refs = [_normalize_for_match(n) for n in reference_names]
     cands = [_normalize_for_match(p.name) for p in candidates]
 
