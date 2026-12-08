@@ -189,6 +189,17 @@ def test_source_points_outside_the_mask_are_dropped(three_lines):
     np.testing.assert_allclose(gated, [[300.0, 50.0]], atol=1e-9)
 
 
+def test_a_coarser_mask_is_looked_up_in_the_pixel_a_crossing_lies_in(three_lines):
+    # 5 x 3 pixels over the 400 x 200 frame: the second crossing, at (300, 50),
+    # is at (3.75, 0.75) in mask pixels, so inside the pixel at row 0, column 3.
+    mask = np.zeros((3, 5), dtype=bool)
+    mask[0, 3] = True
+
+    gated = anchor_source_points(_WINDOW_25UM, _SHAPE_25UM, _W, _H, cp_mask=mask)
+
+    np.testing.assert_allclose(gated, [[300.0, 50.0]], atol=1e-9)
+
+
 # ---------------------------------------------------------------------------
 # The elastix parameter map, on a fake itk
 # ---------------------------------------------------------------------------

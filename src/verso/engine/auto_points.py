@@ -138,9 +138,10 @@ def anchor_source_points(
     st = project_onto_plane(points, o, u, v)
     st = st[np.all((st >= 0.0) & (st <= 1.0), axis=1)]
     if cp_mask is not None:
+        # The pixel each crossing lies in (st is in [0, 1]; 1 is in the last pixel).
         mask_h, mask_w = cp_mask.shape
-        col = np.clip(np.round(st[:, 0] * mask_w).astype(int), 0, mask_w - 1)
-        row = np.clip(np.round(st[:, 1] * mask_h).astype(int), 0, mask_h - 1)
+        col = np.minimum((st[:, 0] * mask_w).astype(int), mask_w - 1)
+        row = np.minimum((st[:, 1] * mask_h).astype(int), mask_h - 1)
         st = st[cp_mask[row, col]]
     return st * np.array([out_w, out_h], dtype=np.float64)
 
