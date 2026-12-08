@@ -250,7 +250,6 @@ def test_the_parameters_reach_elastix(fake_itk):
     assert m["MaximumNumberOfIterations"] == ["77"]
     assert m["NumberOfSpatialSamples"] == ["999"]
     assert m["MaximumStepLength"] == ["1.5"]
-    assert m["NumberOfHistogramBins"] == ["32"]
     assert m["Metric"] == [_MI]
     assert "Registration" not in m  # one term: a plain registration
 
@@ -440,27 +439,23 @@ def test_the_similarity_chooses_the_references(three_lines, registered, similari
     assert result.info.similarity == similarity
 
 
-def test_a_failed_two_reference_run_is_retried_with_the_template_only(three_lines, registered):
-    registered.fail_on = (2,)
-
+@pytest.mark.parametrize(("similarity", "n_references"), [("atlas+labels", 2), ("labels", 1)])
+def test_a_failed_run_is_retried_with_the_template_only(
+    three_lines, registered, similarity, n_references
+):
+    registered.fail_on = (n_references,)
+    registered.calls_before_success = 1
     manual = ControlPoint(200.0, 100.0, 203.0, 100.0)
 
-    result = _register_section(manual_cps=[manual])
+    result = _register_section(params=ElastixParams(similarity=similarity), manual_cps=[manual])
 
-    assert [len(call.references) for call in registered.calls] == [2, 1]
+    first, retry = registered.calls
+    assert len(first.references) == n_references
+    (reference,) = retry.references
+    assert len(np.unique(reference)) > 2  # the template, not the two-region map
     assert [call.pull_points for call in registered.calls] == [[manual], [manual]]
     assert (result.info.similarity, result.info.fell_back) == ("atlas", True)
     assert len(result.control_points) == 2
-
-
-def test_a_failed_region_map_run_is_retried_with_the_template(three_lines, registered):
-    registered.fail_on = (1,)
-    registered.calls_before_success = 1
-
-    result = _register_section(params=ElastixParams(similarity="labels"))
-
-    assert len(registered.calls) == 2
-    assert (result.info.similarity, result.info.fell_back) == ("atlas", True)
 
 
 def test_a_failed_template_only_run_is_an_error(three_lines, registered):

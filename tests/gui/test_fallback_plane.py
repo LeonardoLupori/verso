@@ -54,11 +54,13 @@ def test_a_section_without_a_plane_is_drawn_and_saved_across_the_slicing_axis(
     assert not section.alignment.has_current_anchoring
 
     assert _slicing_axis(drawn[-1]) == axis
+    fallback = list(drawn[-1])
 
     # A navigator nudge starts from the drawn plane; Save stores what is drawn.
     if nudge:
         main_window._align._navigator._cor._btn_right.click()
     shown = list(drawn[-1])  # before Save, which redraws the stored plane
+    assert (shown != fallback) is nudge
     main_window._saves.on_save("align")
     assert section.alignment.is_registered
     assert section.alignment.stored_anchoring == shown

@@ -183,7 +183,8 @@ def test_delete_with_no_point_under_the_cursor_removes_nothing(warp):
     view.save()
     changes = _changes(view)
 
-    view._panel.mouse_position_changed.emit(90.0, 70.0)  # far from the point
+    view._panel.mouse_position_changed.emit(31.0, 21.0)  # hover the point...
+    view._panel.mouse_position_changed.emit(90.0, 70.0)  # ...then move away from it
     _press(view, Qt.Key.Key_Delete)
 
     assert len(section.warp.control_points) == 1

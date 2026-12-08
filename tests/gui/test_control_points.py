@@ -64,14 +64,14 @@ def test_displacement_line_drawn_when_src_matches():
     overlay = ControlPointOverlay()
     overlay.set(
         [(0.5, 0.5)],
-        display_w=100,
-        display_h=100,
+        display_w=200,
+        display_h=80,
         src_pts=[(0.1, 0.2)],
     )
     x, y = overlay.disp_item.getData()
     # One src→dst segment: [src, dst] pairs in display pixels.
-    assert list(x) == [10.0, 50.0]
-    assert list(y) == [20.0, 50.0]
+    assert list(x) == [20.0, 100.0]
+    assert list(y) == [16.0, 40.0]
 
 
 def test_displacement_line_absent_when_src_length_mismatch():
@@ -132,8 +132,8 @@ def test_displacement_lines_match_their_cp_colour():
     overlay = ControlPointOverlay()
     overlay.set(
         [(0.5, 0.5), (0.6, 0.6)],
-        display_w=100,
-        display_h=100,
+        display_w=200,
+        display_h=80,
         cp_color="Orange",
         src_pts=[(0.1, 0.2), (0.3, 0.4)],
         auto_flags=[False, True],
@@ -142,9 +142,9 @@ def test_displacement_lines_match_their_cp_colour():
     assert overlay.disp_item.opts["pen"].color().getRgb()[:3] == (255, 96, 0)
     assert overlay.disp_auto_item.opts["pen"].color().getRgb()[:3] == (0, 200, 255)
     man_x, _ = overlay.disp_item.getData()
-    assert list(man_x) == [10.0, 50.0]  # src→dst of the manual CP
+    assert list(man_x) == [20.0, 100.0]  # src→dst of the manual CP
     auto_x, _ = overlay.disp_auto_item.getData()
-    assert list(auto_x) == [30.0, 60.0]  # src→dst of the auto CP
+    assert list(auto_x) == [60.0, 120.0]  # src→dst of the auto CP
 
 
 # ---------------------------------------------------------------------------

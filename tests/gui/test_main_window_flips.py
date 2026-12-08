@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fakes import SMALL_CORONAL, make_project, make_section
+from fakes import SMALL_CORONAL, fake_atlas, make_project, make_section
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import ChannelSpec, Project, Section
 from verso.gui import menus
@@ -71,13 +71,17 @@ def test_a_flip_wipes_alignment_and_warp_and_their_unsaved_flags():
     assert state.saved_steps.warp(section).control_points == []
 
 
-def test_a_flip_with_nothing_aligned_fabricates_no_state():
-    section = Section(id="s002", slice_index=2, original_path="s.png", thumbnail_path="s.png")
+def test_a_flip_with_nothing_aligned_leaves_only_a_proposal():
+    section = make_section("s002", 2)
+    state = _state(section)
+    state._atlas = fake_atlas(resolution_um=25)  # so the default proposal is re-seeded
 
-    _controller(_state(section)).flip_changed(section)
+    _controller(state).flip_changed(section)
 
-    assert section.alignment.status == AlignmentStatus.NOT_STARTED
-    assert section.alignment.current_anchoring == [0.0] * 9
+    assert section.alignment.has_current_anchoring
+    assert not section.alignment.is_registered
+    assert not state.any_dirty()
+    assert not state.saved_steps.alignment(section).is_registered
 
 
 def _flip_dialog(monkeypatch, *, confirmed: bool = True) -> list:

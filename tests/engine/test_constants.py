@@ -4,22 +4,10 @@ import pytest
 
 from verso.engine import constants
 from verso.engine.constants import (
-    DEFAULT_ATLAS,
     SUPPORTED_ATLASES,
     UnsupportedAtlasError,
     supported_atlas,
 )
-
-
-def test_supported_atlases():
-    # Adding an atlas is a deliberate decision: check its manifest, set its
-    # capabilities, then extend this list. The default is the first one.
-    assert [a.name for a in SUPPORTED_ATLASES] == [
-        "allen_mouse_25um",
-        "allen_mouse_10um",
-        "allen_mouse_50um",
-    ]
-    assert DEFAULT_ATLAS == "allen_mouse_25um"
 
 
 def test_supported_atlas_returns_the_entry():

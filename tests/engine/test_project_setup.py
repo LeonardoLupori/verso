@@ -15,7 +15,7 @@ from verso.engine.cancel import Cancelled
 from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.io.quint_import import match_registration_images
-from verso.engine.model.project import Project
+from verso.engine.model.project import ChannelSpec, Project
 from verso.engine.project_setup import (
     ProjectFolderNotEmptyError,
     copy_project_files,
@@ -128,9 +128,11 @@ def test_seed_channels_skips_missing_images(tmp_path: Path):
 
 
 def test_seed_channels_without_images_leaves_channels(tmp_path: Path):
-    project = make_project(make_section("s001", 1, original_path="nope.tif"))
+    project = make_project(
+        make_section("s001", 1, original_path="nope.tif"), channels=[ChannelSpec("DAPI")]
+    )
     assert not seed_channels(project)
-    assert project.channels == []
+    assert project.channels == [ChannelSpec("DAPI")]
 
 
 def test_seed_slice_indices():

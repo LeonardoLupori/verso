@@ -10,7 +10,6 @@ import tifffile
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from fakes import make_project
-from verso.engine.constants import SUPPORTED_ATLASES
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import AtlasRef
 from verso.gui.dialogs import new_project
@@ -73,8 +72,9 @@ def test_atlas_picker_offers_only_supported_atlases(qtbot, tmp_path, monkeypatch
     dlg = _dialog(qtbot, tmp_path)
     combo = dlg._atlas_combo
     assert not combo.isEditable()
-    items = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
-    assert items == [(a.label, a.name) for a in SUPPORTED_ATLASES]
+    names = [combo.itemData(i) for i in range(combo.count())]
+    assert names == ["allen_mouse_25um", "allen_mouse_10um", "allen_mouse_50um"]  # default first
+    assert combo.currentData() == "allen_mouse_25um"
 
     combo.setCurrentIndex(combo.findData("allen_mouse_10um"))
     dlg._on_accept()

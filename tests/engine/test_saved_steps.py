@@ -142,7 +142,7 @@ def test_a_reused_id_gets_the_new_sections_own_steps():
 
     replacement = make_section("a", 1)  # same id, nothing aligned
     project.sections.insert(0, replacement)
-    saved.record(replacement, "align", "warp")
+    saved.record(replacement, "align")
 
     section_data = _section_data(saved.to_dict(project), "a")
     assert "anchoring" not in section_data["alignment"]

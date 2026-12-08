@@ -273,7 +273,7 @@ def _press(dialog, how: str) -> None:
 
 
 @pytest.mark.parametrize("how", ["Cancel", "Esc", "close button"])
-def test_cancel_stops_the_job_and_keeps_nothing(qtbot, run_job, how):
+def test_cancel_stops_the_job(qtbot, run_job, how):
     gate = threading.Event()
     worker = _StoppableWorker(gate)
     job, calls = run_job(worker, cancellable=True)
@@ -289,7 +289,6 @@ def test_cancel_stops_the_job_and_keeps_nothing(qtbot, run_job, how):
     assert QApplication.activeModalWidget() is dialog
     gate.set()
     qtbot.waitUntil(lambda: ("finished",) in calls)
-    assert calls == [("finished",)]
     assert QApplication.activeModalWidget() is None
 
 

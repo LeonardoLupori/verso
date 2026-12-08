@@ -185,13 +185,36 @@ def test_build_reuses_registration_images_as_originals(tmp_path: Path):
     assert project.sections[1].warp.control_points == []
 
 
-@pytest.mark.parametrize("size_in_json", [True, False], ids=["json-size", "image-size"])
-def test_build_separate_originals_rescales_control_points(tmp_path: Path, size_in_json: bool):
-    """Markers are pixels of the registration image (1000 x 800, from the JSON or,
-    when it has no width/height, from the image); VERSO's working image is 2000 x 1600."""
+@pytest.mark.parametrize(
+    ("size_in_json", "expected"),
+    [
+        # Working 2000 x 1000 / JSON 1000 x 800: x times 2, y times 1.25.
+        (
+            True,
+            [
+                ControlPoint(1000.0, 300.0, 1040.0, 290.0),
+                ControlPoint(200.0, 800.0, 100.0, 830.0),
+            ],
+        ),
+        # Working 2000 x 1000 / image 500 x 400: x times 4, y times 2.5.
+        (
+            False,
+            [
+                ControlPoint(2000.0, 600.0, 2080.0, 580.0),
+                ControlPoint(400.0, 1600.0, 200.0, 1660.0),
+            ],
+        ),
+    ],
+    ids=["json-size", "image-size"],
+)
+def test_build_separate_originals_rescales_control_points(
+    tmp_path: Path, size_in_json: bool, expected: list[ControlPoint]
+):
+    """Markers are pixels of the registration image: 1000 x 800 from the JSON or, when
+    it has no width/height, 500 x 400 from the image. VERSO's working image is 2000 x 1000."""
     json_path = _write_json(tmp_path, _visualign_json(with_size=size_in_json))
-    reg_m, _ = match_registration_images(json_path, _images(tmp_path / "reg", (1000, 800)))
-    orig_m, _ = match_registration_images(json_path, _images(tmp_path / "orig", (4000, 3200)))
+    reg_m, _ = match_registration_images(json_path, _images(tmp_path / "reg", (500, 400)))
+    orig_m, _ = match_registration_images(json_path, _images(tmp_path / "orig", (4000, 2000)))
 
     project = build_quint_project(
         json_path, tmp_path / "proj", registration_paths=reg_m, original_paths=orig_m
@@ -200,13 +223,9 @@ def test_build_separate_originals_rescales_control_points(tmp_path: Path, size_i
     assert project.working_scale == 0.5  # 2000 / 4000
     section = project.sections[0]
     assert Path(section.original_path) == tmp_path / "orig" / "IMG_0001.png"
-    assert section.resolution_original_wh == (4000, 3200)
-    assert section.resolution_thumbnail_wh == (2000, 1600)
-    # Working dims / registration dims = 2000 / 1000 = 2 → control points doubled.
-    assert section.warp.control_points == [
-        ControlPoint(src_x=1000.0, src_y=480.0, dst_x=1040.0, dst_y=464.0),
-        ControlPoint(src_x=200.0, src_y=1280.0, dst_x=100.0, dst_y=1328.0),
-    ]
+    assert section.resolution_original_wh == (4000, 2000)
+    assert section.resolution_thumbnail_wh == (2000, 1000)
+    assert section.warp.control_points == expected
     assert section.alignment.registered_anchoring == _VERSO_PLANE  # planes are not rescaled
 
 

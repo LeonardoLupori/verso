@@ -278,8 +278,8 @@ def test_slice_resolver_ambiguous_raises():
 
 
 def test_ids_and_len():
-    reg = _reg([_section("s1", 8.0), _section("s2", 14.0)])
-    assert reg.ids() == ["s1", "s2"]
+    reg = _reg([_section("s2", 14.0), _section("s1", 8.0)])
+    assert reg.ids() == ["s2", "s1"]  # project order
     assert len(reg) == 2
 
 
@@ -317,8 +317,12 @@ def test_unsaved_plane_is_not_used():
 def test_incomplete_dimensions_raise():
     sec = _section("s1", 10.0)
     sec.resolution_thumbnail_wh = (0, 0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Section 's1' has unpopulated pixel dimensions"):
         VersoRegistration.from_project(_project([sec]))
+    project = _project([_section("s1", 10.0)])
+    project.atlas.resolution_um = 0
+    with pytest.raises(ValueError, match="atlas metadata is incomplete"):
+        VersoRegistration.from_project(project)
 
 
 def test_bad_space_and_units_raise():

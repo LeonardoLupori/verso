@@ -493,10 +493,6 @@ class AtlasVolume:
     # ------------------------------------------------------------------
     # Reference slice (navigator views)
 
-    def slice_reference(self, anchoring: list[float], out_w: int, out_h: int) -> np.ndarray:
-        """Slice the MRI/Nissl reference volume → RGB uint8 (H, W, 3)."""
-        return self.slice_reference_rgba(anchoring, out_w, out_h)[:, :, :3]
-
     def sample_reference_at(self, grid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Sample the MRI/Nissl reference volume at arbitrary atlas voxel coordinates.
 

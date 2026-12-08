@@ -39,7 +39,7 @@ def test_returns_false_and_names_offending_slice_and_attribute(monkeypatch, pare
 
     monkeypatch.setattr(QMessageBox, "critical", fake_critical)
 
-    sections = [_section("s001", 1, (100, 80)), _section("s017", 17, (0, 0))]
+    sections = [_section("s001", 1, (100, 80)), _section("s017", 17, (100, 0))]
     assert warn_if_missing_dimensions(parent, sections) is False
     assert shown["title"] == "Project may be corrupt"
     # Points at the specific slice and the missing attribute.

@@ -91,24 +91,24 @@ def test_composite_channels_empty_specs_returns_black() -> None:
 
 
 def test_mask_save_load_roundtrip_and_resize(tmp_path) -> None:
-    mask = np.array([[True, False], [False, True]])
+    mask = np.array([[True, False, False], [True, True, False]])
     path = tmp_path / "mask.png"
 
     save_mask(mask, path)
     with Image.open(path) as on_disk:
         assert on_disk.format == "PNG"
         assert on_disk.mode == "1"  # 1-bit
-        assert on_disk.size == (2, 2)
-    np.testing.assert_array_equal(load_mask(path, shape=(2, 2)), mask)
-    loaded = load_mask(path, shape=(4, 4))
+        assert on_disk.size == (3, 2)
+    np.testing.assert_array_equal(load_mask(path, shape=(2, 3)), mask)
+    loaded = load_mask(path, shape=(4, 6))
 
     assert loaded.dtype == bool
     expected = np.array(
         [
-            [True, True, False, False],
-            [True, True, False, False],
-            [False, False, True, True],
-            [False, False, True, True],
+            [True, True, False, False, False, False],
+            [True, True, False, False, False, False],
+            [True, True, True, True, False, False],
+            [True, True, True, True, False, False],
         ]
     )
     np.testing.assert_array_equal(loaded, expected)
@@ -128,14 +128,14 @@ def test_mask_to_rgba_positive_and_negative_polarity() -> None:
 
 def test_apply_freehand_stroke_adds_and_erases_polygon() -> None:
     mask = np.zeros((10, 10), dtype=bool)
-    polygon = np.array([[2, 2], [7, 2], [7, 7], [2, 7]])
+    polygon = np.array([[1, 2], [8, 2], [8, 4], [1, 4]])  # (x, y): wide and short
 
     added = apply_freehand_stroke(mask, polygon, add=True)
     erased = apply_freehand_stroke(added, polygon, add=False)
 
-    assert added[4, 4]
-    assert not added[0, 0]
-    assert not erased[4, 4]
+    assert added[3, 7]  # row y = 3, column x = 7
+    assert not added[7, 3]
+    assert not erased[3, 7]
 
 
 def test_apply_brush_stroke_single_point_paints_disk() -> None:
@@ -325,7 +325,7 @@ def test_composite_channels_more_specs_than_planes_ignores_excess() -> None:
 
 def test_composite_channels_invalid_ndim_raises() -> None:
     image = np.zeros((2, 2, 2, 2), dtype=np.uint8)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Expected \(H, W\) or \(H, W, C\)"):
         composite_channels(image, [])
 
 

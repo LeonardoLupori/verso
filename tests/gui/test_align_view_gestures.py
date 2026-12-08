@@ -66,6 +66,7 @@ def test_a_rotation_spins_the_plane_about_its_centre(align):
     assert np.linalg.norm(new_v) == pytest.approx(np.linalg.norm(v))
     cos_angle = np.dot(u, new_u) / np.dot(u, u)
     assert np.degrees(np.arccos(cos_angle)) == pytest.approx(10.0)
+    assert np.dot(new_u, v) < 0  # a positive angle turns u towards -v
     assert new_o + (new_u + new_v) / 2 == pytest.approx(o + (u + v) / 2)
     assert state.is_dirty("s0", "align")
 

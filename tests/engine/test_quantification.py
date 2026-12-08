@@ -32,7 +32,11 @@ from verso.engine.quantification import (
     quantify_dots,
     quantify_intensity,
 )
-from verso.engine.quantification.aggregate import RegionAggregator, regroup_intensity
+from verso.engine.quantification.aggregate import (
+    RegionAggregator,
+    regroup_dots_region,
+    regroup_intensity,
+)
 from verso.engine.quantification.intensity import RegionAccumulator, match_to_raw
 from verso.engine.quantification.region_map import region_map
 from verso.engine.quantification.tables import channel_column
@@ -245,17 +249,17 @@ def test_accumulator_without_channels_counts_the_region_footprint():
 
 
 def test_match_to_raw_resizes_labels_nearest():
-    labels = np.array([[1, 2], [3, 4]], dtype=np.int32)
-    scope = np.array([[True, False], [False, True]])
-    hemi = np.array([[1, 1], [2, 2]], dtype=np.uint8)
-    lab2, sc2, hemi2 = match_to_raw(labels, scope, (4, 4), hemi)
+    labels = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32)
+    scope = np.array([[True, False, False], [True, True, False]])
+    hemi = np.array([[1, 1, 2], [1, 2, 2]], dtype=np.uint8)
+    lab2, sc2, hemi2 = match_to_raw(labels, scope, (4, 6), hemi)
     # Nearest: every source pixel becomes a 2 x 2 block, no value is blended.
     block = np.ones((2, 2), dtype=int)
     np.testing.assert_array_equal(lab2, np.kron(labels, block))
     np.testing.assert_array_equal(sc2, np.kron(scope, block).astype(bool))
     np.testing.assert_array_equal(hemi2, np.kron(hemi, block))
     # hemi stays None when not splitting
-    _, _, none_hemi = match_to_raw(labels, scope, (4, 4), None)
+    _, _, none_hemi = match_to_raw(labels, scope, (4, 6), None)
     assert none_hemi is None
 
 
@@ -298,15 +302,23 @@ def test_representative_unassigned_and_fiber_tracts():
 def test_regroup_intensity_sums_and_recomputes_mean():
     agg = _agg([385], [315])
     counts = {(33385, None): 4, (385, None): 6}
-    totals = {(33385, None): [40.0], (385, None): [60.0]}
+    totals = {(33385, None): [40.0], (385, None): [120.0]}  # means 10 and 20
     rows = regroup_intensity(counts, totals, agg, "mid", _fake_atlas(), ["C0"])
     assert len(rows) == 1
     row = rows[0]
     assert row["region_id"] == 385
     assert row["n_pixels"] == 10
-    assert row["tot_ch_C0"] == 100.0
-    assert row["mean_ch_C0"] == 10.0  # 100 / 10
+    assert row["tot_ch_C0"] == 160.0
+    assert row["mean_ch_C0"] == 16.0  # 160 / 10, not the mean of the two means
     assert "hemisphere" not in row  # not splitting
+
+
+def test_regroup_dots_region_sums_and_recomputes_density():
+    agg = _agg([385], [315])
+    counts = {(33385, None): 4, (385, None): 6}
+    rows = regroup_dots_region(counts, {(33385, None): 2}, agg, "mid", _fake_atlas())
+    assert [(r["region_id"], r["n_pixels"], r["n_dots"]) for r in rows] == [(385, 10, 2)]
+    assert rows[0]["dots_density"] == 0.2  # 2 / 10: the pixels without dots count too
 
 
 def test_regroup_intensity_preserves_hemisphere():

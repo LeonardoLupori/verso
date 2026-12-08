@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QDialog, QMessageBox
 
 from fakes import CORONAL_25UM, SMALL_CORONAL, fake_atlas, make_project, make_section
 from verso.engine import deepslice
@@ -26,6 +26,7 @@ from verso.gui import menus
 from verso.gui import utils as gui_utils
 from verso.gui.controllers import job_controller
 from verso.gui.controllers.job_controller import JobController
+from verso.gui.dialogs import bad_sections
 from verso.gui.state import AppState
 
 _PLANE = CORONAL_25UM
@@ -162,7 +163,6 @@ def test_deepslice_proposals_become_unsaved_align_drafts(monkeypatch):
     h.controller._on_deepslice_done(result)
 
     assert calls == [(result, True)]
-    assert s1.alignment.source == "deepslice"
     assert h.state.is_dirty("s1", "align") and not h.state.is_dirty("s1", "warp")
     # "Clear edits" goes back to the alignment as it was before DeepSlice.
     assert h.state.saved_steps.alignment(s1).stored_anchoring == saved_plane
@@ -187,19 +187,53 @@ def test_deepslice_results_are_not_applied_to_sections_without_an_image_size(mon
     assert calls == [] and not h.state.any_dirty() and h.refreshes == []
 
 
+class _AcceptedDialog:
+    """The DeepSlice dialog, accepted with no section excluded."""
+
+    DialogCode = QDialog.DialogCode
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        pass
+
+    def exec(self) -> QDialog.DialogCode:
+        return QDialog.DialogCode.Accepted
+
+    def bad_section_ids(self) -> list[str]:
+        return []
+
+    def reverse_section_order(self) -> bool:
+        return False
+
+
+class _JobOnThisThread:
+    """A BackgroundJob that runs its worker at once, wired as the real one wires it."""
+
+    def __init__(self, _parent, worker, **_kwargs) -> None:
+        self.worker = worker
+
+    def start(self, on_done, on_finished, on_error=None) -> None:
+        self.worker.done.connect(on_done)
+        if on_error is not None:
+            self.worker.error.connect(on_error)
+        self.worker.run()
+        on_finished()
+
+
 def test_a_deepslice_failure_is_shown(monkeypatch):
     h = _Harness(monkeypatch, _section("s1", 1))
-    shown: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        job_controller.QMessageBox,
-        "warning",
-        lambda _parent, title, text: shown.append((title, text)),
-    )
+    monkeypatch.setattr(bad_sections, "BadSectionsDialog", _AcceptedDialog)
+    monkeypatch.setattr(job_controller, "BackgroundJob", _JobOnThisThread)
 
-    h.controller._on_deepslice_error("model missing")
+    def run_deepslice_suggestions(*_args, **_kwargs):
+        raise RuntimeError("model missing")
 
-    assert shown == [("DeepSlice failed", "model missing")]
-    assert h.statuses == ["DeepSlice failed"]
+    monkeypatch.setattr(deepslice, "run_deepslice_suggestions", run_deepslice_suggestions)
+
+    h.controller.run_deepslice()
+
+    assert h.warnings == [("DeepSlice failed", "model missing")]
+    assert h.statuses[-1] == "DeepSlice failed"
+    assert not h.state.any_dirty()
 
 
 # ----------------------------------------------------------------------

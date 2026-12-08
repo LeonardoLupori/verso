@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeySequence, QShortcut
 
 from fakes import make_project, make_section
 from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
@@ -42,6 +44,21 @@ def _record(signal) -> list:
     seen: list = []
     signal.connect(lambda *args: seen.append(args[0] if args else None))
     return seen
+
+
+def _show(view: AnnotateView) -> None:
+    """Make the view visible, as its shortcuts require, without painting it on screen.
+
+    Painted on its own, outside the window, the view can crash pyqtgraph.
+    """
+    view.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    view.show()
+
+
+def _press(view: AnnotateView, key: Qt.Key) -> None:
+    """Fire the view's shortcut bound to ``key`` (key events need a focused window)."""
+    (shortcut,) = [s for s in view.findChildren(QShortcut) if s.key() == QKeySequence(key)]
+    shortcut.activated.emit()
 
 
 def _drag(view: AnnotateView, start: tuple[float, float], *to: tuple[float, float]) -> None:
@@ -102,15 +119,28 @@ def test_switching_tool_abandons_the_stroke_in_progress(make_view):
 
 def test_a_tool_shortcut_tells_the_page_only_when_the_tool_changes(make_view):
     view = make_view(PointSeries(title="t"))
+    _show(view)
     tools = _record(view.tool_changed)
     area_tools = _record(view.area_tool_changed)
 
-    view._select_tool("remove")
-    view._select_tool("remove")
-    view._select_area_tool("freehand")  # no area is active
+    for key in (Qt.Key.Key_R, Qt.Key.Key_R, Qt.Key.Key_A):
+        _press(view, key)
+    _press(view, Qt.Key.Key_F)  # no area is active
 
-    assert tools == ["remove"]
+    assert tools == ["remove", "add"]
     assert area_tools == []
+
+
+def test_shortcuts_do_nothing_while_the_view_is_hidden(make_view):
+    view = make_view(AreaAnnotation(title="a"))  # never shown
+    tools = _record(view.tool_changed)
+    area_tools = _record(view.area_tool_changed)
+    undos = _record(view.undo_requested)
+
+    for key in (Qt.Key.Key_R, Qt.Key.Key_F, Qt.Key.Key_U):
+        _press(view, key)
+
+    assert tools == area_tools == undos == []
 
 
 def test_points_added_to_a_series_are_drawn_without_regrouping_it(make_view):
@@ -215,9 +245,10 @@ def test_alt_wheel_resizes_the_brush_within_its_limits(make_view):
 
 def test_an_area_tool_shortcut_tells_the_page_only_when_the_tool_changes(make_view):
     view = make_view(AreaAnnotation(title="a"))
+    _show(view)
     area_tools = _record(view.area_tool_changed)
 
-    view._select_area_tool("freehand")
-    view._select_area_tool("freehand")
+    for key in (Qt.Key.Key_F, Qt.Key.Key_F, Qt.Key.Key_B):
+        _press(view, key)
 
-    assert area_tools == ["freehand"]
+    assert area_tools == ["freehand", "brush"]

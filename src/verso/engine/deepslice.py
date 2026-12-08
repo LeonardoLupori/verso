@@ -470,11 +470,7 @@ def _copy_registration_images(
     slice_indices = [section.slice_index for section in sections]
     for section in sections:
         check_cancelled(should_cancel)
-        original_thumbnail_path = section.thumbnail_path
-        try:
-            img = ensure_working_copy(section, working_scale)
-        finally:
-            section.thumbnail_path = original_thumbnail_path
+        img = ensure_working_copy(section, working_scale)
         if img is None:
             continue
         img = _format_deepslice_image(

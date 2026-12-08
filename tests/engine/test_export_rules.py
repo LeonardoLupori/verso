@@ -124,13 +124,6 @@ def test_steps_the_export_does_not_use_are_ignored():
     assert not verdict.stops_export
 
 
-def test_unsaved_plane_edits_always_stop():
-    section = _section("a")
-    section.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
-    rules = ExportRules(no_alignment="skip", no_control_points="alignment_only")
-    assert section_verdict(section, rules, _ALL, has_mask=True).unsaved_plane_edits
-
-
 def test_unsaved_plane_edits_still_report_the_missing_steps():
     section = _section("a", cps=False)
     section.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
@@ -183,8 +176,12 @@ def test_export_stopped_counts_each_reason_and_lists_each_section_once(mask_file
 def test_check_sections_reports_unsaved_plane_edits(mask_file):
     edited = _section("edited", mask_path=mask_file)
     edited.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
+    # Unsaved edits stop the export whatever the rules say.
+    rules = ExportRules(
+        no_alignment="skip", no_control_points="alignment_only", no_mask="whole_image"
+    )
     with pytest.raises(ExportStopped, match="not saved") as info:
-        check_sections([edited], ExportRules(), _ALL)
+        check_sections([edited], rules, _ALL)
     assert info.value.unsaved == [edited]
 
 

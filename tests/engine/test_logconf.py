@@ -32,10 +32,11 @@ def test_configure_logging_writes_to_file(tmp_path):
 
 
 def test_configure_logging_is_idempotent(tmp_path):
-    first = configure_logging(process_tag="app", log_dir=tmp_path)
+    first = configure_logging(process_tag="app", log_dir=tmp_path / "first")
     count = len(logging.getLogger().handlers)
-    second = configure_logging(process_tag="app", log_dir=tmp_path)
-    assert first == second
+    second = configure_logging(process_tag="elastix", log_dir=tmp_path / "second")
+    assert second == first
+    assert not (tmp_path / "second").exists()  # no second log file
     # A second call must not stack a duplicate set of handlers.
     assert len(logging.getLogger().handlers) == count
 

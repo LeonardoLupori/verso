@@ -65,21 +65,6 @@ def test_hint_handles_a_project_without_channel_specs(qtbot, tmp_path: Path):
     assert "All channels" in text
 
 
-def test_hint_is_the_same_whatever_the_display_only_settings(qtbot, tmp_path: Path):
-    """Colour, brightness and gamma no longer reach DeepSlice, so they don't change the hint."""
-    plain = _hint(qtbot, tmp_path, [ChannelSpec(name="DAPI"), ChannelSpec(name="GFP")])
-    styled = _hint(
-        qtbot,
-        tmp_path,
-        [
-            ChannelSpec(name="DAPI", color=(255, 0, 0), scale=0.2, gamma=2.0),
-            ChannelSpec(name="GFP", color=(0, 255, 0), scale=3.0, gamma=0.5),
-        ],
-    )
-
-    assert styled == plain
-
-
 # ---------------------------------------------------------------------------
 # What the dialog hands to the DeepSlice run
 # ---------------------------------------------------------------------------

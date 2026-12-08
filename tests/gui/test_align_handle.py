@@ -124,37 +124,39 @@ def test_rotate_delta_uses_handle_centre():
 
 
 def test_stretch_delta_inverse_softened_and_on_one_axis():
-    h = _handle(0.0, 0.0)
-    # Pull the x-grip outward (10 -> 40): the factor shrinks, but less than the
-    # raw 1/4 distance ratio (the gain softens it), and stays above the clamp.
-    out, t = h.stretch_delta("stretch_x", 10.0, 0.0, 40.0, 0.0, 1.0)
+    h = _handle(50.0, 30.0)
+    # Pull the x-grip outward (10 -> 40 from the centre): the factor shrinks, but
+    # less than the raw 1/4 distance ratio (the gain softens it), and stays above
+    # the clamp.
+    out, t = h.stretch_delta("stretch_x", 60.0, 30.0, 90.0, 30.0, 1.0)
     assert 0.5 < out < 1.0
     assert out > 10.0 / 40.0
     assert t == 1.0
     # Pushing it back the same way undoes the pull.
-    back, _ = h.stretch_delta("stretch_x", 40.0, 0.0, 10.0, 0.0, 1.0)
+    back, _ = h.stretch_delta("stretch_x", 90.0, 30.0, 60.0, 30.0, 1.0)
     assert out * back == pytest.approx(1.0)
     # Only the distance along the grip's own axis counts.
-    assert h.stretch_delta("stretch_x", 10.0, 0.0, 40.0, 300.0, 1.0) == (out, 1.0)
-    # stretch_y drives the second factor instead, by the same amount.
-    assert h.stretch_delta("stretch_y", 0.0, 10.0, 0.0, 40.0, 1.0) == (1.0, out)
+    assert h.stretch_delta("stretch_x", 60.0, 30.0, 90.0, 330.0, 1.0) == (out, 1.0)
+    # stretch_y drives the second factor instead: the same ratio (20 -> 80), the
+    # same amount.
+    assert h.stretch_delta("stretch_y", 50.0, 50.0, 50.0, 110.0, 1.0) == (1.0, out)
 
 
 def test_stretch_delta_clamped_to_half_two():
-    h = _handle(0.0, 0.0)
+    h = _handle(50.0, 30.0)
     # Extreme outward pull would undershoot 0.5 without the clamp.
-    s, _ = h.stretch_delta("stretch_x", 1.0, 0.0, 1000.0, 0.0, 1.0)
+    s, _ = h.stretch_delta("stretch_x", 51.0, 30.0, 1050.0, 30.0, 1.0)
     assert s == pytest.approx(0.5)
     # Extreme inward pull would overshoot 2.0 without the clamp.
-    s, _ = h.stretch_delta("stretch_x", 1000.0, 0.0, 1.0, 0.0, 1.0)
+    s, _ = h.stretch_delta("stretch_x", 1050.0, 30.0, 51.0, 30.0, 1.0)
     assert s == pytest.approx(2.0)
 
 
 def test_stretch_delta_centre_floor_avoids_blowup():
-    h = _handle(0.0, 0.0)
+    h = _handle(50.0, 30.0)
     # Both points at the centre would be 0/0; the view_px floor keeps it finite
     # and (equal distances) yields no scaling.
-    s, t = h.stretch_delta("stretch_x", 0.0, 0.0, 0.0, 0.0, 1.0)
+    s, t = h.stretch_delta("stretch_x", 50.0, 30.0, 50.0, 30.0, 1.0)
     assert math.isfinite(s)
     assert s == pytest.approx(1.0)
     assert t == 1.0

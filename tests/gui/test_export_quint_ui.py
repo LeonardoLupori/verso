@@ -7,6 +7,8 @@ offers the PNG copies QuickNII and VisuAlign read.
 
 from __future__ import annotations
 
+import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +17,7 @@ from PIL import Image
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog, QWidget
 
 from fakes import make_project, make_section, register_atlas
+from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.project import AtlasRef
 from verso.gui.controllers import export_controller
 from verso.gui.controllers.export_controller import ExportController
@@ -30,6 +33,7 @@ def _controller(qtbot, atlas_name: str, *, confirm: bool = True) -> ExportContro
         original_path="a.tif",
         thumbnail_path="",
         plane=[0.0, 200.0, 320.0, 456.0, 0, 0, 0, 0, -320.0],
+        cps=[ControlPoint(1, 2, 3, 4)],
     )
     project = make_project(section, atlas=AtlasRef(name=atlas_name))
     window = QWidget()
@@ -61,7 +65,11 @@ def test_export_writes_the_file_then_offers_the_pngs(
 
     getattr(_controller(qtbot, "allen_mouse_25um"), method)()
 
-    assert out.exists()
+    if method == "export_quicknii_xml":
+        assert ET.parse(out).getroot().find("slice") is not None
+    else:
+        (entry,) = json.loads(out.read_text(encoding="utf-8"))["slices"]
+        assert ("markers" in entry) is (method == "export_visualign")
     assert png_offers == ["PNG images required"]
 
 

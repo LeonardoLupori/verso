@@ -188,22 +188,24 @@ def test_point_warps_pass_points_outside_the_convex_hull_through(warp):
     np.testing.assert_array_equal(warp(pts, _CP_SRC, _CP_DST, 48, 32), pts)
 
 
+# Four anchors on a 48 x 32 frame, all moved by (4.8, -6.4) px: (0.1, -0.2) of the frame.
+_SQUARE = np.array([[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) * [48.0, 32.0]
+_MOVED = _SQUARE + np.array([4.8, -6.4])
+_SHIFT = np.array([0.1, -0.2])
+
+
 def test_warp_points_atlas_to_section_translation():
     """A pure translation of the section anchors shifts atlas points by the same amount."""
-    src = np.array([[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]])
-    dst = src + np.array([0.1, 0.0])
     pts = np.array([[0.5, 0.5], [0.3, 0.4]])
-    out = warp_points_atlas_to_section(pts, src, dst, 1, 1)
-    np.testing.assert_allclose(out, pts + np.array([0.1, 0.0]), atol=1e-9)
+    out = warp_points_atlas_to_section(pts, _SQUARE, _MOVED, 48, 32)
+    np.testing.assert_allclose(out, pts + _SHIFT, atol=1e-9)
 
 
 def test_warp_points_section_to_atlas_translation():
     """The other direction moves section points back by the same amount."""
-    src = np.array([[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]])
-    dst = src + np.array([0.1, 0.0])
     pts = np.array([[0.5, 0.5], [0.4, 0.4]])
-    out = warp_points_section_to_atlas(pts, src, dst, 1, 1)
-    np.testing.assert_allclose(out, pts - np.array([0.1, 0.0]), atol=1e-9)
+    out = warp_points_section_to_atlas(pts, _SQUARE, _MOVED, 48, 32)
+    np.testing.assert_allclose(out, pts - _SHIFT, atol=1e-9)
 
 
 def test_point_warps_invert_each_other_at_control_points():

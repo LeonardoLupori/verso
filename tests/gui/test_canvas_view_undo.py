@@ -183,16 +183,6 @@ def test_save_writes_this_slices_mask_and_leaves_other_slices_drafts(rig):
     assert rig.buttons() == (False, False, True)
 
 
-def test_a_flip_is_not_an_edit_of_this_view(rig, tmp_path):
-    _flip(rig)
-
-    assert not rig.dirty()
-    assert rig.buttons() == (False, False, False)
-    assert rig.view.save() is False
-    assert rig.s0.preprocessing.slice_mask_path is None
-    assert not (tmp_path / "masks").exists()  # folders are made by the first file
-
-
 def test_save_with_nothing_to_save_reports_nothing_saved(rig):
     rig.saves.on_save("prep")
 
@@ -340,6 +330,7 @@ def test_undo_with_no_history_does_nothing(rig):
 @pytest.mark.parametrize("ending", ["save", "revert", "clear"])
 def test_undo_does_not_reach_back_past_a_save_revert_or_reset(rig, ending):
     _paint(rig.view)
+    _paint(rig.view, 20.0, 12.0)  # so the history holds a painted mask
     getattr(rig.view, ending)()
     after = rig.mask().copy()
 
@@ -351,6 +342,7 @@ def test_undo_does_not_reach_back_past_a_save_revert_or_reset(rig, ending):
 
 def test_undo_does_not_carry_over_to_another_slice(rig):
     _paint(rig.view)
+    _paint(rig.view, 20.0, 12.0)  # so the history holds a painted mask
     draft = rig.mask().copy()
 
     rig.view.load_section(rig.s1)

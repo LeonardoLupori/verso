@@ -264,9 +264,8 @@ def test_area_save_prunes_removed_section_mask(tmp_path: Path):
 
 
 def test_load_records_the_folder(tmp_path: Path):
-    save_annotations(tmp_path, [PointSeries(title="a b")])
-    (loaded,) = load_annotations(tmp_path)
-    assert loaded.folder == "a_b"
+    save_annotations(tmp_path, [PointSeries(title="a b"), PointSeries(title="a b")])
+    assert [a.folder for a in load_annotations(tmp_path)] == ["a_b", "a_b_2"]
 
 
 def test_save_keeps_an_unreadable_annotation_folder(tmp_path: Path):

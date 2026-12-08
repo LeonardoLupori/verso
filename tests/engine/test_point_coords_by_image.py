@@ -44,15 +44,14 @@ def test_paths_and_basenames_collapse_to_one_bucket():
     # overwrite, keeping every point.
     series = _series(
         [
-            (1.0, 1.0, "img.tif"),
-            (2.0, 2.0, "/somewhere/IMG.tif"),
+            (1.0, 10.0, "img.tif"),
+            (2.0, 20.0, "/somewhere/IMG.tif"),
         ]
     )
     out = point_coords_by_image(series)
     assert set(out) == {"img.tif"}
     xs, ys = out["img.tif"]
-    assert sorted(xs.tolist()) == [1.0, 2.0]
-    assert sorted(ys.tolist()) == [1.0, 2.0]
+    assert sorted(zip(xs.tolist(), ys.tolist(), strict=True)) == [(1.0, 10.0), (2.0, 20.0)]
 
 
 def test_arrays_are_float():

@@ -15,38 +15,6 @@ from verso.engine.atlas import (
 )
 
 
-def test_orientation_labels_coronal_ap():
-    assert orientation_labels("AP") == {
-        "top": "Dorsal",
-        "bottom": "Ventral",
-        "left": "Left",
-        "right": "Right",
-    }
-
-
-def test_orientation_labels_sagittal_ml():
-    assert orientation_labels("ML") == {
-        "top": "Dorsal",
-        "bottom": "Ventral",
-        "left": "Anterior",
-        "right": "Posterior",
-    }
-
-
-def test_orientation_labels_horizontal_dv():
-    assert orientation_labels("DV") == {
-        "top": "Anterior",
-        "bottom": "Posterior",
-        "left": "Left",
-        "right": "Right",
-    }
-
-
-def test_orientation_labels_unknown_axis_raises():
-    with pytest.raises(KeyError):
-        orientation_labels("XX")
-
-
 def test_orientation_labels_returns_independent_copy():
     """Callers may mutate the result without affecting later calls."""
     labels = orientation_labels("AP")
@@ -325,18 +293,25 @@ def test_cut_center_is_the_middle_of_the_plane():
 
 
 def test_slice_reference_is_gray_and_opaque_only_inside_the_brain():
-    atlas = _small_atlas()
-    # A plane across the whole (LR, DV) face at AP voxel 2.
+    # A plane across the whole (LR, DV) face at AP voxel 2: gray = 0.5 x 8 x flat index.
     plane = [0.0, 1.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 3.0]
 
-    rgba = atlas.slice_reference_rgba(plane, 5, 3)
+    rgba = _small_atlas().slice_reference_rgba(plane, 5, 3)
 
-    assert rgba.shape == (3, 5, 4) and rgba.dtype == np.uint8
-    assert (rgba[..., 0] == rgba[..., 1]).all() and (rgba[..., 1] == rgba[..., 2]).all()
-    labels, in_bounds = atlas.sample_labels(plane, 5, 3)
-    assert ((rgba[..., 3] == 255) == (in_bounds & (labels > 0))).all()
-    assert (rgba[..., 3] == 255).any() and (rgba[..., 3] == 0).any()
-    assert (atlas.slice_reference(plane, 5, 3) == rgba[..., :3]).all()
+    assert rgba.dtype == np.uint8
+    gray = [
+        [120, 124, 128, 132, 136],
+        [140, 144, 148, 152, 156],
+        [160, 164, 168, 172, 176],
+    ]
+    for channel in range(3):
+        assert rgba[..., channel].tolist() == gray
+    # Opaque on regions 7 and 9 only: not on DV row 0, nor on the unlabelled LR column 2.
+    assert rgba[..., 3].tolist() == [
+        [0, 0, 0, 0, 0],
+        [255, 255, 0, 255, 255],
+        [255, 255, 0, 255, 255],
+    ]
 
 
 def test_atlas_volume_is_built_from_the_brainglobe_atlas(monkeypatch):

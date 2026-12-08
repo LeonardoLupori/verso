@@ -29,19 +29,20 @@ from verso.engine.model.project import (
 _PLANE = [0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0]
 
 
-def _full_section(sid: str = "s001", slice_index: int = 3) -> Section:
+def _full_section(sid: str = "s001", slice_index: int = 3, scene_index: int = 2) -> Section:
+    stem = f"slide07-scene{scene_index:02d}"
     return Section(
         id=sid,
         slice_index=slice_index,
         original_path="/data/raw/slide07.czi",
-        thumbnail_path="thumbnails/slide07-scene02-thumb.ome.tif",
-        scene_index=2,
+        thumbnail_path=f"thumbnails/{stem}-thumb.ome.tif",
+        scene_index=scene_index,
         resolution_original_wh=(2000, 1500),
         resolution_thumbnail_wh=(400, 300),
         preprocessing=Preprocessing(
             flip_horizontal=True,
             flip_vertical=True,
-            slice_mask_path="masks/slide07-scene02-slice-mask.png",
+            slice_mask_path=f"masks/{stem}-slice-mask.png",
         ),
         alignment=Alignment.from_plane(_PLANE, source="manual"),
         warp=WarpState(
@@ -60,7 +61,7 @@ def _full_project() -> Project:
         atlas=AtlasRef(
             name="allen_mouse_25um", source="local", resolution_um=25.0, shape=(528, 320, 456)
         ),
-        sections=[_full_section("s001", 3), _full_section("s002", 4)],
+        sections=[_full_section("s001", 3), _full_section("s002", 4, scene_index=3)],
         channels=[
             ChannelSpec(name="DAPI", color=(0, 100, 255), scale=0.8, gamma=1.8, visible=False),
         ],
@@ -169,7 +170,7 @@ def test_failed_save_leaves_the_previous_project_file(tmp_path: Path, monkeypatc
 
 
 def _project_in(folder: Path, *, with_mask: bool = True) -> Path:
-    """Save the full project in ``folder``, with its mask file; return the project file."""
+    """Save the full project in ``folder``, with s001's mask file; return the project file."""
     folder.mkdir(parents=True)
     if with_mask:
         (folder / "masks").mkdir()
@@ -193,16 +194,13 @@ def _artifact_paths(project: Project) -> list[tuple[Path, Path | None]]:
 def test_a_loaded_project_uses_the_thumbnails_and_masks_of_its_own_folder(tmp_path: Path):
     project = Project.load(_project_in(tmp_path / "p"))
 
-    assert (
-        _artifact_paths(project)
-        == [
-            (
-                tmp_path / "p" / "thumbnails" / "slide07-scene02-thumb.ome.tif",
-                tmp_path / "p" / "masks" / "slide07-scene02-slice-mask.png",
-            )
-        ]
-        * 2
-    )
+    assert _artifact_paths(project) == [
+        (
+            tmp_path / "p" / "thumbnails" / "slide07-scene02-thumb.ome.tif",
+            tmp_path / "p" / "masks" / "slide07-scene02-slice-mask.png",
+        ),
+        (tmp_path / "p" / "thumbnails" / "slide07-scene03-thumb.ome.tif", None),
+    ]
 
 
 def test_a_moved_project_folder_keeps_its_thumbnails_and_masks(tmp_path: Path):
@@ -212,10 +210,10 @@ def test_a_moved_project_folder_keeps_its_thumbnails_and_masks(tmp_path: Path):
 
     project = Project.load(tmp_path / "new" / "project.json")
 
-    assert all(
-        thumb.parent == tmp_path / "new" / "thumbnails" and mask is not None and mask.is_file()
-        for thumb, mask in _artifact_paths(project)
-    )
+    assert [(thumb.parent, mask and mask.parent) for thumb, mask in _artifact_paths(project)] == [
+        (tmp_path / "new" / "thumbnails", tmp_path / "new" / "masks"),
+        (tmp_path / "new" / "thumbnails", None),
+    ]
 
 
 def test_a_copied_project_folder_does_not_touch_the_files_of_its_source(tmp_path: Path):
@@ -229,10 +227,10 @@ def test_a_copied_project_folder_does_not_touch_the_files_of_its_source(tmp_path
 
     copy = Project.load(tmp_path / "copy" / "project.json")
 
-    first, second = copy.sections
+    first = copy.sections[0]
     removable = removed_section_artifacts(first)
     assert removable and all(path.is_relative_to(tmp_path / "copy") for path in removable)
-    assert second.preprocessing.slice_mask_path == str(
+    assert first.preprocessing.slice_mask_path == str(
         tmp_path / "copy" / "masks" / "slide07-scene02-slice-mask.png"
     )
 
@@ -317,7 +315,7 @@ def test_project_file_content(tmp_path: Path):
             "no_control_points": "alignment_only",
             "no_mask": "whole_image",
         },
-        "sections": [section, {**section, "id": "s002", "slice_index": 4}],
+        "sections": [section, {**section, "id": "s002", "slice_index": 4, "scene_index": 3}],
     }
 
 
@@ -327,13 +325,6 @@ def test_project_without_elastix_params_round_trips_as_none():
     data = project.to_dict()
     assert data["elastix_params"] is None
     assert Project.from_dict(data).elastix_params is None
-
-
-@pytest.mark.parametrize(("axis", "index"), [("ML", 0), ("AP", 1), ("DV", 2)])
-def test_interpolation_axis_index_is_the_anchoring_component(axis, index):
-    project = _full_project()
-    project.interpolation_axis = axis
-    assert project.interpolation_axis_index == index
 
 
 def test_sections_are_sorted_by_slice_index_then_id_on_load():
@@ -424,7 +415,7 @@ def test_proposal_has_a_live_plane_but_is_not_registered():
 
 def test_live_plane_without_saved_plane_is_not_registered():
     # The scripting idiom Alignment(current_anchoring=...) no longer counts.
-    a = Alignment(current_anchoring=list(_PLANE))
+    a = Alignment(current_anchoring=list(_PLANE), status=AlignmentStatus.COMPLETE)
     assert a.has_current_anchoring
     assert not a.is_registered
 

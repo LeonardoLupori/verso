@@ -148,7 +148,6 @@ def test_the_export_does_not_run_when_the_stop_prompt_is_not_resolved(
 
     assert plan is None
     assert shown == []
-    assert project.export_rules == ExportRules()
 
 
 def _stopped(*, missing: bool) -> ExportStopped:

@@ -191,7 +191,7 @@ def test_delete_active_asks_then_removes_the_active_annotation(tmp_path: Path, m
 
     ctrl.delete_active()
 
-    assert len(asked) == 1 and "points" in asked[0]
+    assert len(asked) == 1 and "points" in asked[0] and "points 2" not in asked[0]
     assert [a.title for a in ctrl._annotations] == ["points 2"]
     assert ctrl._active == 0
     assert ctrl.is_dirty()
@@ -717,19 +717,22 @@ def test_filmstrip_markers_skipped_outside_annotate_view(tmp_path: Path):
 
 
 def test_cosmetic_edits_do_not_repaint_filmstrip_markers(tmp_path: Path):
-    # Point-size slider drags (and, for areas, opacity) fire on every tick; they
+    # Point-size and (for areas) opacity slider drags fire on every tick; they
     # change neither coverage nor colour, so they must not repaint (and rescan)
-    # the markers. set_opacity here is also a no-op on a point series.
+    # the markers.
     project = SimpleNamespace(sections=[_section(str(tmp_path / "a.tif"))])
     ctrl = _make_controller(tmp_path, mode="annotate", project=project)
-    ctrl.new_point_series()  # structural change → one marker repaint
+    ctrl.new_area()
+    ctrl.new_point_series()  # structural changes → marker repaints; this one is active
     fs = ctrl._window._filmstrip  # type: ignore[attr-defined]
     baseline = fs.calls
 
-    ctrl.set_opacity(0.3)
     ctrl.set_point_size(15)
     ctrl.rename_active("renamed")
     ctrl.set_visibility(0, False)
+    ctrl._active = 0  # the area, without set_active's repaint
+    ctrl.set_opacity(0.3)
+    assert ctrl._annotations[0].opacity == 0.3
     assert fs.calls == baseline  # no marker repaint from cosmetic edits
 
     ctrl.set_color((1, 2, 3))  # colour, on the other hand, must repaint

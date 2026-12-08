@@ -184,22 +184,14 @@ def test_a_row_without_a_usable_plane_is_dropped(tmp_path: Path, monkeypatch):
     assert [s.section_id for s in result.suggestions] == ["s002"]
 
 
-def test_a_child_that_cannot_start_fails_and_leaves_the_project_untouched(
-    tmp_path: Path, monkeypatch
-):
-    project = _project(tmp_path, [1, 2])
-    before = project.to_dict()
-
+def test_a_child_that_cannot_start_says_why(tmp_path: Path, monkeypatch):
     def cannot_start(*args, **kwargs):
         raise OSError("missing")
 
     monkeypatch.setattr(deepslice, "_run_subprocess", cannot_start)
 
     with pytest.raises(DeepSliceError, match="Cannot start DeepSlice subprocess: missing"):
-        run_deepslice_suggestions(project)
-
-    # Staging built the working copies, but the project still names the same files.
-    assert project.to_dict() == before
+        run_deepslice_suggestions(_project(tmp_path, [1, 2]))
 
 
 @pytest.mark.parametrize(

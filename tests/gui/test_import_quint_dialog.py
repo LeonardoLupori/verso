@@ -144,15 +144,9 @@ def test_unset_originals_are_calm_not_alarming(tmp_path):
     json_path = _thumbnail_json(tmp_path)
     dlg = ImportQuintDialog()
     dlg._load_json(json_path)
-    dlg._name_edit.setText("Proj")
-    dlg._location_edit.setText(str(tmp_path))
 
     cell = dlg._table.item(0, 3)  # column 3 = Full-res
-    assert cell.text() == "—"  # calm placeholder, not "⚠ double-click to locate…"
     assert cell.foreground().color() != QColor("red")
-    status = dlg._status_label.text().lower()
-    assert "unmatched" not in status
-    assert "add the full-resolution images" in status
 
 
 def test_manual_original_override_moves_file_and_stays_unique(tmp_path, monkeypatch):

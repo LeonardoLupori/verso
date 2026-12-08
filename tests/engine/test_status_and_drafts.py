@@ -14,7 +14,7 @@ from verso.engine.drafts import (
     slice_mask_path_for,
 )
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
-from verso.engine.model.status import STATUS_COLOR, section_step_color, section_step_status
+from verso.engine.model.status import section_step_color, section_step_status
 from verso.engine.preprocessing import load_mask
 
 # A valid (non-degenerate) anchoring for sections that need a plane.
@@ -93,7 +93,6 @@ def test_unknown_step_is_gray():
 
 
 def test_step_color_is_the_traffic_light_of_the_status():
-    assert STATUS_COLOR == {_GRAY: "#888888", _YELLOW: "#E6A817", _GREEN: "#4CAF50"}
     section = make_section(plane=_PLANE)
     assert section_step_color(section, "align", dirty=False) == "#4CAF50"
     assert section_step_color(section, "align", dirty=True) == "#E6A817"

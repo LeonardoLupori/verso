@@ -182,14 +182,14 @@ def test_build_canonical_remap_scale_changes_output_size():
 def test_build_canonical_remap_marks_uncovered_pixels():
     """A section that only spans half the plane leaves the rest uncovered (-1)."""
     atlas = _fake_atlas()
-    # Anchoring spans only the left half in LR (u = LR/2) → right half has s > 1.
+    # Anchoring spans only the left half in LR (u = LR/2): column i has s = i / 5.
     anchoring = [0.0, 4.0, 0.0, _LR / 2, 0.0, 0.0, 0.0, 0.0, float(_DV)]
     section = _canonical_section(atlas)
     section.alignment = Alignment.from_plane(anchoring)
-    map_x, _, out_w, _ = build_canonical_remap(section, atlas, 1, 1.0, 20, 12)
+    map_x, map_y, _, _ = build_canonical_remap(section, atlas, 1, 1.0, 20, 12)
     covered = map_x >= 0
-    assert covered[:, : out_w // 2].all()  # left half covered
-    assert not covered[:, -1].any()  # far-right column uncovered
+    np.testing.assert_array_equal(covered, np.broadcast_to(np.arange(_LR) <= 5, (_DV, _LR)))
+    assert (map_y[~covered] == -1).all()
 
 
 # --- export_section_aligned --------------------------------------------------
@@ -316,10 +316,12 @@ def _entry(slice_index, fill, valid_cols, h=4, w=10, c=1):
 
 
 def test_finalize_no_merge_no_background_passthrough():
-    e = _entry(1, 50, slice(None))
-    pages = finalize_aligned_pages([e], ExportStackOptions())
+    slice_index, page, valid = _entry(1, 50, slice(0, 5))
+    page[:, 5:] = 7  # without a background colour, invalid pixels stay as they are
+    before = page.copy()
+    pages = finalize_aligned_pages([(slice_index, page, valid)], ExportStackOptions())
     assert len(pages) == 1
-    np.testing.assert_array_equal(pages[0], e[1])
+    np.testing.assert_array_equal(pages[0], before)
 
 
 @pytest.mark.parametrize(("background", "fill"), [("white", 255), ("black", 0)])
@@ -334,19 +336,18 @@ def test_finalize_background_fills_invalid(background, fill):
 
 
 def test_finalize_merge_max_projects_same_slice_index():
-    a = _entry(7, 50, slice(None))
-    b = _entry(7, 80, slice(None))
+    a = _entry(7, 80, slice(None))
+    b = _entry(7, 50, slice(None))
     pages = finalize_aligned_pages([a, b], ExportStackOptions(merge_by_slice_index=True))
     assert len(pages) == 1
-    assert (pages[0] == 80).all()  # element-wise max
+    assert (pages[0] == 80).all()  # element-wise max, not the last page
 
 
 def test_finalize_merge_keeps_distinct_slice_indices_in_order():
-    a = _entry(2, 10, slice(None))
-    b = _entry(5, 20, slice(None))
+    a = _entry(5, 20, slice(None))
+    b = _entry(2, 10, slice(None))
     pages = finalize_aligned_pages([a, b], ExportStackOptions(merge_by_slice_index=True))
-    assert len(pages) == 2
-    assert pages[0][0, 0, 0] == 10 and pages[1][0, 0, 0] == 20
+    assert [page[0, 0, 0] for page in pages] == [20, 10]  # page order, not slice order
 
 
 def test_finalize_merge_unions_masks_then_whitens_gaps():
