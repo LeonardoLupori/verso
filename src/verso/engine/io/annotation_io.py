@@ -7,7 +7,8 @@ subfolder per annotation named by a filesystem-safe slug of its title::
         annotations/
             cells_ch1/            # point series
                 annotation.json   # {type, title, color, visible, point_size}
-                points.csv        # header: x,y,image  (original-res px, filename)
+                points.csv        # header: x,y,image  (original-res px, filename;
+                                  #  continuous: pixel i covers [i, i + 1))
             injection/            # area
                 annotation.json   # {type:"area", ...}
                 masks/

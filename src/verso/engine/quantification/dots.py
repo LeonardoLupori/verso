@@ -1,13 +1,17 @@
 """Dot (point-series) quantification: per-dot table + per-region counts.
 
-Region assignment and the mask gate both read the shared full-resolution
-``labels``/``scope`` maps (so dots, pixels, and counts are consistent). CCF
-coordinates come from :meth:`VersoRegistration.coord_image_to_atlas` and are
-re-ordered to the Allen convention (``x=AP, y=DV, z=LR`` microns).
+Dots are continuous original-resolution coordinates: pixel ``i`` covers
+``[i, i + 1)`` (see :mod:`verso.engine.frames`), so a dot is looked up in the
+pixel it lies in. Region assignment and the mask gate both read the shared
+full-resolution ``labels``/``scope`` maps at that pixel (so dots, pixels, and
+counts are consistent). CCF coordinates come from
+:meth:`VersoRegistration.coord_image_to_atlas` at the dot's exact position and
+are re-ordered to the Allen convention (``x=AP, y=DV, z=LR`` microns).
 """
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -19,26 +23,25 @@ if TYPE_CHECKING:
     from verso.engine.model.project import Section
     from verso.engine.registration import VersoRegistration
 
+_log = logging.getLogger(__name__)
 
-def _circle_means(
-    raw: np.ndarray, x: float, y: float, diameter_px: float, channel_idx: list[int]
-) -> dict[int, float]:
-    """Mean raw pixel value in a disk of ``diameter_px`` centred on ``(x, y)``.
 
-    Returns ``{channel_idx: mean}``. Diameter is in original pixels; the default
-    (1 px) reduces to the single pixel under the dot.
+def _disk_pixels(
+    shape: tuple[int, ...], x: float, y: float, col: int, row: int, diameter_px: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Rows and columns of the pixels in a disk of ``diameter_px`` centred on the dot.
+
+    skimage puts pixel centres at integers, while the dot's pixel ``(row, col)``
+    has its centre at ``(row + 0.5, col + 0.5)``, hence the half-pixel shift. The
+    default diameter (1 px) is the dot's own pixel, which is also what an empty
+    disk falls back to.
     """
     from skimage.draw import disk
 
-    h, w = raw.shape[:2]
-    rr, cc = disk((y, x), max(diameter_px / 2.0, 0.5), shape=(h, w))
-    out: dict[int, float] = {}
+    rr, cc = disk((y - 0.5, x - 0.5), max(diameter_px / 2.0, 0.5), shape=shape[:2])
     if rr.size == 0:
-        rr = np.array([round(y)])
-        cc = np.array([round(x)])
-    for c in channel_idx:
-        out[c] = float(np.mean(raw[rr, cc, c]))
-    return out
+        return np.array([row]), np.array([col])
+    return rr, cc
 
 
 def process_section_dots(
@@ -61,7 +64,9 @@ def process_section_dots(
         reg: Registration facade (for CCF coordinates).
         atlas: Atlas (for region acronyms).
         section: The section the dots belong to.
-        points_xy: ``(N, 2)`` original-resolution pixel coordinates.
+        points_xy: ``(N, 2)`` continuous original-resolution coordinates. A dot
+            on the right or bottom edge is in the last pixel; dots off the image
+            or with a non-finite coordinate are skipped.
         labels: ``(H, W)`` full-res region-ID map (on-disk frame).
         scope: ``(H, W)`` bool slice-mask scope. Dots outside it are dropped (RULE).
         hemi: ``(H, W)`` uint8 hemisphere map, or ``None``. When given, each dot
@@ -78,22 +83,29 @@ def process_section_dots(
         both. The dot's hemisphere is read from the same ``hemi`` map used for the
         region footprint, so every counted bucket also has a pixel footprint.
     """
+    image = section.image_key
     pts = np.asarray(points_xy, dtype=np.float64).reshape(-1, 2)
+    finite = np.isfinite(pts).all(axis=1)
+    if not finite.all():
+        _log.warning(
+            "%s: skipped %d dot(s) with a non-finite coordinate", image, int((~finite).sum())
+        )
+        pts = pts[finite]
     records: list[dict] = []
     n_dots: dict[tuple[int, int | None], int] = {}
     if pts.size == 0:
         return records, n_dots
 
-    image = section.image_key
     h, w = labels.shape
     ccf = reg.coord_image_to_atlas(section.id, pts, space="full", units="um")  # (N,3) LR,AP,DV
     ic = intensity_channels or []
 
     for i in range(len(pts)):
         x, y = float(pts[i, 0]), float(pts[i, 1])
-        xi, yi = round(x), round(y)
-        if not (0 <= xi < w and 0 <= yi < h):
+        if not (0 <= x <= w and 0 <= y <= h):
             continue  # outside the image → cannot be inside the slice mask
+        # Pixel i covers [i, i + 1); a dot on the right or bottom edge is in the last one.
+        xi, yi = min(int(x), w - 1), min(int(y), h - 1)
         if not scope[yi, xi]:
             continue  # RULE: only dots inside the slice mask are counted
         rid = int(labels[yi, xi])
@@ -112,10 +124,10 @@ def process_section_dots(
         if hval is not None:
             row["hemisphere"] = atlas.hemisphere_label(hval)
         if ic and raw is not None:
-            means = _circle_means(raw, x, y, dot_diameter_px, ic)
+            rr, cc = _disk_pixels(raw.shape, x, y, xi, yi, dot_diameter_px)
             for c in ic:
                 cname = channel_names[c] if channel_names and c < len(channel_names) else f"Ch {c}"
-                row[channel_column("mean_intensity", cname)] = means[c]
+                row[channel_column("mean_intensity", cname)] = float(np.mean(raw[rr, cc, c]))
         records.append(row)
         key = (rid, hval)
         n_dots[key] = n_dots.get(key, 0) + 1

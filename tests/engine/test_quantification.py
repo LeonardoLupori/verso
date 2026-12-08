@@ -865,8 +865,9 @@ def test_quantify_dots_keeps_only_dots_inside_the_slice_mask(tmp_path):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1)
     s = project.sections[0]
     # Three dots inside the slice mask (on-disk columns 0-9), one outside it, and
-    # three outside the image (left of it, below it, and on a row inside but far right).
-    outside_image = [(-3.0, 2.0), (2.0, 40.0), (100.0, 5.0)]
+    # four outside the image (left of it, below it, on a row inside but far right,
+    # and a quarter pixel left of column 0).
+    outside_image = [(-3.0, 2.0), (2.0, 40.0), (100.0, 5.0), (-0.25, 2.0)]
     _add_points(pdir, s, [(1.0, 1.0), (2.0, 3.0), (3.0, 4.0), (15.0, 11.0), *outside_image])
 
     res = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas)
@@ -881,6 +882,49 @@ def test_quantify_dots_keeps_only_dots_inside_the_slice_mask(tmp_path):
     assert {rid: r["n_dots"] for rid, r in regions.items()} == {0: 0, 10: 3, 20: 0}
     # The pixel footprint is the slice mask: 10 columns x 12 rows.
     assert sum(r["n_pixels"] for r in regions.values()) == 120
+
+
+def test_a_dot_is_looked_up_in_the_pixel_it_is_drawn_in(tmp_path):
+    """Issue #150: pixel i covers [i, i + 1), so x = 7.5 is the middle of column 7.
+
+    (7.5, 6.5) is inside the slice mask (columns 0-7), in region 10, at LR 3.75
+    voxels = 93.75 um; (8.5, 6.5) is the middle of column 8, outside the mask.
+    """
+    project, pdir, atlas = _known_project(tmp_path, with_mask=True)
+    _add_points(pdir, project.sections[0], [(7.5, 6.5), (8.5, 6.5)])
+
+    res = quantify_dots(
+        project,
+        "cells",
+        project_dir=pdir,
+        atlas=atlas,
+        rules=ExportRules(no_control_points="alignment_only"),
+    )
+
+    assert [(r["x"], r["z_ccf"], r["region_id"]) for r in res["dots"]] == [(7.5, 93.75, 10)]
+
+
+def test_a_dot_on_the_right_or_bottom_edge_is_in_the_last_pixel(tmp_path):
+    """The 16 x 12 image spans [0, 16] x [0, 12]; its edge belongs to the last pixel."""
+    project, pdir, atlas = _known_project(tmp_path)
+    _add_points(pdir, project.sections[0], [(16.0, 6.0), (15.75, 6.0), (4.0, 12.0)])
+
+    res = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
+
+    # Column 15 is region 20; row 11 is background.
+    assert [r["region_id"] for r in res["dots"]] == [20, 20, 0]
+
+
+def test_dots_with_a_non_finite_coordinate_are_skipped_with_a_warning(tmp_path, caplog):
+    """Issue #126: one NaN or inf point used to abort the whole run."""
+    project, pdir, atlas = _known_project(tmp_path)
+    _add_points(pdir, project.sections[0], [(4.0, 6.0), (float("nan"), 6.0), (4.0, float("inf"))])
+
+    with caplog.at_level("WARNING", logger="verso.engine.quantification.dots"):
+        res = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
+
+    assert [(r["x"], r["y"], r["region_id"]) for r in res["dots"]] == [(4.0, 6.0, 10)]
+    assert "s1.tif: skipped 2 dot(s) with a non-finite coordinate" in caplog.text
 
 
 def test_a_section_without_dots_still_counts_in_the_density_denominator(tmp_path):
@@ -926,7 +970,7 @@ def test_dots_find_their_section_whatever_the_letter_case_of_the_image_name(
 def test_quantify_dots_intensity_is_the_mean_of_the_disk(tmp_path, diameter, rows, cols):
     project, pdir, atlas = _make_project(tmp_path, n_sections=1)
     s = project.sections[0]
-    _add_points(pdir, s, [(5.0, 2.0)])  # x = 5, y = 2: not symmetric
+    _add_points(pdir, s, [(5.5, 2.5)])  # the centre of row 2, column 5: not symmetric
     res = quantify_dots(
         project,
         "cells",

@@ -145,16 +145,24 @@ regions the annotation touches.
 
 For the user-selected `PointSeries`:
 
-- **Per-dot table** — for each point (original-res px, grouped by `image`
-  basename → section):
+- **Per-dot table** — for each point (continuous original-res coordinates,
+  pixel `i` covering `[i, i + 1)`; grouped by `image` basename → section):
+  - the dot's pixel is `floor(x), floor(y)`; a dot on the right or bottom edge
+    (`x == W`, `y == H`) is in the last pixel. Dots off the image are skipped, and
+    so are dots with a non-finite coordinate (with a log warning),
   - map to atlas: `reg.coord_image_to_atlas(section, xy, space="full", units="um")`
-    → reorder VERSO `(LR,AP,DV)` → Allen `x=AP, y=DV, z=LR` microns,
-  - region: `atlas.sample_labels_at(voxel)` (or reuse the returned voxel),
-  - **mask gate (RULE)**: keep the dot only if it falls inside the section's slice
-    mask (scale the on-disk original px by `working_scale` and index the on-disk
-    working mask — no flip),
+    at the dot's exact position → reorder VERSO `(LR,AP,DV)` → Allen `x=AP, y=DV,
+    z=LR` microns,
+  - region (and hemisphere): the full-res `labels` (`hemi`) map at the dot's
+    pixel, the same pixel the region footprint counts. The label map samples each
+    pixel at its displayed top-left corner (VisuAlign convention), so within one
+    pixel of a region border `region_id` can differ from the region at the dot's
+    own `x_ccf, y_ccf, z_ccf`,
+  - **mask gate (RULE)**: keep the dot only if the full-res `scope` is true at its
+    pixel,
   - optional `mean_intensity_ch_<Name>` per chosen channel: mean of raw pixels in
-    a disk of the given diameter (original px) centred on the dot,
+    a disk of the given diameter (original px) centred on the dot (1 px = the
+    dot's pixel),
   - columns: `x, y, image, x_ccf, y_ccf, z_ccf, region_id, acronym[, mean_intensity_ch_…]`.
 - **Per-region table** — `region_id, acronym, name, n_pixels, n_dots,
   dots_density` where `n_pixels` is the region footprint from `region_map`
