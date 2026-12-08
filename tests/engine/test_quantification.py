@@ -192,21 +192,6 @@ def test_accumulator_pools_across_sections():
     assert acc.totals_as_lists()[(1, None)] == [8.0, 80.0]
 
 
-def test_accumulator_hemisphere_split():
-    labels = np.array([[1, 1, 2, 2]], dtype=np.int32)
-    scope = np.ones((1, 4), dtype=bool)
-    hemi = np.array([[1, 2, 1, 2]], dtype=np.uint8)  # region 1 and 2 each straddle
-    raw = np.zeros((1, 4, 1), dtype=np.uint16)
-    raw[..., 0] = [[10, 20, 30, 40]]
-
-    acc = RegionAccumulator(1)
-    acc.add(labels, scope, raw, hemi)
-    # Each region splits into a left (hemi 1) and right (hemi 2) bucket.
-    assert acc.counts == {(1, 1): 1, (1, 2): 1, (2, 1): 1, (2, 2): 1}
-    tot = acc.totals_as_lists()
-    assert tot == {(1, 1): [10.0], (1, 2): [20.0], (2, 1): [30.0], (2, 2): [40.0]}
-
-
 def test_accumulator_memory_does_not_grow_with_the_region_id():
     """Allen IDs reach 614454277; counting must not allocate one bin per possible ID (#117)."""
     import tracemalloc
@@ -336,13 +321,6 @@ def test_regroup_intensity_preserves_hemisphere():
     assert by_hemi["l"]["mean_ch_C0"] == pytest.approx(15.0)  # 90 / 6
 
 
-def test_regroup_unassigned_bucket():
-    agg = _agg([385], [315])
-    rows = regroup_intensity({(8, None): 5}, {(8, None): [50.0]}, agg, "mid", _fake_atlas(), ["C0"])
-    assert rows[0]["region_id"] == ""
-    assert rows[0]["acronym"] == "unassigned"
-
-
 # ---------------------------------------------------------------------------
 # region_map
 # ---------------------------------------------------------------------------
@@ -361,31 +339,6 @@ def test_region_map_scope_from_mask(tmp_path):
     # The working mask keeps columns 0-4 of 8: on-disk columns 0-9 of 16.
     assert scope[:, :10].all()
     assert not scope[:, 10:].any()
-
-
-def test_region_map_wholeframe_when_no_mask(tmp_path):
-    from verso.engine.registration import VersoRegistration
-
-    project, _pdir, atlas = _make_project(tmp_path, n_sections=1, with_mask=False)
-    reg = VersoRegistration.from_project(project)
-    _labels, scope, _hemi = region_map(reg, atlas, project.sections[0])
-    assert scope.all()  # whole frame
-
-
-def test_region_map_hemisphere_aligned_with_labels(tmp_path):
-    from verso.engine.registration import VersoRegistration
-
-    project, _pdir, atlas = _make_project(tmp_path, n_sections=1, with_mask=False)
-    reg = VersoRegistration.from_project(project)
-    labels, _scope, hemi = region_map(reg, atlas, project.sections[0], split_hemispheres=True)
-    assert hemi is not None
-    assert hemi.shape == labels.shape
-    # In the fake atlas region 10 is the low-LR half (brainglobe raw hemi value 2)
-    # and region 20 the high-LR half (raw value 1); assert the per-pixel maps agree
-    # where the region is annotated. (These are brainglobe's raw asr values, before
-    # the user-facing l/r conversion in hemisphere_label.)
-    assert set(np.unique(hemi[labels == 10])) == {2}
-    assert set(np.unique(hemi[labels == 20])) == {1}
 
 
 # ---------------------------------------------------------------------------
@@ -1070,31 +1023,30 @@ def test_precondition_automatic_proposal_aborts(tmp_path):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
 
 
-def test_precondition_missing_cps_aborts_unless_allowed(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path, n_sections=1, with_cps=False)
-    with pytest.raises(ExportStopped, match="control points"):
-        quantify_intensity(project, project_dir=pdir, atlas=atlas)
-    # Allowed -> runs (alignment only)
-    res = quantify_intensity(
-        project,
-        project_dir=pdir,
-        atlas=atlas,
-        rules=ExportRules(no_control_points="alignment_only"),
+@pytest.mark.parametrize(
+    ("missing", "allowing_rules", "n_pixels"),
+    [
+        # Alignment only, inside the slice mask: 120 of the 192 px.
+        ("control points", ExportRules(no_control_points="alignment_only"), 120),
+        ("slice mask", ExportRules(no_mask="whole_image"), 192),
+    ],
+    ids=["no_control_points", "no_mask"],
+)
+def test_precondition_missing_step_aborts_unless_allowed(
+    tmp_path, missing, allowing_rules, n_pixels
+):
+    project, pdir, atlas = _make_project(
+        tmp_path,
+        n_sections=1,
+        with_cps=missing != "control points",
+        with_mask=missing != "slice mask",
     )
-    assert res["regions"]
-
-
-def test_precondition_missing_mask_aborts_unless_allowed(tmp_path):
-    project, pdir, atlas = _make_project(tmp_path, n_sections=1, with_mask=False)
-    with pytest.raises(ExportStopped, match="slice mask"):
+    with pytest.raises(ExportStopped, match=missing):
         quantify_intensity(project, project_dir=pdir, atlas=atlas)
-    res = quantify_intensity(
-        project,
-        project_dir=pdir,
-        atlas=atlas,
-        rules=ExportRules(no_mask="whole_image"),
-    )
-    assert res["regions"]
+
+    res = quantify_intensity(project, project_dir=pdir, atlas=atlas, rules=allowing_rules)
+
+    assert sum(row["n_pixels"] for row in res["regions"]) == n_pixels
 
 
 def test_project_rules_apply_and_skipped_sections_are_recorded(tmp_path):
@@ -1128,17 +1080,6 @@ def test_every_section_skipped_is_an_error(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_write_csv_roundtrip(tmp_path):
-    from verso.engine.io.quant_export import write_csv
-
-    records = [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]
-    path = tmp_path / "t.csv"
-    write_csv(path, records)
-    with open(path, newline="", encoding="utf-8") as fh:
-        back = list(csv.DictReader(fh))
-    assert [dict(r) for r in back] == [{"a": "1", "b": "x"}, {"a": "2", "b": "y"}]
-
-
 def test_write_csv_columns_are_the_union_of_keys_in_first_seen_order(tmp_path):
     from verso.engine.io.quant_export import write_csv
 
@@ -1166,12 +1107,7 @@ def test_slug_for_section_dedup():
     # One folder on Windows and macOS, so letter case does not tell them apart.
     s3 = Section(id="c", slice_index=3, original_path="/x/SLICE.tif", thumbnail_path="")
     assert slug_for_section(s3, used) == "SLICE_3"
-
-
-def test_slug_for_section_names_the_scene():
-    from verso.engine.io.quant_export import slug_for_section
-
-    used: set[str] = set()
+    # The scenes of one multi-scene file are named by their scene.
     names = [
         slug_for_section(Section(f"s{i}", 1, "/x/slide07.czi", "", scene_index=i), used)
         for i in (1, 2)

@@ -9,6 +9,7 @@ other than its own reader.
 
 import dataclasses
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from verso.engine.model.project import (
     Section,
     image_file_stem,
 )
+from verso.engine.sections import removed_section_artifacts
 
 _PLANE = [0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0]
 
@@ -203,36 +205,24 @@ def test_a_loaded_project_uses_the_thumbnails_and_masks_of_its_own_folder(tmp_pa
     ]
 
 
-def test_a_moved_project_folder_keeps_its_thumbnails_and_masks(tmp_path: Path):
-    """Survey bug 11 (#78): the paths used to be stored absolute."""
+@pytest.mark.parametrize("move", [Path.rename, shutil.copytree], ids=["moved", "copied"])
+def test_a_moved_or_copied_project_folder_uses_its_own_thumbnails_and_masks(tmp_path: Path, move):
+    """Survey bug 11 (#78): the paths used to be stored absolute, so a copy read,
+    wrote and deleted the source's thumbnails and masks."""
     _project_in(tmp_path / "old")
-    (tmp_path / "old").rename(tmp_path / "new")
+    move(tmp_path / "old", tmp_path / "new")
 
     project = Project.load(tmp_path / "new" / "project.json")
 
-    assert [(thumb.parent, mask and mask.parent) for thumb, mask in _artifact_paths(project)] == [
-        (tmp_path / "new" / "thumbnails", tmp_path / "new" / "masks"),
-        (tmp_path / "new" / "thumbnails", None),
+    assert _artifact_paths(project) == [
+        (
+            tmp_path / "new" / "thumbnails" / "slide07-scene02-thumb.ome.tif",
+            tmp_path / "new" / "masks" / "slide07-scene02-slice-mask.png",
+        ),
+        (tmp_path / "new" / "thumbnails" / "slide07-scene03-thumb.ome.tif", None),
     ]
-
-
-def test_a_copied_project_folder_does_not_touch_the_files_of_its_source(tmp_path: Path):
-    """The copy used to read, write and delete the source's thumbnails and masks."""
-    import shutil
-
-    from verso.engine.sections import removed_section_artifacts
-
-    _project_in(tmp_path / "source")
-    shutil.copytree(tmp_path / "source", tmp_path / "copy")
-
-    copy = Project.load(tmp_path / "copy" / "project.json")
-
-    first = copy.sections[0]
-    removable = removed_section_artifacts(first)
-    assert removable and all(path.is_relative_to(tmp_path / "copy") for path in removable)
-    assert first.preprocessing.slice_mask_path == str(
-        tmp_path / "copy" / "masks" / "slide07-scene02-slice-mask.png"
-    )
+    removable = removed_section_artifacts(project.sections[0])
+    assert removable and all(path.is_relative_to(tmp_path / "new") for path in removable)
 
 
 def test_a_section_has_a_saved_mask_exactly_when_its_file_is_in_the_folder(tmp_path: Path):
@@ -360,11 +350,6 @@ def test_project_load_refuses_an_unsupported_atlas(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
-# ControlPoint
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # Alignment
 # ---------------------------------------------------------------------------
 
@@ -476,9 +461,8 @@ def test_image_file_stem_suffixes_only_nonzero_scenes():
     assert image_file_stem("/data/X.ome.tif", 0) == "X.ome"
 
 
-def test_section_file_stem_and_image_key_per_scene():
+def test_section_image_key_per_scene():
     scene0 = Section("s001", 1, "/data/slide07.czi", "t0.ome.tif", scene_index=0)
     scene1 = Section("s002", 1, "/data/slide07.czi", "t1.ome.tif", scene_index=1)
-    assert (scene0.file_stem, scene1.file_stem) == ("slide07", "slide07-scene01")
     # Scene 0 keeps the basename so external point CSVs can name the image.
     assert (scene0.image_key, scene1.image_key) == ("slide07.czi", "slide07-scene01")

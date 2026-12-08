@@ -6,8 +6,6 @@ touches the real per-user settings file.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from verso.engine.settings import (
@@ -23,18 +21,10 @@ from verso.engine.settings import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _config_dir(tmp_path, monkeypatch):
-    """Redirect the settings file into a throwaway directory."""
-    target = tmp_path / "config"
-    monkeypatch.setenv("VERSO_CONFIG_DIR", str(target))
-    return target
-
-
-def test_config_dir_honours_the_override_and_is_created(_config_dir):
-    assert default_config_dir() == _config_dir
-    assert _config_dir.is_dir()
-    assert settings_path() == _config_dir / SETTINGS_FILENAME
+def test_config_dir_honours_the_override_and_is_created(_isolate_settings):
+    assert default_config_dir() == _isolate_settings
+    assert _isolate_settings.is_dir()
+    assert settings_path() == _isolate_settings / SETTINGS_FILENAME
 
 
 def test_missing_file_reads_as_empty():
@@ -52,24 +42,9 @@ def test_update_setting_preserves_other_keys():
     assert load_settings() == {"keep": "me", "added": 5}
 
 
-def test_corrupt_file_reads_as_empty_instead_of_raising():
-    settings_path().write_text("{not json at all", encoding="utf-8")
-    assert load_settings() == {}
-
-
-def test_non_object_json_reads_as_empty():
-    settings_path().write_text("[1, 2, 3]", encoding="utf-8")
-    assert load_settings() == {}
-
-
-def test_save_leaves_no_temporary_file_behind(_config_dir):
+def test_save_leaves_no_temporary_file_behind(_isolate_settings):
     save_settings({"a": 1})
-    assert [p.name for p in _config_dir.iterdir()] == [SETTINGS_FILENAME]
-
-
-def test_save_writes_readable_json(_config_dir):
-    save_settings({"a": 1})
-    assert json.loads(settings_path().read_text(encoding="utf-8")) == {"a": 1}
+    assert [p.name for p in _isolate_settings.iterdir()] == [SETTINGS_FILENAME]
 
 
 # ----------------------------------------------------------------------
@@ -125,16 +100,25 @@ def test_remembering_a_folder_keeps_unrelated_settings(tmp_path):
 # ----------------------------------------------------------------------
 
 
-def test_an_unreadable_file_reads_as_empty():
-    settings_path().mkdir()  # reading a directory fails with an OSError
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda path: path.write_text("{not json at all", encoding="utf-8"),
+        lambda path: path.write_text("[1, 2, 3]", encoding="utf-8"),
+        lambda path: path.mkdir(),  # reading a directory fails with an OSError
+    ],
+    ids=["corrupt", "not_an_object", "unreadable"],
+)
+def test_a_bad_file_reads_as_empty_instead_of_raising(spoil):
+    spoil(settings_path())
 
     assert load_settings() == {}
 
 
-def test_a_failed_write_is_swallowed_and_cleans_up(_config_dir):
+def test_a_failed_write_is_swallowed_and_cleans_up(_isolate_settings):
     settings_path().mkdir()  # the settings file cannot replace a directory
 
     save_settings({"a": 1})
 
-    assert [p.name for p in _config_dir.iterdir()] == [SETTINGS_FILENAME]
+    assert [p.name for p in _isolate_settings.iterdir()] == [SETTINGS_FILENAME]
     assert settings_path().is_dir()

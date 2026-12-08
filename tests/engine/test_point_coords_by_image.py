@@ -16,10 +16,10 @@ def test_empty_series_returns_empty_dict():
     assert point_coords_by_image(PointSeries(title="s")) == {}
 
 
-def test_groups_by_image_with_parallel_coords():
+def test_groups_by_image_with_parallel_float_coords():
     series = _series(
         [
-            (1.0, 2.0, "a.tif"),
+            (1, 2, "a.tif"),  # integers come back as floats
             (3.0, 4.0, "b.tif"),
             (5.0, 6.0, "a.tif"),
         ]
@@ -29,6 +29,7 @@ def test_groups_by_image_with_parallel_coords():
     xa, ya = out["a.tif"]
     assert list(xa) == [1.0, 5.0]
     assert list(ya) == [2.0, 6.0]
+    assert xa.dtype == np.float64 and ya.dtype == np.float64
     xb, yb = out["b.tif"]
     assert list(xb) == [3.0] and list(yb) == [4.0]
 
@@ -52,9 +53,3 @@ def test_paths_and_basenames_collapse_to_one_bucket():
     assert set(out) == {"img.tif"}
     xs, ys = out["img.tif"]
     assert sorted(zip(xs.tolist(), ys.tolist(), strict=True)) == [(1.0, 10.0), (2.0, 20.0)]
-
-
-def test_arrays_are_float():
-    out = point_coords_by_image(_series([(1, 2, "a.tif")]))
-    xs, ys = out["a.tif"]
-    assert xs.dtype == np.float64 and ys.dtype == np.float64

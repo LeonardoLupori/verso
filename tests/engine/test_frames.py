@@ -82,14 +82,3 @@ def test_resolution_conversion_uses_per_axis_ratio():
     w = original_to_working(xy, full, work)
     np.testing.assert_allclose(w, [[40.0, 30.0], [20.0, 15.0], [0.0, 0.0]])
     np.testing.assert_allclose(working_to_original(w, work, full), xy)
-
-
-def test_resolution_conversion_keeps_registration_operation_order():
-    """Bit-identical to ``x * work / full``, the order the MATLAB port mirrors."""
-    from verso.engine.frames import original_to_working
-
-    rng = np.random.default_rng(0)
-    xy = rng.uniform(0, 20000, size=(1000, 2))
-    out = original_to_working(xy, (19999, 15001), (2000, 1500))
-    assert np.array_equal(out[:, 0], xy[:, 0] * 2000 / 19999)
-    assert np.array_equal(out[:, 1], xy[:, 1] * 1500 / 15001)

@@ -7,14 +7,13 @@ from pathlib import Path
 
 import numpy as np
 import tifffile
-from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from fakes import make_project
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import AtlasRef
 from verso.gui.dialogs import new_project
 from verso.gui.dialogs.new_project import NewProjectDialog
-from verso.gui.jobs import BackgroundJob, FunctionWorker
 
 
 def _dialog(qtbot, tmp_path: Path) -> NewProjectDialog:
@@ -48,16 +47,12 @@ def test_a_pick_with_a_name_conflict_adds_none_of_it_and_names_both_files(
     boxes = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: boxes.append(args[1:3]))
 
-    # The same file under another spelling is the image already listed, not a conflict.
-    dlg._add_paths([f"{tmp_path}/./a.tif"])
-    assert not boxes
-
     dlg._add_paths([str(fine), str(clash)])
 
     ((title, text),) = boxes
     assert title == "No images were added"
     assert text.startswith("None of the selected images were added.")
-    assert f"{clash}\n    same name as {first} (already added)" in text
+    assert str(clash) in text and str(first) in text  # the engine's explanation follows
     assert [Path(row[0]) for row in dlg._current_entries()] == [first]  # not even b.tif
 
 
@@ -130,20 +125,3 @@ def test_failed_creation_explains_why_and_keeps_the_dialog_open(qtbot, tmp_path,
     assert QApplication.activeModalWidget() is None  # the job dialog is gone
     assert seen == []
     assert dlg.result_project() is None
-
-
-def test_progress_dialog_labels_a_step_of_unknown_length(qtbot):
-    parent = QWidget()
-    qtbot.addWidget(parent)
-    job = BackgroundJob(parent, FunctionWorker(lambda _progress, _should_cancel: None))
-    dialog = job._progress
-    assert dialog is not None
-
-    job._on_progress(0, 0, "Reading the atlas metadata…")
-    assert dialog.maximum() == 0  # busy bar
-    assert dialog.labelText() == "Reading the atlas metadata…"
-
-    job._on_progress(0, 1, "Generating thumbnails…\na.tif")  # one item, no message
-    assert dialog.maximum() == 1
-    assert dialog.labelText() == "Generating thumbnails…\na.tif"
-    job._teardown()

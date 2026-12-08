@@ -29,24 +29,6 @@ from verso.engine.model.annotation import (
 )
 
 # ---------------------------------------------------------------------------
-# Model
-# ---------------------------------------------------------------------------
-
-
-def test_point_series_metadata_round_trip():
-    series = PointSeries(
-        title="cells ch1",
-        color=(10, 20, 30),
-        visible=False,
-        points=[AnnotationPoint(1.0, 2.0, "a.tif")],
-        point_size=4,
-    )
-    restored = PointSeries.from_metadata(series.metadata_to_dict(), series.points)
-    assert restored == series
-    assert restored.type == POINT_SERIES
-
-
-# ---------------------------------------------------------------------------
 # CSV round-trip and import
 # ---------------------------------------------------------------------------
 
@@ -96,26 +78,21 @@ def test_load_points_csv_skips_unparsable_rows(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_guess_point_columns_exact():
-    guess = guess_point_columns(["x", "y", "image"])
-    assert guess == {"x": "x", "y": "y", "image": "image"}
-
-
-def test_guess_point_columns_aliases_case_insensitive():
-    guess = guess_point_columns(["Centroid_X", "CENTROID_Y", "FileName", "area"])
-    assert guess == {"x": "Centroid_X", "y": "CENTROID_Y", "image": "FileName"}
-
-
-def test_guess_point_columns_missing_image_is_none():
-    guess = guess_point_columns(["pos_x", "pos_y"])
-    assert guess["x"] == "pos_x"
-    assert guess["y"] == "pos_y"
-    assert guess["image"] is None
-
-
-def test_guess_point_columns_unresolvable_is_none():
-    guess = guess_point_columns(["foo", "bar"])
-    assert guess == {"x": None, "y": None, "image": None}
+@pytest.mark.parametrize(
+    ("columns", "guess"),
+    [
+        (["x", "y", "image"], {"x": "x", "y": "y", "image": "image"}),
+        (
+            ["Centroid_X", "CENTROID_Y", "FileName", "area"],
+            {"x": "Centroid_X", "y": "CENTROID_Y", "image": "FileName"},
+        ),
+        (["pos_x", "pos_y"], {"x": "pos_x", "y": "pos_y", "image": None}),
+        (["foo", "bar"], {"x": None, "y": None, "image": None}),
+    ],
+    ids=["exact", "aliases_case_insensitive", "missing_image_is_none", "unresolvable_is_none"],
+)
+def test_guess_point_columns(columns, guess):
+    assert guess_point_columns(columns) == guess
 
 
 # ---------------------------------------------------------------------------
@@ -137,12 +114,13 @@ def test_slugify_sanitises_and_falls_back():
 def test_save_load_annotations_round_trip(tmp_path: Path):
     anns = [
         PointSeries(title="cells ch1", color=(255, 0, 0), points=[AnnotationPoint(1, 2, "a.tif")]),
-        PointSeries(title="cells ch2", color=(0, 255, 0), visible=False),
+        PointSeries(title="cells ch2", color=(0, 255, 0), visible=False, point_size=4),
     ]
     save_annotations(tmp_path, anns)
 
     loaded = load_annotations(tmp_path)
     assert loaded == anns
+    assert [a.type for a in loaded] == [POINT_SERIES, POINT_SERIES]
     # Folders are named by slug of the title.
     assert (annotations_dir(tmp_path) / "cells_ch1" / "annotation.json").exists()
     assert (annotations_dir(tmp_path) / "cells_ch1" / "points.csv").exists()
@@ -200,28 +178,25 @@ def _mask(h: int, w: int, box: tuple[int, int, int, int]) -> np.ndarray:
     return m
 
 
-def test_area_metadata_round_trip():
-    area = AreaAnnotation(title="injection", color=(10, 20, 30), opacity=0.5, visible=False)
-    restored = AreaAnnotation.from_metadata(area.metadata_to_dict(), {})
-    assert restored == area
-    assert restored.type == AREA
-
-
 def test_area_save_load_round_trip(tmp_path: Path):
     masks = {
         "s001.tif": _mask(20, 30, (2, 10, 3, 12)),
         "s005.tif": _mask(20, 30, (5, 15, 8, 20)),
     }
-    area = AreaAnnotation(title="injection", color=(255, 0, 0), opacity=0.4, masks=masks)
+    area = AreaAnnotation(
+        title="injection", color=(255, 0, 0), opacity=0.4, visible=False, masks=masks
+    )
     save_annotations(tmp_path, [area])
 
     loaded = load_annotations(tmp_path)
     assert len(loaded) == 1
     got = loaded[0]
     assert isinstance(got, AreaAnnotation)
+    assert got.type == AREA
     assert got.title == "injection"
     assert got.color == (255, 0, 0)
     assert got.opacity == 0.4
+    assert got.visible is False
     assert set(got.masks) == {"s001.tif", "s005.tif"}
     for name, mask in masks.items():
         assert np.array_equal(got.masks[name], mask)

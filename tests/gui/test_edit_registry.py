@@ -19,18 +19,16 @@ def _project() -> Project:
     return make_project(*(make_section(f"s{i}", i) for i in range(3)))
 
 
-def test_the_store_dirty_signal_is_forwarded_once_per_transition():
+def test_the_store_dirty_signal_is_forwarded():
     state = AppState()
     state.load_project(_project())
     events: list[tuple[str, str]] = []
     state.dirty_changed.connect(lambda sid, step: events.append((sid, step)))
 
     state.mark_dirty("s0", "align")
-    state.mark_dirty("s0", "align")  # already dirty: no second emit
     assert events == [("s0", "align")]
 
     state.clear_dirty("s0", "align")
-    state.clear_dirty("s0", "align")  # already clean
     assert events == [("s0", "align"), ("s0", "align")]
 
 

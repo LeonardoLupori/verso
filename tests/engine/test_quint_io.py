@@ -20,7 +20,6 @@ from verso.engine.io import image_io
 from verso.engine.io.quint_import import match_originals_by_similarity, match_registration_images
 from verso.engine.io.quint_io import (
     _control_points_to_markers,
-    _markers_to_control_points,
     _to_quicknii_convention,
     document_atlas,
     export_image_filename,
@@ -98,12 +97,6 @@ def _write(tmp_path: Path, name: str, content: dict | str) -> Path:
 # ---------------------------------------------------------------------------
 # Marker ↔ ControlPoint conversion
 # ---------------------------------------------------------------------------
-
-
-def test_markers_to_control_points_pixel_array():
-    """Native VisuAlign format: pixel coordinates, taken as they are."""
-    cps = _markers_to_control_points([[500.0, 200.0, 600.0, 180.0]])
-    assert cps == [ControlPoint(src_x=500.0, src_y=200.0, dst_x=600.0, dst_y=180.0)]
 
 
 def test_control_points_to_markers():
@@ -483,28 +476,9 @@ def test_visualign_load_then_save_keeps_planes_markers_and_header(tmp_path: Path
         assert written[key] == VISUALIGN_JSON[key], key
     for got, source in zip(written["slices"], VISUALIGN_JSON["slices"], strict=True):
         assert got["nr"] == source["nr"]
+        assert (got["width"], got["height"]) == (source["width"], source["height"])
         assert got["anchoring"] == source["anchoring"]
         assert got.get("markers") == source.get("markers")
-
-
-@pytest.mark.parametrize("writer", [save_quicknii, save_quicknii_xml])
-def test_quicknii_load_then_save_keeps_planes(tmp_path: Path, writer):
-    project = load_quicknii(_write(tmp_path, "qn.json", QUICKNII_JSON))
-    out = tmp_path / ("out.xml" if writer is save_quicknii_xml else "out.json")
-    writer(project, out)
-
-    written = read_quint_document(out)["slices"]
-    assert [s["nr"] for s in written] == [1, 2]
-    assert [s["anchoring"] for s in written] == [s["anchoring"] for s in QUICKNII_JSON["slices"]]
-
-
-def test_visualign_load_then_save_keeps_the_image_size(tmp_path: Path):
-    project = load_visualign(_write(tmp_path, "va.json", VISUALIGN_JSON))
-    out = tmp_path / "va_out.json"
-    save_visualign(project, out)
-
-    written = json.loads(out.read_text(encoding="utf-8"))["slices"]
-    assert [(s["width"], s["height"]) for s in written] == [(1000, 800), (1000, 800)]
 
 
 # ---------------------------------------------------------------------------
@@ -549,23 +523,66 @@ def test_save_visualign_refuses_an_atlas_visualign_lacks(tmp_path: Path, monkeyp
     assert not path.exists()
 
 
-def test_quicknii_export_convention_flips_ap_and_dv_axes():
-    anchoring = [10.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+@pytest.mark.parametrize(
+    ("atlas", "written", "cutlas", "resolution"),
+    [
+        # The AP and DV origins flip about N - 1 of the atlas's own (AP, DV, LR) shape;
+        # the AP and DV components of u and v negate. (528, 320, 456): 527 - 100, 319 - 40.
+        (
+            "allen_mouse_25um",
+            [10.0, 427.0, 279.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
+            "ABA_Mouse_CCFv3_2017_25um.cutlas",
+            [456, 528, 320],
+        ),
+        # (1320, 800, 1140): 1319 - 100, 799 - 40.
+        (
+            "allen_mouse_10um",
+            [10.0, 1219.0, 759.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
+            "ABA_Mouse_CCFv3_2017_10um.cutlas",
+            [1140, 1320, 800],
+        ),
+        # (264, 160, 228): 263 - 100, 159 - 40.
+        (
+            "allen_mouse_50um",
+            [10.0, 163.0, 119.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
+            "ABA_Mouse_CCFv3_2017_50um.cutlas",
+            [228, 264, 160],
+        ),
+    ],
+)
+def test_quicknii_export_convention_flips_ap_and_dv_axes(
+    tmp_path: Path, atlas, written, cutlas, resolution
+):
+    """Every writer converts with the project's atlas and names that atlas.
 
-    converted = _to_quicknii_convention(anchoring, atlas_shape=(528, 320, 456))
+    ``resolution`` is the ``target-resolution``: voxel counts as LR, AP, DV.
+    """
+    plane = [10.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    project = make_project(
+        make_section("s001", 1, original_path="a.tif", plane=plane), atlas=AtlasRef(name=atlas)
+    )
+    save_quicknii(project, tmp_path / "qn.json")
+    save_visualign(project, tmp_path / "va.json")
+    save_quicknii_xml(project, tmp_path / "qn.xml")
 
-    # Origin flips about N-1 (527 - 100 = 427, 319 - 40 = 279); vectors negate.
-    assert converted == [10.0, 427.0, 279.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0]
-    assert _to_quicknii_convention(converted, atlas_shape=(528, 320, 456)) == anchoring
-    # The shape is the atlas's own: 10 µm has AP 1320, DV 800.
-    assert _to_quicknii_convention(anchoring, atlas_shape=(1320, 800, 1140))[1:3] == [1219.0, 759.0]
+    quicknii = json.loads((tmp_path / "qn.json").read_text(encoding="utf-8"))
+    visualign = json.loads((tmp_path / "va.json").read_text(encoding="utf-8"))
+    xml = ET.fromstring((tmp_path / "qn.xml").read_text(encoding="utf-8"))
+    assert quicknii["target"] == xml.get("target") == atlas
+    assert visualign["target"] == cutlas
+    assert visualign["target-resolution"] == resolution
+    assert xml.get("target-resolution") == " ".join(map(str, resolution))
+    for document in (quicknii, visualign, read_quint_document(tmp_path / "qn.xml")):
+        assert document["slices"][0]["anchoring"] == written
+    # The conversion is its own inverse.
+    lr, ap, dv = resolution
+    assert _to_quicknii_convention(written, atlas_shape=(ap, dv, lr)) == plane
 
 
 def test_export_is_independent_of_slicing_direction(tmp_path: Path):
     """Issue #16 regression: a stored section's exported QuickNII/VisuAlign
     coordinates depend only on its stored anchoring, never on the project's
-    slicing axis. The LR component (0) is exported unflipped (the asymmetric ML
-    axis is preserved); only AP/DV flip.
+    slicing axis.
     """
     stored = [200.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]
 
@@ -581,9 +598,6 @@ def test_export_is_independent_of_slicing_direction(tmp_path: Path):
         save_fn(build("ML"), sag)
         save_fn(build("AP"), cor)
         assert sag.read_text(encoding="utf-8") == cor.read_text(encoding="utf-8")
-
-        exported = json.loads(sag.read_text(encoding="utf-8"))["slices"][0]["anchoring"]
-        assert exported == [200.0, 427.0, 279.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0]
 
 
 # --- QuickNII/VisuAlign PNGs (issue #74) ------------------------------------
@@ -685,13 +699,6 @@ def test_quint_export_writes_one_png_per_scene(monkeypatch, tmp_path: Path):
     matched, unmatched = match_registration_images(out / "quicknii.json", out)
     assert unmatched == []
     assert [matched[i].name for i in (0, 1)] == [Path(n).name for n in expected]
-
-
-def test_export_image_filename_keeps_dotted_names_apart():
-    names = [
-        export_image_filename(Section("a", 1, f"/raw/brain1.{s}.tif", "")) for s in ("s001", "s002")
-    ]
-    assert names == ["thumbnails/brain1.s001-thumb.png", "thumbnails/brain1.s002-thumb.png"]
 
 
 def test_ome_tiff_export_name_matches_its_original():

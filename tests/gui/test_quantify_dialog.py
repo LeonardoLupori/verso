@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from verso.engine.quantification import QuantifyOptions
 from verso.gui.dialogs.quantify_dialog import QuantifyDialog
 
 
@@ -14,21 +13,13 @@ def _dialog(qtbot, kind: str = "intensity", **kwargs) -> QuantifyDialog:
     return dlg
 
 
-def test_grouping_is_offered_by_default(qtbot):
-    dlg = _dialog(qtbot)
-    assert dlg._cb_mid.isEnabled() and dlg._cb_coarse.isEnabled()
-
-
-def test_grouping_is_disabled_with_the_reason(qtbot):
-    dlg = _dialog(qtbot, grouping_unsupported_reason="why")
+@pytest.mark.parametrize("reason", [None, "why"], ids=["offered", "unsupported"])
+def test_grouping_is_offered_unless_the_atlas_cannot_group(qtbot, reason):
+    dlg = _dialog(qtbot, grouping_unsupported_reason=reason)
     for cb in (dlg._cb_mid, dlg._cb_coarse):
-        assert not cb.isEnabled()
-        assert cb.toolTip() == "why"
-
-
-def test_untouched_dialog_gives_the_default_options(qtbot):
-    """Every channel ticked means "all", which the engine spells None."""
-    assert _dialog(qtbot).quant_options() == QuantifyOptions()
+        assert cb.isEnabled() is (reason is None)
+        if reason is not None:
+            assert cb.toolTip() == reason
 
 
 def test_deselecting_a_channel_narrows_the_channels(qtbot):
@@ -55,6 +46,7 @@ def test_output_boxes_reach_the_options(qtbot):
 
     options = dlg.quant_options()
 
+    assert options.channels is None  # every channel ticked means "all", spelled None
     assert options.aggregate == ("coarse",)
     assert options.per_slice is True
     assert options.split_hemispheres is True

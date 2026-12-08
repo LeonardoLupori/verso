@@ -20,9 +20,10 @@ from verso.engine.io.scene_readers import SceneInfo, is_container, reduce_to_hwc
 
 class TestReduceToHwc:
     def test_channels_first_cyx(self):
-        arr = np.arange(3 * 4 * 5).reshape(3, 4, 5)
+        arr = np.arange(3 * 4 * 5, dtype=np.uint16).reshape(3, 4, 5) * 300
         out = reduce_to_hwc(arr, "CYX")
         assert out.shape == (4, 5, 3)
+        assert out.dtype == np.uint16
         for c in range(3):
             assert np.array_equal(out[:, :, c], arr[c])
 
@@ -57,10 +58,6 @@ class TestReduceToHwc:
         assert out.shape == (5, 6, 1)
         assert np.array_equal(out[:, :, 0], arr)
 
-    def test_dtype_preserved(self):
-        arr = np.ones((2, 4, 5), np.uint16) * 300
-        assert reduce_to_hwc(arr, "CYX").dtype == np.uint16
-
     def test_axes_length_mismatch_raises(self):
         with pytest.raises(ValueError, match="does not match array ndim 2"):
             reduce_to_hwc(np.zeros((3, 4)), "CYX")
@@ -77,9 +74,9 @@ class TestRegistryAndDispatch:
         assert not is_container("y.lif")
         assert not is_container("z.tif")
 
-    def test_reader_for_unknown_extension_raises(self):
+    def test_a_file_that_is_no_container_is_refused(self):
         with pytest.raises(ValueError, match=r"'.tif' is not a supported container format"):
-            scene_readers._reader_for("foo.tif")
+            scene_readers.channel_names("foo.tif")
 
     def test_enumerate_scenes_wraps_errors(self, tmp_path):
         bogus = tmp_path / "broken.czi"

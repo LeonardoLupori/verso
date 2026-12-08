@@ -198,30 +198,6 @@ def test_load_quicknii_xml_alignment(tmp_path: Path):
     assert dlg._orientation_combo.currentData() == "coronal"  # inferred from anchoring
 
 
-def test_load_json_presets_slicing_orientation(tmp_path: Path):
-    """The orientation combo is preset from the anchoring geometry (here: sagittal)."""
-    data = {
-        "name": "s",
-        "target": "allen_mouse_25um",
-        "slices": [
-            {
-                "filename": "IMG_0001.png",
-                "nr": 1,
-                "width": 1000,
-                "height": 800,
-                "anchoring": [0.0, 100.0, 100.0, 0.0, 300.0, 0.0, 0.0, 0.0, 300.0],
-            },
-        ],
-    }
-    json_path = tmp_path / "sag.json"
-    json_path.write_text(json.dumps(data))
-
-    dlg = ImportQuintDialog()
-    dlg._load_json(json_path)
-
-    assert dlg._orientation_combo.currentData() == "sagittal"
-
-
 def test_unsupported_target_is_refused(tmp_path: Path, monkeypatch):
     warnings = []
     monkeypatch.setattr(

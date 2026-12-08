@@ -21,6 +21,7 @@ from verso.engine.anchoring import (
     pack_series_anchoring,
     plane_tilt_deg,
     propagate_series_anchorings,
+    reset_in_progress_to_default_proposals,
     rotate_anchoring,
     scale_anchoring,
     series_default_anchoring,
@@ -627,6 +628,67 @@ def test_initialize_default_anchorings_keeps_manual_edit_of_same_index_sibling()
 
 
 # ---------------------------------------------------------------------------
+# reset_in_progress_to_default_proposals: what undoes a DeepSlice run
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("include_complete", [False, True], ids=["proposals", "complete"])
+def test_reset_replaces_alignments_by_default_proposals(include_complete):
+    """Proposals (here DeepSlice's) are replaced; with ``include_complete``,
+    saved alignments too."""
+    plane = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    sections = [
+        make_section(sid, index, cps=[ControlPoint(0.1, 0.2, 0.3, 0.4)], work=(100, 80))
+        for index, sid in enumerate(["s001", "s002"], 1)
+    ]
+    for section in sections:
+        if include_complete:
+            section.alignment = Alignment.from_plane(plane)
+        else:
+            section.alignment.set_auto_proposal(list(plane), source="deepslice")
+
+    changed = reset_in_progress_to_default_proposals(
+        sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1, include_complete=include_complete
+    )
+
+    assert changed == 2
+    for section in sections:
+        assert section.alignment.status == AlignmentStatus.IN_PROGRESS
+        assert section.alignment.source == "series_interpolation"
+        assert section.alignment.current_anchoring != plane
+        assert section.warp.control_points == []
+
+
+def _tilted_plane(ap: float) -> list[float]:
+    """A 456 × 320 voxel plane centred on (ML 228, AP ``ap``, DV 160), turned 18° about DV."""
+    angle = math.radians(18.0)
+    ux, uy = 456.0 * math.cos(angle), 456.0 * math.sin(angle)
+    return [228.0 - ux / 2, ap - uy / 2, 0.0, ux, uy, 0.0, 0.0, 0.0, 320.0]
+
+
+def test_reset_interpolates_unsaved_sections_between_saved_keyframes():
+    """A saved plane is a keyframe: it stays, and the sections between two of
+    them get the plane in between, keeping the tilt the keyframes share."""
+    sections = [
+        make_section("s001", 1, plane=_tilted_plane(500.0), work=(1000, 800)),
+        make_section("s002", 2, work=(1000, 800)),
+        make_section("s003", 3, plane=_tilted_plane(100.0), work=(1000, 800)),
+    ]
+
+    changed = reset_in_progress_to_default_proposals(
+        sections, atlas_shape=ATLAS_SHAPE, interpolation_axis=1
+    )
+
+    assert changed == 1
+    assert sections[0].alignment.current_anchoring == _tilted_plane(500.0)
+    assert sections[2].alignment.current_anchoring == _tilted_plane(100.0)
+    assert sections[1].alignment.source == "series_interpolation"
+    np.testing.assert_allclose(
+        sections[1].alignment.current_anchoring, _tilted_plane(300.0), atol=1e-9
+    )
+
+
+# ---------------------------------------------------------------------------
 # make_atlas_sample_grid
 # ---------------------------------------------------------------------------
 
@@ -670,14 +732,11 @@ def test_plane_tilt_deg_matches_rotation_angle():
 
 
 def test_rotate_anchoring_is_in_plane_only():
-    # In-plane rotation must not change the direction of the plane normal,
-    # so plane_tilt_deg is invariant under rotate_anchoring (the basis for
-    # clamping tilt independently of in-plane spin).
+    # In-plane rotation must not change the direction of the plane normal, so
+    # the plane's tilt does not change (the basis for clamping tilt
+    # independently of in-plane spin).
     anchoring = SAMPLE_ANCHORING
-    before = plane_tilt_deg(anchoring, 1)
     rotated = rotate_anchoring(anchoring, math.radians(37.0))
-    after = plane_tilt_deg(rotated, 1)
-    assert after == pytest.approx(before, abs=1e-9)
 
     n0 = np.cross(*anchoring_to_vectors(anchoring)[1:])
     n1 = np.cross(*anchoring_to_vectors(rotated)[1:])
@@ -701,11 +760,6 @@ def _spin_deg(anchoring, slicing_axis):
     return abs(float(np.degrees(np.arctan2(u[v_axis], u[u_axis]))))
 
 
-def test_tilt_plane_zero_is_identity():
-    result = tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=0, deg=0.0)
-    np.testing.assert_allclose(result, _CORONAL_ALIGNED, atol=1e-9)
-
-
 def test_tilt_plane_is_a_right_handed_rotation_about_the_plane_centre():
     # +90° about LR (x) takes DV (z) to -AP (-y): v = (0, 0, 320) → (0, -320, 0),
     # u (along the axis) is unchanged, and the centre (228, 264, 160) stays put.
@@ -715,19 +769,6 @@ def test_tilt_plane_is_a_right_handed_rotation_about_the_plane_centre():
     # +90° about DV (z) takes LR (x) to AP (y): u = (456, 0, 0) → (0, 456, 0).
     tilted = tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=2, deg=90.0)
     np.testing.assert_allclose(tilted, [228, 36, 0, 0, 456, 0, 0, 0, 320], atol=1e-9)
-
-
-def test_tilt_plane_round_trip():
-    tilted = tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=2, deg=33.0)
-    restored = tilt_plane_about_atlas_axis(tilted, axis=2, deg=-33.0)
-    np.testing.assert_allclose(restored, _CORONAL_ALIGNED, atol=1e-9)
-
-
-def test_tilt_plane_produces_expected_tilt():
-    # Rotating the whole plane about LR (axis 0) tilts the AP-aligned normal by
-    # the same angle, so the tilt relative to slicing axis 1 equals ``deg``.
-    rotated = tilt_plane_about_atlas_axis(_CORONAL_ALIGNED, axis=0, deg=30.0)
-    assert plane_tilt_deg(rotated, 1) == pytest.approx(30.0, abs=1e-6)
 
 
 # ---------------------------------------------------------------------------

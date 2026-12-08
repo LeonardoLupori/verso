@@ -192,6 +192,23 @@ def test_a_workers_progress_drives_the_dialog(qtbot, run_job):
     assert dialog.isVisible()
 
 
+def test_progress_dialog_labels_a_step_of_unknown_length(qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    job = BackgroundJob(parent, FunctionWorker(lambda _progress, _should_cancel: None))
+    dialog = job._progress
+    assert dialog is not None
+
+    job._on_progress(0, 0, "Reading the atlas metadata…")
+    assert dialog.maximum() == 0  # busy bar
+    assert dialog.labelText() == "Reading the atlas metadata…"
+
+    job._on_progress(0, 1, "Generating thumbnails…\na.tif")  # one item, no message
+    assert dialog.maximum() == 1
+    assert dialog.labelText() == "Generating thumbnails…\na.tif"
+    job._teardown()
+
+
 def test_stop_waits_for_the_worker_to_return(qtbot, run_job):
     gate = threading.Event()
     worker = _ReportingWorker(gate)
@@ -214,13 +231,6 @@ def test_stop_waits_for_the_worker_to_return(qtbot, run_job):
 # ----------------------------------------------------------------------
 
 
-def test_a_running_job_blocks_the_window(run_job):
-    job, _calls = run_job(_Worker(threading.Event()))
-
-    assert job._progress.isVisible()
-    assert QApplication.activeModalWidget() is job._progress
-
-
 @pytest.mark.parametrize("dismiss", ["escape", "close button"])
 def test_a_running_jobs_dialog_cannot_be_dismissed(qtbot, run_job, dismiss):
     gate = threading.Event()
@@ -239,8 +249,11 @@ def test_a_running_jobs_dialog_cannot_be_dismissed(qtbot, run_job, dismiss):
     assert QApplication.activeModalWidget() is None
 
 
-def test_quitting_is_refused_while_a_job_runs(run_job):
-    job, _calls = run_job(_Worker(threading.Event()))
+@pytest.mark.parametrize("cancellable", [False, True])
+def test_quitting_is_refused_while_a_job_runs(run_job, cancellable):
+    """A cancellable job is asked to stop as well."""
+    worker = _StoppableWorker(threading.Event())
+    job, _calls = run_job(worker, cancellable=cancellable)
     window = job._progress.parentWidget()
     window.show()
 
@@ -248,6 +261,7 @@ def test_quitting_is_refused_while_a_job_runs(run_job):
 
     assert window.isVisible()
     assert job._progress.isVisible()
+    assert worker.should_cancel() is cancellable
 
 
 def test_a_silent_job_shows_no_dialog(qtbot, run_job):
@@ -313,18 +327,6 @@ def test_progress_after_cancel_keeps_saying_stopping(run_job):
     job._on_progress(1, 3, "b.tif")
 
     assert job._progress.labelText() == "Stopping…"
-
-
-def test_quitting_asks_a_cancellable_job_to_stop(run_job):
-    worker = _StoppableWorker(threading.Event())
-    job, _calls = run_job(worker, cancellable=True)
-    window = job._progress.parentWidget()
-    window.show()
-
-    QApplication.closeAllWindows()
-
-    assert worker.should_cancel()
-    assert window.isVisible() and job._progress.isVisible()
 
 
 def test_return_does_not_cancel(run_job):

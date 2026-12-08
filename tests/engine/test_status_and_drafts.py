@@ -11,7 +11,6 @@ from verso.engine.drafts import (
     commit_prep_draft,
     commit_warp,
     reset_alignment,
-    slice_mask_path_for,
 )
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.status import section_step_color, section_step_status
@@ -135,12 +134,14 @@ def test_commit_warp_empty_resets_to_not_started():
 def test_commit_warp_requires_usable_plane():
     section = make_section(cps=[_cp()])
     assert commit_warp(section) is False
-    assert section.warp.status != AlignmentStatus.COMPLETE
+    assert section.warp.status == AlignmentStatus.NOT_STARTED
+    assert section.alignment.stored_anchoring is None
 
     # A status flag is not a plane: only a saved, valid one counts.
     section.alignment.status = AlignmentStatus.COMPLETE
     assert commit_warp(section) is False
-    assert section.warp.status != AlignmentStatus.COMPLETE
+    assert section.warp.status == AlignmentStatus.NOT_STARTED
+    assert section.alignment.stored_anchoring is None
 
     section = make_section(plane=_PLANE, cps=[_cp()])
     assert commit_warp(section) is True
@@ -177,16 +178,6 @@ def test_reset_alignment_resets_everything():
 # ---------------------------------------------------------------------------
 # commit_prep_draft
 # ---------------------------------------------------------------------------
-
-
-def test_slice_mask_path_names_each_scene(tmp_path):
-    thumbs = tmp_path / "thumbnails"
-    plain = make_section(original_path="/data/img.tif", thumbnail_path=str(thumbs / "a.tif"))
-    scene1 = make_section(
-        original_path="/data/slide07.czi", thumbnail_path=str(thumbs / "b.tif"), scene_index=1
-    )
-    assert slice_mask_path_for(plain) == tmp_path / "masks" / "img-slice-mask.png"
-    assert slice_mask_path_for(scene1) == tmp_path / "masks" / "slide07-scene01-slice-mask.png"
 
 
 def test_commit_prep_draft_writes_the_mask_and_leaves_the_alignment(tmp_path):

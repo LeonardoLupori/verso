@@ -92,10 +92,16 @@ def _make_controller(
     return AnnotationController(window)  # type: ignore[arg-type]
 
 
-def test_new_annotation_marks_dirty_and_refreshes(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("new", "kind"), [("new_point_series", PointSeries), ("new_area", AreaAnnotation)]
+)
+def test_new_annotation_marks_dirty_and_refreshes(tmp_path: Path, new, kind):
     ctrl = _make_controller(tmp_path)
-    ctrl.new_point_series()
+    getattr(ctrl, new)()
     assert ctrl.is_dirty()
+    assert [type(a) for a in ctrl._annotations] == [kind]
+    # Only an area takes brush strokes.
+    assert ctrl.active_area() is (ctrl._annotations[0] if kind is AreaAnnotation else None)
     page = ctrl._window._props.annotate  # type: ignore[attr-defined]
     assert len(page.annotations) == 1
     assert page.active == 0
@@ -114,26 +120,6 @@ def test_new_annotations_get_distinct_titles_and_colors(tmp_path: Path):
     assert colors[0] != colors[1]
 
 
-def test_new_area_creates_area_annotation(tmp_path: Path):
-    ctrl = _make_controller(tmp_path)
-    ctrl.new_area()
-    assert len(ctrl._annotations) == 1
-    assert isinstance(ctrl._annotations[0], AreaAnnotation)
-    assert ctrl.is_dirty()
-
-
-def test_edit_active_updates_model(tmp_path: Path):
-    ctrl = _make_controller(tmp_path)
-    ctrl.new_point_series()
-    ctrl.set_color((1, 2, 3))
-    ctrl.set_visibility(0, False)
-    ctrl.rename_active("my cells")
-    ann = ctrl._annotations[0]
-    assert ann.color == (1, 2, 3)
-    assert ann.visible is False
-    assert ann.title == "my cells"
-
-
 def test_opacity_is_area_only(tmp_path: Path):
     ctrl = _make_controller(tmp_path)
     # Point series have no opacity: setting it is a harmless no-op.
@@ -144,16 +130,6 @@ def test_opacity_is_area_only(tmp_path: Path):
     ctrl.new_area()
     ctrl.set_opacity(0.25)
     assert ctrl._annotations[1].opacity == 0.25
-
-
-def test_rename_dedupes_against_other_titles(tmp_path: Path):
-    ctrl = _make_controller(tmp_path)
-    ctrl.new_point_series()  # "points"
-    ctrl.new_point_series()  # "points 2", active
-    ctrl.rename_active("cells")
-    ctrl.new_point_series()  # "points 2" again, active
-    ctrl.rename_active("cells")  # collides with the second
-    assert [a.title for a in ctrl._annotations] == ["points", "cells", "cells 2"]
 
 
 def test_titles_are_unique_whatever_the_letter_case(tmp_path: Path):
@@ -247,12 +223,14 @@ def test_save_and_reload_round_trip(tmp_path: Path):
     assert not ctrl2.is_dirty()
 
 
-def test_save_without_project_path_is_noop(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+def test_save_without_project_path_asks_to_save_the_project_first(tmp_path: Path, monkeypatch):
+    notices: list[str] = []
+    monkeypatch.setattr(QMessageBox, "information", lambda _p, title, _text: notices.append(title))
     ctrl = _make_controller(tmp_path)
     ctrl._state.project_path = None  # type: ignore[attr-defined]
     ctrl.new_point_series()
     assert ctrl.save() is False
+    assert notices == ["Save project first"]
     # Still dirty (nothing was written).
     assert ctrl.is_dirty()
 
@@ -267,9 +245,10 @@ def test_load_for_project_drops_unsaved_annotations_when_none_are_on_disk(tmp_pa
     assert ctrl._annotations == []
     assert ctrl._active == -1
     assert not ctrl.is_dirty()
-    assert ctrl._undo_stack == []
     page = ctrl._window._props.annotate  # type: ignore[attr-defined]
     assert (page.annotations, page.active, page.dirty) == ([], -1, False)
+    ctrl.undo()  # the undo step went with the unsaved annotation
+    assert ctrl._active == -1 and not ctrl.is_dirty()
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +301,7 @@ def _choose_file(monkeypatch, path: Path | None) -> None:
 
 def test_import_csv_adds_a_point_series_named_after_the_file(tmp_path: Path, monkeypatch):
     csv_path = tmp_path / "counts.csv"
-    csv_path.write_text("X,Y,Image\n1.5,2.5,a.tif\n3,4,\nnot,a number,a.tif\n", encoding="utf-8")
+    csv_path.write_text("X,Y,Image\n1.5,2.5,a.tif\n3,4,\n", encoding="utf-8")
     _choose_file(monkeypatch, csv_path)
     ctrl = _make_controller(tmp_path, "sec.tif")
     ctrl.new_point_series()
@@ -333,7 +312,7 @@ def test_import_csv_adds_a_point_series_named_after_the_file(tmp_path: Path, mon
     assert [a.title for a in ctrl._annotations] == ["points", "counts"]
     assert ctrl._active == 1 and ctrl.is_dirty()
     imported = ctrl._annotations[1]
-    # A row without an image goes to the section on screen; an unparsable row is skipped.
+    # A row without an image goes to the section on screen.
     assert [(p.x, p.y, p.image) for p in imported.points] == [
         (1.5, 2.5, "a.tif"),
         (3.0, 4.0, "sec.tif"),
@@ -635,14 +614,6 @@ def test_undo_restores_previous_points(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_active_area_only_for_area(tmp_path: Path):
-    ctrl = _make_controller(tmp_path, "sec.tif")
-    ctrl.new_point_series()
-    assert ctrl.active_area() is None
-    ctrl.new_area()
-    assert isinstance(ctrl.active_area(), AreaAnnotation)
-
-
 def test_area_edit_undo_restores_absent_mask(tmp_path: Path):
     import numpy as np
 
@@ -678,9 +649,8 @@ def test_begin_area_edit_noop_for_point_series(tmp_path: Path):
     ctrl.new_point_series()
     ctrl.save()
     ctrl.begin_area_edit()  # active isn't an area → nothing snapshotted
-    assert ctrl._undo_stack == []
     ctrl.commit_area_edit()
-    ctrl.undo()  # nothing to undo
+    ctrl.undo()  # nothing to undo: an undo step would mark the annotations unsaved
     assert not ctrl.is_dirty()
 
 

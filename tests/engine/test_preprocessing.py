@@ -19,13 +19,17 @@ from verso.engine.preprocessing import (
 )
 
 
-def test_apply_flip_respects_horizontal_and_vertical_flags() -> None:
-    image = np.arange(12, dtype=np.uint8).reshape(3, 4)
-    preprocessing = Preprocessing(flip_horizontal=True, flip_vertical=True)
+@pytest.mark.parametrize(
+    ("flip_h", "flip_v"), [(False, False), (True, False), (False, True), (True, True)]
+)
+def test_apply_flip_respects_horizontal_and_vertical_flags(flip_h, flip_v) -> None:
+    image = np.arange(24, dtype=np.uint8).reshape(2, 4, 3)  # no symmetry along any axis
+    preprocessing = Preprocessing(flip_horizontal=flip_h, flip_vertical=flip_v)
 
     flipped = apply_flip(image, preprocessing)
 
-    np.testing.assert_array_equal(flipped, np.flipud(np.fliplr(image)))
+    expected = image[:: -1 if flip_v else 1, :: -1 if flip_h else 1]
+    np.testing.assert_array_equal(flipped, expected)
     assert flipped.flags.c_contiguous
 
 
@@ -148,14 +152,6 @@ def test_apply_brush_stroke_single_point_paints_disk() -> None:
     assert not mask[25, 25]  # original untouched
 
 
-def test_apply_brush_stroke_connects_sparse_points() -> None:
-    mask = np.zeros((20, 60), dtype=bool)
-    out = apply_brush_stroke(mask, np.array([[5, 10], [55, 10]]), radius=3, add=True)
-
-    # The midpoint between the two stamps must be filled (no gap).
-    assert out[10, 30]
-
-
 def test_apply_brush_stroke_paints_the_straight_line_between_points() -> None:
     mask = np.zeros((60, 60), dtype=bool)
     out = apply_brush_stroke(mask, np.array([[10, 5], [40, 50]]), radius=2, add=True)
@@ -178,38 +174,28 @@ def test_apply_brush_stroke_erases() -> None:
     assert out[0, 0]  # outside the brush untouched
 
 
-def test_detect_foreground_dark_tissue_on_bright_background() -> None:
-    rgb = np.full((80, 80, 3), 240, dtype=np.uint8)
-    rgb[20:60, 25:55] = 40
+@pytest.mark.parametrize(
+    ("shape", "background", "tissue"),
+    [((80, 80, 3), 240, 40), ((80, 80, 3), 10, 230), ((80, 80), 240, 40)],
+    ids=["dark_tissue_on_bright", "bright_tissue_on_dark", "grayscale"],
+)
+def test_detect_foreground_finds_the_tissue(shape, background, tissue) -> None:
+    image = np.full(shape, background, dtype=np.uint8)
+    image[20:60, 25:55] = tissue
 
-    mask = detect_foreground(rgb)
-
-    assert mask[40, 40]
-    assert not mask[5, 5]
-
-
-def test_detect_foreground_bright_tissue_on_dark_background() -> None:
-    rgb = np.full((80, 80, 3), 10, dtype=np.uint8)
-    rgb[20:60, 25:55] = 230
-
-    mask = detect_foreground(rgb)
+    mask = detect_foreground(image)
 
     assert mask[40, 40]
     assert not mask[5, 5]
-
-
-def test_channel_lut_shape_and_dtype() -> None:
-    spec = ChannelSpec(name="ch0", color=(255, 255, 255), scale=1.0, visible=True)
-    lut = channel_lut(spec)
-    assert lut.shape == (256, 4)
-    assert lut.dtype == np.uint8
-    assert (lut[:, 3] == 255).all()
 
 
 def test_channel_lut_identity_at_full_scale() -> None:
     # scale=1.0 + white tint → output luminance equals input intensity per channel.
     spec = ChannelSpec(name="ch0", color=(255, 255, 255), scale=1.0, visible=True)
     lut = channel_lut(spec)
+    assert lut.shape == (256, 4)
+    assert lut.dtype == np.uint8
+    assert (lut[:, 3] == 255).all()
     np.testing.assert_array_equal(lut[:, 0], np.arange(256, dtype=np.uint8))
     np.testing.assert_array_equal(lut[:, 1], np.arange(256, dtype=np.uint8))
     np.testing.assert_array_equal(lut[:, 2], np.arange(256, dtype=np.uint8))
@@ -244,61 +230,18 @@ def test_channel_lut_gamma_curves_midtones() -> None:
     assert dark[128, 0] == round(255.0 * (128.0 / 255.0) ** 2.0)
 
 
-def test_channel_lut_gamma_matches_composite_channels() -> None:
-    plane = np.arange(256, dtype=np.uint8).reshape(16, 16)
-    image = plane[..., np.newaxis]
-    spec = ChannelSpec(name="ch0", color=(0, 200, 100), scale=0.6, gamma=1.7)
-    expected = composite_channels(image, [spec])
-    via_lut = channel_lut(spec)[plane][..., :3]
-    np.testing.assert_array_equal(via_lut, expected)
-
-
-def test_channel_lut_matches_composite_channels_for_single_channel() -> None:
+@pytest.mark.parametrize("gamma", [1.0, 1.7])
+def test_channel_lut_matches_composite_channels_for_single_channel(gamma) -> None:
     # The LUT path must produce the same RGB image as composite_channels does
     # for a single-channel input — that is the property the GUI relies on.
     plane = np.arange(256, dtype=np.uint8).reshape(16, 16)
     image = plane[..., np.newaxis]
-    spec = ChannelSpec(name="ch0", color=(0, 200, 100), scale=0.6, visible=True)
+    spec = ChannelSpec(name="ch0", color=(0, 200, 100), scale=0.6, gamma=gamma)
 
     expected = composite_channels(image, [spec])
     lut = channel_lut(spec)
     via_lut = lut[plane][..., :3]
     np.testing.assert_array_equal(via_lut, expected)
-
-
-# ---------------------------------------------------------------------------
-# apply_flip — individual flags and 3-D images
-# ---------------------------------------------------------------------------
-
-
-def test_apply_flip_horizontal_only() -> None:
-    image = np.arange(12, dtype=np.uint8).reshape(3, 4)
-    preprocessing = Preprocessing(flip_horizontal=True, flip_vertical=False)
-    flipped = apply_flip(image, preprocessing)
-    np.testing.assert_array_equal(flipped, np.fliplr(image))
-    assert flipped.flags.c_contiguous
-
-
-def test_apply_flip_vertical_only() -> None:
-    image = np.arange(12, dtype=np.uint8).reshape(3, 4)
-    preprocessing = Preprocessing(flip_horizontal=False, flip_vertical=True)
-    flipped = apply_flip(image, preprocessing)
-    np.testing.assert_array_equal(flipped, np.flipud(image))
-
-
-def test_apply_flip_no_flags_returns_identical_array() -> None:
-    image = np.arange(12, dtype=np.uint8).reshape(3, 4)
-    preprocessing = Preprocessing(flip_horizontal=False, flip_vertical=False)
-    out = apply_flip(image, preprocessing)
-    np.testing.assert_array_equal(out, image)
-
-
-def test_apply_flip_3d_image() -> None:
-    image = np.arange(24, dtype=np.uint8).reshape(2, 4, 3)
-    preprocessing = Preprocessing(flip_horizontal=True, flip_vertical=True)
-    out = apply_flip(image, preprocessing)
-    np.testing.assert_array_equal(out, np.flipud(np.fliplr(image)))
-    assert out.flags.c_contiguous
 
 
 # ---------------------------------------------------------------------------
@@ -330,16 +273,8 @@ def test_composite_channels_invalid_ndim_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# detect_foreground — 2-D input and uniform-image fallback
+# detect_foreground — uniform-image fallback
 # ---------------------------------------------------------------------------
-
-
-def test_detect_foreground_2d_grayscale_input() -> None:
-    gray = np.full((80, 80), 240, dtype=np.uint8)
-    gray[20:60, 25:55] = 40
-    mask = detect_foreground(gray)
-    assert mask[40, 40]
-    assert not mask[5, 5]
 
 
 def test_detect_foreground_uniform_image_returns_all_ones() -> None:
@@ -432,13 +367,7 @@ def test_morph_mask_radius_below_1_is_raised_to_1() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mask_to_rgba_opacity_clamped_above_1() -> None:
-    mask = np.array([[True]])
-    rgba = mask_to_rgba(mask, negative=False, opacity=5.0)
-    assert rgba[0, 0, 3] == 255
-
-
-def test_mask_to_rgba_opacity_clamped_below_0() -> None:
-    mask = np.array([[True]])
-    rgba = mask_to_rgba(mask, negative=False, opacity=-1.0)
-    assert rgba[0, 0, 3] == 0
+@pytest.mark.parametrize(("opacity", "alpha"), [(5.0, 255), (-1.0, 0)])
+def test_mask_to_rgba_opacity_is_clamped_to_0_1(opacity, alpha) -> None:
+    rgba = mask_to_rgba(np.array([[True]]), negative=False, opacity=opacity)
+    assert rgba[0, 0, 3] == alpha

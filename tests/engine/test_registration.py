@@ -10,7 +10,12 @@ import numpy as np
 import pytest
 
 from fakes import fake_atlas, make_project, make_section
-from verso.engine.anchoring import anchoring_center, make_atlas_sample_grid, normalized_to_atlas
+from verso.engine.anchoring import (
+    anchoring_center,
+    make_atlas_sample_grid,
+    normalized_to_atlas,
+    tilt_plane_about_atlas_axis,
+)
 from verso.engine.atlas import AtlasVolume
 from verso.engine.model.alignment import Alignment, ControlPoint
 from verso.engine.model.project import AtlasRef, Project, Section
@@ -68,18 +73,6 @@ def _reg(sections: list[Section]) -> VersoRegistration:
 
 
 # --- round trip --------------------------------------------------------------
-
-
-def test_roundtrip_no_cps():
-    reg = _reg([_section("s1", 10.0)])
-    p = np.array([[30.0, 20.0], [70.0, 50.0]])
-    xyz = reg.coord_image_to_atlas("s1", p)
-    assert xyz.shape == (2, 3)
-    res = reg.coord_atlas_to_image(xyz)
-    assert list(res.section_id) == ["s1", "s1"]
-    np.testing.assert_allclose(res.distance, 0.0, atol=1e-6)
-    np.testing.assert_allclose(res.xy, p, atol=1e-6)
-    assert res.valid.all()
 
 
 @pytest.mark.parametrize(
@@ -193,6 +186,11 @@ def test_export_parity_with_build_canonical_remap():
         ControlPoint(src_x=30.0, src_y=20.0, dst_x=26.0, dst_y=24.0),
     ]
     sec = _section("s1", 10.0, cps=cps, work=(48, 32), full=(48, 32))
+    # Tilted off the canonical plane, and moved 4.5 voxels along LR so that the
+    # section does not cover the canonical plane's first columns.
+    tilted = list(tilt_plane_about_atlas_axis(_anchoring(10.0), axis=0, deg=20.0))
+    tilted[0] += 4.5
+    sec.alignment = Alignment.from_plane(tilted)
     reg = _reg([sec])
 
     map_x, map_y, out_w, out_h = build_canonical_remap(
@@ -207,6 +205,8 @@ def test_export_parity_with_build_canonical_remap():
     my = res.xy[:, 1].reshape(out_h, out_w)
 
     covered = map_x >= 0
+    assert 0.5 < covered.mean() < 1.0
+    np.testing.assert_array_equal(res.valid.reshape(out_h, out_w), covered)
     np.testing.assert_allclose(mx[covered], map_x[covered], atol=1e-4)
     np.testing.assert_allclose(my[covered], map_y[covered], atol=1e-4)
 

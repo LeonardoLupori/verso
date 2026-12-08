@@ -22,7 +22,7 @@ import tifffile
 from fakes import fake_atlas, make_section
 from verso.engine.atlas import AtlasVolume
 from verso.engine.cancel import Cancelled
-from verso.engine.export_rules import ExportRules, ExportStopped, Step
+from verso.engine.export_rules import ExportRules, ExportStopped
 from verso.engine.io import export_stack
 from verso.engine.io.export_stack import (
     ExportStackOptions,
@@ -30,7 +30,6 @@ from verso.engine.io.export_stack import (
     export_aligned_stack,
     export_section_aligned,
     finalize_aligned_pages,
-    stack_uses,
     write_aligned_stack,
 )
 from verso.engine.model.alignment import Alignment, ControlPoint
@@ -74,45 +73,19 @@ def _project(axis_index: int = 1) -> SimpleNamespace:
     return SimpleNamespace(working_scale=0.2, interpolation_axis_index=axis_index)
 
 
-# --- Canonical plane helpers -------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "axis,expected",
-    [(0, (_AP, _DV)), (1, (_LR, _DV)), (2, (_LR, _AP))],
-)
-def test_axis_plane_dims(axis, expected):
-    assert _fake_atlas().axis_plane_dims(axis) == expected
-
-
-def test_canonical_plane_anchoring_is_axis_aligned():
-    """The canonical plane holds the slicing axis constant and spans the rest."""
-    atlas = _fake_atlas()
-    anchoring = atlas.canonical_plane_anchoring(position=4.0, axis=1)  # AP
-    from verso.engine.anchoring import make_atlas_sample_grid
-
-    out_w, out_h = 10, 6
-    grid = make_atlas_sample_grid(anchoring, out_width=out_w, out_height=out_h)
-    # AP (component 1) is constant at the requested position across the plane.
-    np.testing.assert_allclose(grid[:, :, 1], 4.0)
-    # LR (0) and DV (2) sweep the atlas extent. With the i/N sampling convention
-    # the last pixel stops one step short of the full extent (s never reaches 1).
-    assert grid[:, :, 0].min() == 0.0
-    assert grid[:, :, 0].max() == pytest.approx(_LR * (out_w - 1) / out_w)
-    assert grid[:, :, 2].min() == 0.0
-    assert grid[:, :, 2].max() == pytest.approx(_DV * (out_h - 1) / out_h)
-
-
-def test_axis_plane_dims_rejects_bad_axis():
-    with pytest.raises(ValueError, match="axis must be 0, 1 or 2"):
-        _fake_atlas().axis_plane_dims(3)
-
-
 # --- build_canonical_remap ---------------------------------------------------
 
 
-@pytest.mark.parametrize(("axis", "plane_wh"), [(0, (_AP, _DV)), (1, (_LR, _DV)), (2, (_LR, _AP))])
-def test_build_canonical_remap_identity_ramps(axis, plane_wh):
+@pytest.mark.parametrize(
+    ("axis", "scale", "out_wh"),
+    [
+        (0, 1.0, (_AP, _DV)),
+        (1, 1.0, (_LR, _DV)),
+        (2, 1.0, (_LR, _AP)),
+        (1, 2.0, (_LR * 2, _DV * 2)),  # the scale multiplies the output size
+    ],
+)
+def test_build_canonical_remap_identity_ramps(axis, scale, out_wh):
     """With a canonical anchoring and no warp, the maps are plain linear ramps.
 
     map_x depends only on the column (recovering s·work_w); map_y only on the
@@ -123,9 +96,9 @@ def test_build_canonical_remap_identity_ramps(axis, plane_wh):
     work_w, work_h = 20, 12
 
     map_x, map_y, out_w, out_h = build_canonical_remap(
-        section, atlas, axis=axis, scale=1.0, work_w=work_w, work_h=work_h
+        section, atlas, axis=axis, scale=scale, work_w=work_w, work_h=work_h
     )
-    assert (out_w, out_h) == plane_wh
+    assert (out_w, out_h) == out_wh
 
     cols = np.arange(out_w) / out_w * work_w
     rows = np.arange(out_h) / out_h * work_h
@@ -172,13 +145,6 @@ def test_export_section_aligned_undoes_the_control_point_warp(monkeypatch):
     np.testing.assert_allclose(middle_row[[0, 2, 5, 8]], [3, 30, 70, 90], atol=1)
 
 
-def test_build_canonical_remap_scale_changes_output_size():
-    atlas = _fake_atlas()
-    section = _canonical_section(atlas, axis=1)
-    _, _, out_w, out_h = build_canonical_remap(section, atlas, 1, 2.0, 20, 12)
-    assert (out_w, out_h) == (_LR * 2, _DV * 2)
-
-
 def test_build_canonical_remap_marks_uncovered_pixels():
     """A section that only spans half the plane leaves the rest uncovered (-1)."""
     atlas = _fake_atlas()
@@ -207,57 +173,39 @@ def test_export_section_aligned_ignores_a_proposal(monkeypatch):
     assert export_section_aligned(section, _project(), atlas, scale=1.0) is None
 
 
-def test_export_section_aligned_none_without_working_copy(monkeypatch):
-    atlas = _fake_atlas()
-    section = _canonical_section(atlas)
-    monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: None)
-    assert export_section_aligned(section, _project(), atlas, scale=1.0) is None
+# 20 x 12 working images holding their own column / row index.
+_COLUMNS = np.tile(np.arange(20, dtype=np.uint8), (12, 1))[:, :, None]
+_ROWS = np.tile(np.arange(12, dtype=np.uint8)[:, None], (1, 20))[:, :, None]
 
 
-def _column_gradient() -> np.ndarray:
-    """A 20 x 12 working image holding its own column index."""
-    return np.tile(np.arange(20, dtype=np.uint8), (12, 1))[:, :, None]
-
-
-def test_export_section_aligned_preserves_orientation(monkeypatch):
-    """Output column j reads working column 2j: left stays left."""
-    atlas = _fake_atlas()
-    monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: _column_gradient())
-
-    page, valid = export_section_aligned(_canonical_section(atlas), _project(), atlas, scale=1.0)
-
-    assert valid.all()
-    np.testing.assert_array_equal(page[:, :, 0], np.tile(np.arange(0, 20, 2), (6, 1)))
-
-
-def test_export_section_aligned_applies_horizontal_flip(monkeypatch):
-    """flip_horizontal must mirror the sampled section (regression: flips were ignored).
+@pytest.mark.parametrize(
+    ("flip_h", "flip_v", "image", "expected"),
+    [
+        # Output column j reads working column 2j: left stays left.
+        (False, False, _COLUMNS, np.tile(np.arange(0, 20, 2), (6, 1))),
+        # Displayed column 2j is on-disk column 19 - 2j.
+        (True, False, _COLUMNS, np.tile(np.arange(19, 0, -2), (6, 1))),
+        # Displayed row 2i is on-disk row 11 - 2i.
+        (False, True, _ROWS, np.tile(np.arange(11, 0, -2)[:, None], (1, 10))),
+    ],
+    ids=["unflipped", "flip_h", "flip_v"],
+)
+def test_export_section_aligned_samples_the_displayed_image(
+    monkeypatch, flip_h, flip_v, image, expected
+):
+    """Flips must mirror the sampled section (regression: flips were ignored).
 
     Control points and masks live in the displayed (flipped) space, so the
-    resampler must flip the working image before sampling: displayed column
-    2j is on-disk column 19 - 2j.
+    resampler must flip the working image before sampling.
     """
     atlas = _fake_atlas()
-    monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: _column_gradient())
+    monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: image.copy())
+    section = _canonical_section(atlas, flip_h=flip_h, flip_v=flip_v)
 
-    page, _ = export_section_aligned(
-        _canonical_section(atlas, flip_h=True), _project(), atlas, scale=1.0
-    )
+    page, valid = export_section_aligned(section, _project(), atlas, scale=1.0)
 
-    np.testing.assert_array_equal(page[:, :, 0], np.tile(np.arange(19, 0, -2), (6, 1)))
-
-
-def test_export_section_aligned_applies_vertical_flip(monkeypatch):
-    """Displayed row 2i is on-disk row 11 - 2i."""
-    atlas = _fake_atlas()
-    rows = np.tile(np.arange(12, dtype=np.uint8)[:, None], (1, 20))[:, :, None]
-    monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: rows.copy())
-
-    page, _ = export_section_aligned(
-        _canonical_section(atlas, flip_v=True), _project(), atlas, scale=1.0
-    )
-
-    np.testing.assert_array_equal(page[:, :, 0], np.tile(np.arange(11, 0, -2)[:, None], (1, 10)))
+    assert valid.all()
+    np.testing.assert_array_equal(page[:, :, 0], expected)
 
 
 def _left_half_mask(tmp_path) -> str:
@@ -516,8 +464,3 @@ def test_a_cancelled_stack_export_writes_nothing(monkeypatch, tmp_path):
 
     assert seen == ["img.tif"]
     assert list(tmp_path.iterdir()) == []
-
-
-def test_stack_needs_the_mask_only_with_a_background_colour():
-    assert Step.MASK not in stack_uses(ExportStackOptions(background=None))
-    assert Step.MASK in stack_uses(ExportStackOptions(background="black"))

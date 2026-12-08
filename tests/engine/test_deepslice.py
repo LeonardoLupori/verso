@@ -6,7 +6,6 @@ runs the real child script in-process against a fake ``DeepSlice`` package.
 """
 
 import json
-import math
 import subprocess
 import sys
 import time
@@ -20,7 +19,7 @@ from PIL import Image
 
 from fakes import make_project, make_section, register_atlas
 from verso.engine import deepslice
-from verso.engine.anchoring import anchoring_center, reset_in_progress_to_default_proposals
+from verso.engine.anchoring import anchoring_center
 from verso.engine.cancel import Cancelled
 from verso.engine.deepslice import (
     DeepSliceError,
@@ -432,31 +431,26 @@ def test_apply_skips_a_prediction_for_a_section_no_longer_in_the_project():
 # ---------------------------------------------------------------------------
 
 
-def test_run_deepslice_can_reverse_temporary_section_numbers(tmp_path: Path, monkeypatch):
-    runs = _fake_deepslice(monkeypatch)
-
-    result = run_deepslice_suggestions(
-        _project(tmp_path, [1, 2]), DeepSliceOptions(reverse_section_order=True)
-    )
-
-    assert runs[0].names == ["001_s002.png", "002_s001.png"]
-    assert [(s.filename, s.section_id) for s in result.suggestions] == [
-        ("001_s002.png", "s001"),
-        ("002_s001.png", "s002"),
-    ]
-
-
-def test_run_deepslice_reverses_section_numbers_by_reflection_preserving_gaps(
-    tmp_path: Path, monkeypatch
+@pytest.mark.parametrize(
+    ("indices", "names"),
+    [
+        ([1, 2], ["001_s002.png", "002_s001.png"]),
+        ([10, 20, 40], ["010_s040.png", "020_s030.png", "040_s010.png"]),
+    ],
+)
+def test_run_deepslice_can_reverse_temporary_section_numbers(
+    tmp_path: Path, monkeypatch, indices, names
 ):
     """The number after ``_s`` is ``first + last − index``, so a gap stays a gap."""
     runs = _fake_deepslice(monkeypatch)
+    project = _project(tmp_path, indices)
 
-    run_deepslice_suggestions(
-        _project(tmp_path, [10, 20, 40]), DeepSliceOptions(reverse_section_order=True)
-    )
+    result = run_deepslice_suggestions(project, DeepSliceOptions(reverse_section_order=True))
 
-    assert runs[0].names == ["010_s040.png", "020_s030.png", "040_s010.png"]
+    assert runs[0].names == names
+    assert [(s.filename, s.section_id) for s in result.suggestions] == [
+        (name, section.id) for name, section in zip(names, project.sections, strict=True)
+    ]
 
 
 def test_run_deepslice_names_staged_files_by_the_user_serial(tmp_path: Path, monkeypatch):
@@ -629,77 +623,6 @@ def test_staged_png_is_in_the_displayed_frame(tmp_path: Path, monkeypatch, flip_
     _, arr = _staged(project, monkeypatch)
 
     assert [[arr[0, 0], arr[0, -1]], [arr[-1, 0], arr[-1, -1]]] == corners
-
-
-# ---------------------------------------------------------------------------
-# Back to the default proposals (``verso.engine.anchoring``): what undoes a
-# DeepSlice run. These are the tests of reset_in_progress_to_default_proposals.
-# ---------------------------------------------------------------------------
-
-
-def test_reset_replaces_deepslice_proposals_by_default_ones():
-    project = _bare_project([1, 2], cps=[ControlPoint(0.1, 0.2, 0.3, 0.4)])
-    for section in project.sections:
-        section.alignment.set_auto_proposal(_plane(1.0), source="deepslice")
-
-    changed = reset_in_progress_to_default_proposals(
-        project.sections, atlas_shape=(528, 320, 456), interpolation_axis=1
-    )
-
-    assert changed == 2
-    for section in project.sections:
-        assert section.alignment.status == AlignmentStatus.IN_PROGRESS
-        assert section.alignment.source == "series_interpolation"
-        assert section.alignment.current_anchoring != _plane(1.0)
-        assert section.warp.control_points == []
-
-
-def _tilted_plane(ap: float) -> list[float]:
-    """A 456 × 320 voxel plane centred on (ML 228, AP ``ap``, DV 160), turned 18° about DV."""
-    angle = math.radians(18.0)
-    ux, uy = 456.0 * math.cos(angle), 456.0 * math.sin(angle)
-    return [228.0 - ux / 2, ap - uy / 2, 0.0, ux, uy, 0.0, 0.0, 0.0, 320.0]
-
-
-def test_reset_interpolates_unsaved_sections_between_saved_keyframes():
-    """A saved plane is a keyframe: it stays, and the sections between two of
-    them get the plane in between, keeping the tilt the keyframes share."""
-    sections = [
-        make_section("s001", 1, plane=_tilted_plane(500.0), work=(1000, 800)),
-        make_section("s002", 2, work=(1000, 800)),
-        make_section("s003", 3, plane=_tilted_plane(100.0), work=(1000, 800)),
-    ]
-
-    changed = reset_in_progress_to_default_proposals(
-        sections, atlas_shape=(528, 320, 456), interpolation_axis=1
-    )
-
-    assert changed == 1
-    assert sections[0].alignment.current_anchoring == _tilted_plane(500.0)
-    assert sections[2].alignment.current_anchoring == _tilted_plane(100.0)
-    assert sections[1].alignment.source == "series_interpolation"
-    np.testing.assert_allclose(
-        sections[1].alignment.current_anchoring, _tilted_plane(300.0), atol=1e-9
-    )
-
-
-def test_reset_to_default_can_clear_complete_alignments():
-    project = _bare_project([1, 2], plane=_plane(1.0), cps=[ControlPoint(0.1, 0.2, 0.3, 0.4)])
-    assert all(s.alignment.is_registered for s in project.sections)
-
-    changed = reset_in_progress_to_default_proposals(
-        project.sections,
-        atlas_shape=(528, 320, 456),
-        interpolation_axis=1,
-        include_complete=True,
-    )
-
-    assert changed == 2
-    for section in project.sections:
-        assert section.alignment.status == AlignmentStatus.IN_PROGRESS
-        assert section.alignment.source == "series_interpolation"
-        assert section.alignment.current_anchoring != _plane(1.0)
-        assert section.warp.control_points == []
 
 
 # ---------------------------------------------------------------------------

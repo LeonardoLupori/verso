@@ -28,7 +28,6 @@ from verso.engine.io.image_io import (
     resize_to_max_side,
     to_multichannel,
 )
-from verso.engine.model.project import thumbnail_filename
 
 
 def _write_tiff(path: Path, height: int, width: int) -> Path:
@@ -124,24 +123,6 @@ def test_guess_slice_indices_empty():
 
 
 # ---------------------------------------------------------------------------
-# thumbnail_filename
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("path", "scene", "expected"),
-    [
-        ("MOUSE_0042_CODEs.tif", 0, "MOUSE_0042_CODEs-thumb.ome.tif"),
-        ("X.ome.tif", 0, "X.ome-thumb.ome.tif"),  # only one suffix is stripped
-        ("stack.czi", 0, "stack-thumb.ome.tif"),  # scene 0 keeps the plain name
-        ("stack.czi", 3, "stack-scene03-thumb.ome.tif"),
-    ],
-)
-def test_thumbnail_filename(path, scene, expected):
-    assert thumbnail_filename(path, scene) == expected
-
-
-# ---------------------------------------------------------------------------
 # enumerate_scenes / image_dimensions / probe_channels (single-image formats)
 # ---------------------------------------------------------------------------
 
@@ -182,13 +163,16 @@ def test_probe_channels_reads_ome_names(tmp_path: Path):
 
 
 def test_probe_channels_falls_back_to_generic_names(tmp_path: Path):
+    """No OME names: the count comes from the axes (channels first, or RGB samples)."""
     gray = _write_tiff(tmp_path / "plain.tif", 20, 30)
+    stack = _two_channel_tiff(tmp_path / "stack.tif")
     rgb = tmp_path / "rgb.tif"
     tifffile.imwrite(str(rgb), np.zeros((20, 30, 3), dtype=np.uint8))
     rgba_png = tmp_path / "a.png"
     Image.new("RGBA", (30, 20)).save(rgba_png)
 
     assert probe_channels(gray) == ["Ch 0"]
+    assert probe_channels(stack) == ["Ch 0", "Ch 1"]
     assert probe_channels(rgb) == ["Ch 0", "Ch 1", "Ch 2"]
     assert probe_channels(rgba_png) == ["Ch 0", "Ch 1", "Ch 2"]  # alpha is dropped on load
 
@@ -421,37 +405,33 @@ def test_working_copy_reuses_the_cached_file(tmp_path: Path):
     assert section.thumbnail_path == str(thumbs / "brain-thumb.ome.tif")
 
 
-def test_working_copy_from_cache_equals_the_generated_one(tmp_path: Path):
-    noise = np.random.default_rng(0).integers(0, 4000, size=(200, 300)).astype(np.uint16)
-    original = tmp_path / "noise.tif"
-    tifffile.imwrite(str(original), noise)
-    section = make_section(
-        original_path=str(original), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
-    )
-
-    generated = ensure_working_copy(section, 0.5)
-    from_cache = ensure_working_copy(section, 0.5)
-
-    np.testing.assert_array_equal(from_cache, generated)
-
-
-@pytest.mark.parametrize("shape", [(9, 60, 80), (3, 6, 8)], ids=["nine-channels", "tiny"])
-def test_working_copy_from_cache_keeps_its_layout(tmp_path: Path, shape):
+@pytest.mark.parametrize(
+    ("shape", "dtype", "metadata", "scale"),
+    [
+        ((200, 300), np.uint16, {}, 0.5),
+        ((9, 60, 80), np.uint8, {"axes": "CYX"}, 1.0),
+        ((3, 6, 8), np.uint8, {"axes": "CYX"}, 1.0),
+    ],
+    ids=["gray", "nine-channels", "tiny"],
+)
+def test_working_copy_from_cache_equals_the_generated_one(
+    tmp_path: Path, shape, dtype, metadata, scale
+):
     """The cached layout is read from the file, not guessed again from the shape.
 
-    How the original's own layout is guessed is another matter: these two shapes
-    are outside what that guess handles, which is what made the cached copy come
-    back different from the generated one.
+    How the original's own layout is guessed is another matter: the two channel
+    stacks are outside what that guess handles, which is what made the cached
+    copy come back different from the generated one.
     """
-    planes = np.random.default_rng(1).integers(0, 255, size=shape).astype(np.uint8)
+    planes = np.random.default_rng(1).integers(0, np.iinfo(dtype).max, size=shape, dtype=dtype)
     original = tmp_path / "planes.tif"
-    tifffile.imwrite(str(original), planes, photometric="minisblack", metadata={"axes": "CYX"})
+    tifffile.imwrite(str(original), planes, photometric="minisblack", metadata=metadata)
     section = make_section(
         original_path=str(original), thumbnail_path=str(tmp_path / "thumbnails" / "x.ome.tif")
     )
 
-    generated = ensure_working_copy(section, 1.0)
-    from_cache = ensure_working_copy(section, 1.0)
+    generated = ensure_working_copy(section, scale)
+    from_cache = ensure_working_copy(section, scale)
 
     np.testing.assert_array_equal(from_cache, generated)
 
@@ -525,13 +505,3 @@ def test_probe_channels_of_an_unreadable_file_is_one_channel(tmp_path: Path):
     for name in ("broken.tif", "broken.png"):
         (tmp_path / name).write_text("not an image")
         assert probe_channels(tmp_path / name) == ["Ch 0"]
-
-
-def test_probe_channels_counts_the_channels_of_a_plain_tiff(tmp_path: Path):
-    """No OME names: the count comes from the axes (channels first, or RGB samples)."""
-    stack = _two_channel_tiff(tmp_path / "stack.tif")
-    rgb = tmp_path / "rgb.tif"
-    tifffile.imwrite(str(rgb), np.zeros((10, 20, 3), np.uint8), photometric="rgb")
-
-    assert len(probe_channels(stack)) == 2
-    assert probe_channels(rgb) == ["Ch 0", "Ch 1", "Ch 2"]

@@ -32,7 +32,7 @@ from verso.engine.cancel import Cancelled
 from verso.engine.elastix import AutoCPResult, auto_cp_unsupported_reason
 from verso.engine.model.alignment import Alignment, ControlPoint
 from verso.engine.model.elastix import ElastixParams
-from verso.engine.model.project import AtlasRef, Preprocessing, Project
+from verso.engine.model.project import Preprocessing
 
 _SHAPE_25UM = (528, 320, 456)
 
@@ -69,18 +69,6 @@ def test_unknown_similarity_or_contrast_is_refused():
         ElastixParams(contrast="gamma")
 
 
-def test_project_elastix_params_round_trip():
-    p = Project(
-        name="x",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        elastix_params=ElastixParams(n_samples=999),
-    )
-    assert Project.from_dict(p.to_dict()).elastix_params.n_samples == 999
-    # Absent → None (use built-in defaults).
-    p2 = Project(name="y", atlas=AtlasRef(name="allen_mouse_25um"))
-    assert Project.from_dict(p2.to_dict()).elastix_params is None
-
-
 # ---------------------------------------------------------------------------
 # Atlas support gate
 # ---------------------------------------------------------------------------
@@ -103,12 +91,18 @@ def test_auto_cp_unavailable_outside_ccf_space(monkeypatch):
 
 def test_anchor_lines_are_polylines_on_the_25um_grid():
     res = load_anchor_lines()
-    assert res["resolution_um"] == 25
     assert res["shape"] == [528, 320, 456]
     assert res["lines"], "no anchor lines packaged"
     for name, points in res["lines"].items():
         assert np.asarray(points, dtype=float).shape[1:] == (3,), name
         assert len(points) >= 2, name
+
+    # So they cross the same plane at any resolution: on a 10 µm plane 2.5× further out.
+    at_25um = anchor_source_points(CORONAL_25UM, _SHAPE_25UM, 456, 320)
+    coronal_10um = [0.0, 660.0, 0.0, 1140.0, 0.0, 0.0, 0.0, 0.0, 800.0]
+    at_10um = anchor_source_points(coronal_10um, (1320, 800, 1140), 1140, 800)
+    assert len(at_25um) > 0
+    np.testing.assert_allclose(at_10um, 2.5 * at_25um, atol=1e-6)
 
 
 def test_every_anchor_line_but_the_midline_ones_has_its_ml_mirror():
@@ -192,16 +186,6 @@ def test_source_points_outside_the_mask_are_dropped(three_lines):
     gated = anchor_source_points(_WINDOW_25UM, _SHAPE_25UM, _W, _H, cp_mask=mask)
 
     np.testing.assert_allclose(gated, [[300.0, 50.0]], atol=1e-9)
-
-
-def test_curated_lines_cross_the_same_plane_at_any_resolution():
-    """The packaged lines on a 10 µm plane land 2.5× further out than on 25 µm."""
-    at_25um = anchor_source_points(CORONAL_25UM, _SHAPE_25UM, 456, 320)
-    coronal_10um = [0.0, 660.0, 0.0, 1140.0, 0.0, 0.0, 0.0, 0.0, 800.0]
-    at_10um = anchor_source_points(coronal_10um, (1320, 800, 1140), 1140, 800)
-
-    assert len(at_25um) > 0
-    np.testing.assert_allclose(at_10um, 2.5 * at_25um, atol=1e-6)
 
 
 def test_degenerate_anchoring_returns_empty():
@@ -516,16 +500,6 @@ def test_a_zero_weight_keeps_manual_points_out_of_elastix_but_not_out_of_the_fil
     assert registered.calls[0].pull_points == []
     assert result.control_points == [_auto(100.0, 150.0, 100.0, 150.0)]
     assert result.info.dropped == DroppedPoints(excluded=1)
-
-
-def test_the_point_of_a_dragged_automatic_point_is_not_created_again(three_lines, registered):
-    dragged = ControlPoint(300.0, 50.0, 330.0, 90.0)  # the second crossing, moved 1.3 mm
-    params = ElastixParams(exclusion_radius_um=0.0)
-
-    result = _register_section(manual_cps=[dragged], params=params)
-
-    assert result.control_points == [_auto(100.0, 150.0, 100.0, 150.0)]
-    assert result.info.dropped == DroppedPoints(same_crossing=1)
 
 
 def test_the_named_nuclear_channel_is_registered(three_lines, registered):

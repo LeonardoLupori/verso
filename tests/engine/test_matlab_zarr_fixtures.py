@@ -105,19 +105,19 @@ def _manifest() -> list[dict]:
     ]
 
 
+def _create_array(store, data: np.ndarray, chunks: tuple[int, ...], kwargs: dict) -> zarr.Array:
+    """The empty Zarr v3 array a case is written into."""
+    return zarr.create_array(
+        store=store, shape=data.shape, dtype=data.dtype, chunks=chunks, zarr_format=3, **kwargs
+    )
+
+
 def _write_fixtures() -> None:
     if FIXTURE_DIR.exists():
         shutil.rmtree(FIXTURE_DIR)
     FIXTURE_DIR.mkdir(parents=True)
     for name, (data, chunks, kwargs, _absent) in CASES.items():
-        arr = zarr.create_array(
-            store=str(FIXTURE_DIR / name),
-            shape=data.shape,
-            dtype=data.dtype,
-            chunks=chunks,
-            zarr_format=3,
-            **kwargs,
-        )
+        arr = _create_array(str(FIXTURE_DIR / name), data, chunks, kwargs)
         arr[...] = data
     MANIFEST.write_text(json.dumps(_manifest(), indent=1) + "\n", encoding="utf-8")
 
@@ -129,8 +129,13 @@ def test_zarr_fixtures_read_back_as_expected():
     assert json.loads(MANIFEST.read_text(encoding="utf-8")) == _manifest(), (
         "Zarr fixture manifest is stale; regenerate with UPDATE_PARITY_FIXTURES=1"
     )
-    for name, (data, _chunks, _kwargs, absent) in CASES.items():
+    for name, (data, chunks, kwargs, absent) in CASES.items():
         arr = zarr.open_array(str(FIXTURE_DIR / name), mode="r")
+        # The store is laid out as CASES says: chunk grid, codecs, key encoding.
+        expected = _create_array(zarr.storage.MemoryStore(), data, chunks, kwargs)
+        assert arr.metadata.to_dict() == expected.metadata.to_dict(), (
+            f"{name}: fixture is stale; regenerate with UPDATE_PARITY_FIXTURES=1"
+        )
         assert arr.dtype == data.dtype, name
         np.testing.assert_array_equal(arr[...], data, err_msg=name)
         for key in absent:

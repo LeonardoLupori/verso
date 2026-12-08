@@ -292,7 +292,11 @@ def test_import_settings_copies_the_styling_into_the_open_project(
     open_project, monkeypatch, tmp_path
 ):
     source = make_project(
-        name="source", channels=[ChannelSpec("other", color=(1, 2, 3))], cp_size=17
+        name="source",
+        channels=[ChannelSpec("other", color=(1, 2, 3))],
+        cp_size=17,
+        cp_shape="Square",
+        cp_color="#00ff00",
     )
     source.save(tmp_path / "source.json")
     project = make_project(channels=[ChannelSpec("c0")])
@@ -306,3 +310,9 @@ def test_import_settings_copies_the_styling_into_the_open_project(
     assert project.cp_size == 17
     saved = Project.load(path)
     assert saved.channels[0].color == (1, 2, 3) and saved.cp_size == 17
+    # The Warp view and its control-point panel show the imported style at once.
+    warp = main_window._warp
+    assert (warp._cp_size, warp._cp_shape, warp._cp_color) == (17, "Square", "#00ff00")
+    panel = main_window._props.warp.cp
+    assert (panel._size_spin.value(), panel._shape_combo.currentText()) == (17, "Square")
+    assert panel._color_rgb == (0, 255, 0)

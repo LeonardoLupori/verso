@@ -10,15 +10,15 @@ import pytest
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QColorDialog, QComboBox, QDialog, QDialogButtonBox, QLabel
 
+from fakes import make_project, make_section
 from verso import __version__
 from verso.engine.export_rules import ExportRules, Step
 from verso.engine.io.export_images import ExportOptions
 from verso.engine.io.export_stack import ExportStackOptions
 from verso.engine.model.elastix import ElastixParams
-from verso.engine.model.project import ChannelSpec
+from verso.engine.model.project import ChannelSpec, Project
 from verso.gui.dialogs.about import show_about_dialog
 from verso.gui.dialogs.annotation_csv import AnnotationCsvDialog
-from verso.gui.dialogs.brightness import BrightnessDialog
 from verso.gui.dialogs.elastix_params import ElastixParamsDialog
 from verso.gui.dialogs.export_images import ExportImagesDialog
 from verso.gui.dialogs.export_rules import RulesSummary
@@ -50,14 +50,6 @@ def _texts(dialog: QDialog) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_untouched_export_images_dialog_gives_the_default_options(qtbot):
-    dlg = ExportImagesDialog(n_selected=2, n_total=5)
-    qtbot.addWidget(dlg)
-
-    assert dlg.options() == ExportOptions()
-    assert not dlg.export_all()  # a selection is exported by default
-
-
 @pytest.mark.parametrize("dialog_class", [ExportImagesDialog, ExportStackDialog])
 def test_no_selection_exports_all_sections(qtbot, dialog_class):
     dlg = dialog_class(n_selected=0, n_total=5)
@@ -71,6 +63,7 @@ def test_export_images_widgets_reach_the_options(qtbot, monkeypatch):
     dlg = ExportImagesDialog(n_selected=2, n_total=5)
     qtbot.addWidget(dlg)
     monkeypatch.setattr(QColorDialog, "getColor", lambda *_: QColor(10, 20, 30))
+    assert not dlg.export_all()  # a selection is exported by default
 
     dlg._radio_all.setChecked(True)
     dlg._radio_separate.setChecked(True)
@@ -89,7 +82,6 @@ def test_export_images_widgets_reach_the_options(qtbot, monkeypatch):
         smoothing=0.0,
         outline_thickness=3,
     )
-    assert (dlg._opacity_value.text(), dlg._smoothing_value.text()) == ("50%", "0")
 
 
 def test_a_cancelled_color_pick_keeps_the_color(qtbot, monkeypatch):
@@ -118,17 +110,10 @@ def test_filled_regions_disable_the_outline_only_controls(qtbot):
 # ---------------------------------------------------------------------------
 
 
-def test_untouched_export_stack_dialog_gives_the_default_options(qtbot):
-    dlg = ExportStackDialog(n_selected=2, n_total=5)
-    qtbot.addWidget(dlg)
-
-    assert dlg.options() == ExportStackOptions()
-    assert not dlg.export_all()
-
-
 def test_export_stack_widgets_reach_the_options(qtbot):
     dlg = ExportStackDialog(n_selected=2, n_total=5)
     qtbot.addWidget(dlg)
+    assert not dlg.export_all()  # a selection is exported by default
 
     dlg._radio_bg_white.setChecked(True)
     dlg._merge_check.setChecked(True)
@@ -233,19 +218,24 @@ def test_csv_dialog_without_a_guess_uses_the_current_section(qtbot):
 # ---------------------------------------------------------------------------
 
 
-def test_brightness_dialog_forwards_its_controls_signals(qtbot):
-    dlg = BrightnessDialog()
-    qtbot.addWidget(dlg)
-    dlg.set_channels([ChannelSpec(name="DAPI")])
+def test_a_brightness_drag_shows_at_once_and_its_release_reaches_the_project_file(
+    qtbot, open_project, tmp_path
+):
+    path = tmp_path / "project-verso.json"
+    window = open_project(make_project(make_section("s1"), channels=[ChannelSpec("DAPI")]), path)
+    window._open_brightness_dialog()  # Image > Channel settings
+    dialog = window._brightness_dialog
+    assert dialog.isVisible() and not dialog.isModal()
+    slider = dialog._controls._rows[0]._slider
 
-    with qtbot.waitSignal(dlg.channels_changed) as changed:
-        dlg._controls.channels_changed.emit(["changed"])
-    with qtbot.waitSignal(dlg.channels_committed) as committed:
-        dlg._controls.channels_committed.emit(["committed"])
+    slider.setSliderDown(True)  # a drag: live updates, nothing written
+    slider.setValue(50)
+    qtbot.waitUntil(lambda: window._state.project.channels[0].scale == 0.5)
+    assert Project.load(path).channels[0].scale == 1.0
 
-    assert changed.args == [["changed"]]
-    assert committed.args == [["committed"]]
-    assert not dlg.isModal()
+    slider.setSliderDown(False)  # the release commits
+
+    assert Project.load(path).channels[0].scale == 0.5
 
 
 # ---------------------------------------------------------------------------

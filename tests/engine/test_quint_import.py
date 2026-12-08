@@ -256,20 +256,6 @@ def test_build_needs_an_image_for_every_slice(tmp_path: Path):
         build_quint_project(json_path, tmp_path / "proj", registration_paths=matched)
 
 
-def test_build_resolves_cutlas_target(tmp_path: Path):
-    """A real VisuAlign file names the atlas by its .cutlas bundle."""
-    json_path, matched = _matched(
-        tmp_path, _visualign_json(target="ABA_Mouse_CCFv3_2017_25um.cutlas")
-    )
-
-    project = build_quint_project(json_path, tmp_path / "proj", registration_paths=matched)
-
-    assert project.atlas.name == "allen_mouse_25um"
-    first = project.sections[0].alignment
-    assert first.status == AlignmentStatus.COMPLETE
-    assert first.registered_anchoring == _VERSO_PLANE  # converted from the file's convention
-
-
 def test_build_sets_and_overrides_interpolation_axis(tmp_path: Path):
     """The imported project carries a slicing axis: inferred by default, overridable."""
     json_path, matched = _matched(tmp_path, _visualign_json(plane=_SAGITTAL_FILE_PLANE))

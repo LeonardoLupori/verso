@@ -9,6 +9,7 @@ A flip is not a draft: flipping back restores nothing and Discard does not undo 
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtWidgets import QDialog, QWidget
 
 from fakes import SMALL_CORONAL, fake_atlas, make_project, make_section
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
@@ -122,42 +123,34 @@ def test_confirm_flip_skips_dialog_for_auto_interpolated_alignment(monkeypatch):
     assert shown == []
 
 
-def test_confirm_flip_shows_dialog_for_saved_alignment(monkeypatch):
-    project = _controller()
-    shown = _flip_dialog(monkeypatch)
+@pytest.mark.parametrize(
+    "unsaved_step",
+    [None, "align", "warp"],
+    ids=["saved alignment", "unsaved align edit", "unsaved warp edit"],
+)
+def test_the_flip_warning_is_asked_every_time(qtbot, monkeypatch, unsaved_step):
+    """It announces the loss of the user's work, saved or not, so it cannot be switched off."""
+    if unsaved_step is None:
+        section, state = _stored_anchoring_section(), _state()
+    else:  # no saved alignment yet, but the step has an in-progress unsaved edit
+        section = Section(id="s004", slice_index=4, original_path="s.png", thumbnail_path="s.png")
+        state = _state()
+        state.mark_dirty(section.id, unsaved_step)
+    window = QWidget()  # the warning's parent
+    qtbot.addWidget(window)
+    window._state = state
+    shown: list[str] = []
 
-    assert project.confirm_flip(_stored_anchoring_section()) is True
-    assert len(shown) == 1
+    def exec_(dialog) -> int:
+        shown.append(dialog.windowTitle())
+        return QDialog.DialogCode.Accepted.value
 
-
-@pytest.mark.parametrize("step", ["align", "warp"])
-def test_confirm_flip_shows_dialog_for_dirty_unsaved_alignment(monkeypatch, step):
-    """No saved alignment yet, but the step has an in-progress unsaved edit."""
-    section = Section(id="s004", slice_index=4, original_path="s.png", thumbnail_path="s.png")
-    state = _state()
-    state.mark_dirty(section.id, step)
-    project = _controller(state)
-    shown = _flip_dialog(monkeypatch)
+    monkeypatch.setattr(QDialog, "exec", exec_)
+    project = ProjectController(window)
 
     assert project.confirm_flip(section) is True
-    assert len(shown) == 1
-
-
-def test_confirm_flip_refuses_when_the_user_declines(monkeypatch):
-    project = _controller()
-    _flip_dialog(monkeypatch, confirmed=False)
-
-    assert project.confirm_flip(_stored_anchoring_section()) is False
-
-
-def test_the_flip_warning_is_asked_every_time(monkeypatch):
-    """It announces the loss of the user's work, so it cannot be switched off."""
-    project = _controller()
-    shown = _flip_dialog(monkeypatch)
-
-    assert project.confirm_flip(_stored_anchoring_section()) is True
-    assert project.confirm_flip(_stored_anchoring_section()) is True
-    assert len(shown) == 2
+    assert project.confirm_flip(section) is True
+    assert shown == ["Flip image", "Flip image"]
 
 
 # ---------------------------------------------------------------------------

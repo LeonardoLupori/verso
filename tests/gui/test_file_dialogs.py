@@ -66,18 +66,24 @@ def spy(monkeypatch):
 
 
 # ----------------------------------------------------------------------
-# start_dir
+# Cancelling
 # ----------------------------------------------------------------------
 
 
-def test_start_dir_falls_back_when_nothing_is_remembered():
-    assert file_dialogs.start_dir(DIR_PROJECT) == ""
-    assert file_dialogs.start_dir(DIR_PROJECT, fallback="/home/me") == "/home/me"
-
-
-def test_start_dir_prefers_the_remembered_folder(folder):
-    set_last_dir(folder, DIR_PROJECT)
-    assert file_dialogs.start_dir(DIR_PROJECT, fallback="/home/me") == str(folder.resolve())
+@pytest.mark.parametrize(
+    ("ask", "cancelled"),
+    [
+        (lambda: file_dialogs.open_file(None, "t", "*", kind=DIR_PROJECT), ""),
+        (lambda: file_dialogs.open_files(None, "t", "*", kind=DIR_PROJECT), []),
+        (lambda: file_dialogs.save_file(None, "t", "out.json", "*", kind=DIR_PROJECT), ""),
+        (lambda: file_dialogs.choose_dir(None, "t", kind=DIR_PROJECT), ""),
+    ],
+    ids=["open_file", "open_files", "save_file", "choose_dir"],
+)
+def test_cancelling_remembers_nothing(spy, ask, cancelled):
+    spy.set("")
+    assert ask() == cancelled
+    assert get_last_dir(DIR_PROJECT) is None
 
 
 # ----------------------------------------------------------------------
@@ -107,22 +113,10 @@ def test_open_file_with_remember_off_leaves_the_memory_alone(spy, folder, tmp_pa
     assert get_last_dir(DIR_PROJECT) == folder.resolve()
 
 
-def test_cancelling_remembers_nothing(spy):
-    spy.set("")
-    assert file_dialogs.open_file(None, "t", "*", kind=DIR_PROJECT) == ""
-    assert get_last_dir(DIR_PROJECT) is None
-
-
 def test_open_files_remembers_the_first_selection(spy, folder):
     spy.set(str(folder / "a.tif"))
     assert file_dialogs.open_files(None, "t", "*", kind=DIR_IMAGES) == [str(folder / "a.tif")]
     assert get_last_dir(DIR_IMAGES) == folder.resolve()
-
-
-def test_open_files_cancelled_remembers_nothing(spy):
-    spy.set("")
-    assert file_dialogs.open_files(None, "t", "*", kind=DIR_IMAGES) == []
-    assert get_last_dir(DIR_IMAGES) is None
 
 
 # ----------------------------------------------------------------------

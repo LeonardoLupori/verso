@@ -224,42 +224,28 @@ def test_batch_with_no_saved_alignment_explains_and_does_not_run(monkeypatch):
     assert messages.infos == ["No saved alignments"]
 
 
-def test_single_section_runs_on_the_current_section(monkeypatch):
-    saved = _section("s1", saved=True)
-    controller, _messages, runs = _controller(
-        monkeypatch, make_project(saved), current_section=saved
-    )
+@pytest.mark.parametrize("unsaved_mask", [True, False], ids=["unsaved mask", "saved mask"])
+def test_single_section_uses_unsaved_edits_without_asking_to_save(monkeypatch, unsaved_mask):
+    """The run gets the section itself (its live control points) and the unsaved mask.
 
-    controller.auto_generate_warp_cps()
-
-    assert len(runs) == 1 and runs[0][0] is saved
-
-
-def test_single_section_uses_unsaved_edits_without_asking_to_save(monkeypatch):
-    """The run gets the section itself (its live control points) and the unsaved mask."""
+    No mask is passed when the saved one is current.
+    """
     saved = _section("s1", saved=True)
     controller, messages, runs = _controller(
         monkeypatch, make_project(saved), current_section=saved
     )
-    unsaved_mask = np.ones((4, 6), dtype=bool)
-    controller._state.working = {("s1", "prep"): unsaved_mask}
+    mask = np.ones((4, 6), dtype=bool)
+    if unsaved_mask:
+        controller._state.working = {("s1", "prep"): mask}
 
     controller.auto_generate_warp_cps()
 
     assert len(runs) == 1 and runs[0][0] is saved
-    assert list(messages.masks[0]) == ["s1"] and messages.masks[0]["s1"] is unsaved_mask
+    if unsaved_mask:
+        assert list(messages.masks[0]) == ["s1"] and messages.masks[0]["s1"] is mask
+    else:
+        assert messages.masks == [None]
     assert messages.save_prompts == 0
-
-
-def test_single_section_passes_no_mask_when_the_saved_one_is_current(monkeypatch):
-    saved = _section("s1", saved=True)
-    controller, messages, _runs = _controller(
-        monkeypatch, make_project(saved), current_section=saved
-    )
-
-    controller.auto_generate_warp_cps()
-
-    assert messages.masks == [None]
 
 
 def test_single_section_refuses_unsaved_alignment_edits(monkeypatch):

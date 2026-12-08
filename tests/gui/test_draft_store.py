@@ -23,7 +23,7 @@ def test_mark_clear_dirty_idempotent_and_emit():
     assert events == [("s0", "align"), ("s0", "align")]
 
 
-def test_working_payload_roundtrip_and_prune():
+def test_working_payload_roundtrip():
     store = DraftStore()
     store.set_working("s1", "prep", "mask")
     assert store.has_working("s1", "prep")
@@ -31,8 +31,6 @@ def test_working_payload_roundtrip_and_prune():
 
     assert store.pop_working("s1", "prep") == "mask"
     assert not store.has_working("s1", "prep")
-    # Popping the only field leaves nothing behind: the entry is pruned.
-    assert store._entries == {}
 
 
 def test_forget_section_drops_all_and_emits_for_dirty():

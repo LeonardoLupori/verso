@@ -194,18 +194,20 @@ _MOVED = _SQUARE + np.array([4.8, -6.4])
 _SHIFT = np.array([0.1, -0.2])
 
 
-def test_warp_points_atlas_to_section_translation():
-    """A pure translation of the section anchors shifts atlas points by the same amount."""
-    pts = np.array([[0.5, 0.5], [0.3, 0.4]])
-    out = warp_points_atlas_to_section(pts, _SQUARE, _MOVED, 48, 32)
-    np.testing.assert_allclose(out, pts + _SHIFT, atol=1e-9)
-
-
-def test_warp_points_section_to_atlas_translation():
-    """The other direction moves section points back by the same amount."""
-    pts = np.array([[0.5, 0.5], [0.4, 0.4]])
-    out = warp_points_section_to_atlas(pts, _SQUARE, _MOVED, 48, 32)
-    np.testing.assert_allclose(out, pts - _SHIFT, atol=1e-9)
+@pytest.mark.parametrize(
+    ("warp", "pts", "sign"),
+    [
+        (warp_points_atlas_to_section, [[0.5, 0.5], [0.3, 0.4]], 1.0),
+        (warp_points_section_to_atlas, [[0.5, 0.5], [0.4, 0.4]], -1.0),
+    ],
+    ids=["atlas_to_section", "section_to_atlas"],
+)
+def test_point_warps_follow_a_translation(warp, pts, sign):
+    """A pure translation of the section anchors shifts atlas points by the same
+    amount; the other direction moves section points back by it."""
+    pts = np.array(pts)
+    out = warp(pts, _SQUARE, _MOVED, 48, 32)
+    np.testing.assert_allclose(out, pts + sign * _SHIFT, atol=1e-9)
 
 
 def test_point_warps_invert_each_other_at_control_points():
@@ -251,13 +253,21 @@ def test_point_warp_and_overlay_remap_agree_at_every_pixel():
 # ---------------------------------------------------------------------------
 
 
-def test_points_that_do_not_move_fold_nothing():
-    pts = np.array([[20.0, 20.0], [80.0, 20.0], [50.0, 80.0]])
-    assert folded_triangles(pts, pts, 100, 100).shape == (0, 3)
+_STILL = np.array([[20.0, 20.0], [80.0, 20.0], [50.0, 80.0]])
+_TRIANGLE = np.array([[40.0, 50.0], [60.0, 50.0], [50.0, 30.0]])
 
 
-def test_no_control_points_fold_nothing():
-    assert folded_triangles(np.zeros((0, 2)), np.zeros((0, 2)), 100, 100).shape == (0, 3)
+@pytest.mark.parametrize(
+    ("src", "dst"),
+    [
+        (np.zeros((0, 2)), np.zeros((0, 2))),
+        (_STILL, _STILL),
+        (_TRIANGLE + np.array([3.0, -2.0]), _TRIANGLE),
+    ],
+    ids=["no_control_points", "points_that_do_not_move", "a_small_shift"],
+)
+def test_nothing_folds_without_a_crossing(src, dst):
+    assert folded_triangles(src, dst, 100, 100).shape == (0, 3)
 
 
 def test_two_points_that_swap_sides_fold_the_triangles_between_them():
@@ -270,12 +280,6 @@ def test_two_points_that_swap_sides_fold_the_triangles_between_them():
     for triangle in folded:
         assert {0, 1} <= set(triangle.tolist())
         assert (triangle < 0).sum() == 1
-
-
-def test_a_small_shift_folds_nothing():
-    dst = np.array([[40.0, 50.0], [60.0, 50.0], [50.0, 30.0]])
-    src = dst + np.array([3.0, -2.0])
-    assert len(folded_triangles(src, dst, 100, 100)) == 0
 
 
 def _orientation_after_warp(src, dst, width, height, centre_norm) -> float:

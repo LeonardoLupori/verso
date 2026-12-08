@@ -401,7 +401,8 @@ def test_single_section_run_without_a_result_applies_nothing(monkeypatch):
     assert [title for title, _text in h.warnings] == ["Some sections failed"]
 
 
-def test_generated_points_land_in_the_real_warp_view_as_an_undoable_draft(open_project):
+def test_generated_points_land_in_the_real_warp_view_as_a_draft(open_project):
+    """Undoing them is the Warp view's own (``test_warp_view_editing``)."""
     section = make_section(
         "s001",
         plane=SMALL_CORONAL,
@@ -417,10 +418,6 @@ def test_generated_points_land_in_the_real_warp_view_as_an_undoable_draft(open_p
 
     assert section.warp.control_points == [_MANUAL, *_NEW_AUTO]
     assert main_window._state.is_dirty("s001", "warp")
-
-    main_window._warp.undo()
-    assert section.warp.control_points == [_MANUAL, _OLD_AUTO]
-    assert not main_window._state.is_dirty("s001", "warp")
 
 
 # ----------------------------------------------------------------------
@@ -443,7 +440,11 @@ def test_clearing_control_points_sets_the_warp_status_from_what_is_left(
 ):
     section = _section("s1", 1, cps=cps)
     section.warp.status = AlignmentStatus.COMPLETE
-    untouched = _section("s2", 2)
+    # Has only points of the other kind, so nothing of it is cleared.
+    other = _MANUAL if clear_auto else _OLD_AUTO
+    other_status = AlignmentStatus.COMPLETE if clear_auto else AlignmentStatus.IN_PROGRESS
+    untouched = _section("s2", 2, cps=[other])
+    untouched.warp.status = other_status
     h = _Harness(monkeypatch, section, untouched)
     asked: list[str] = []
 
@@ -462,6 +463,7 @@ def test_clearing_control_points_sets_the_warp_status_from_what_is_left(
     assert asked == [f"Clear all {kind} control points"]
     assert section.warp.control_points == kept
     assert section.warp.status == status
-    assert untouched.warp.status == AlignmentStatus.NOT_STARTED
+    assert untouched.warp.control_points == [other]
+    assert untouched.warp.status == other_status
     assert h.writes == [None] and h.refreshes == [None]
     assert h.statuses == [f"Cleared {kind} control points on 1 sections"]

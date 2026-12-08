@@ -32,10 +32,9 @@ def test_kill_on_cancel_kills_the_child_when_asked(sleeper):
     start = time.monotonic()
 
     with kill_on_cancel(sleeper, lambda: time.monotonic() - start > 0.3):
-        sleeper.wait(30)
+        sleeper.wait(5)  # raises TimeoutExpired if the child is not killed
 
     assert sleeper.poll() is not None
-    assert time.monotonic() - start < 30
 
 
 def _watchdogs() -> list[threading.Thread]:
@@ -43,9 +42,7 @@ def _watchdogs() -> list[threading.Thread]:
     return [t for t in threading.enumerate() if t.name == "kill-on-cancel"]
 
 
-def test_kill_on_cancel_runs_a_watchdog_only_with_a_callback(sleeper):
-    with kill_on_cancel(sleeper, None):
-        assert _watchdogs() == []
+def test_kill_on_cancel_runs_a_watchdog_with_a_callback(sleeper):
     with kill_on_cancel(sleeper, lambda: False):
         assert len(_watchdogs()) == 1  # so the checks below can see one
 

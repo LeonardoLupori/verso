@@ -2,7 +2,8 @@
 
 Two autouse fixtures keep every test off the user's machine: ``_isolate_settings``
 points ``VERSO_CONFIG_DIR`` at a throwaway folder, so no test reads or writes the
-real per-user settings file (any dialog that remembers its folder would).
+real per-user settings file (any dialog that remembers its folder would). A test
+that needs that folder requests ``_isolate_settings``, which returns it.
 
 ``_isolate_logging`` keeps logging hermetic: every test writes to a
 throwaway ``VERSO_LOG_DIR``; the root logger's handlers, the root and
@@ -25,7 +26,9 @@ from verso.engine import logconf
 
 @pytest.fixture(autouse=True)
 def _isolate_settings(tmp_path, monkeypatch):
-    monkeypatch.setenv("VERSO_CONFIG_DIR", str(tmp_path / "config"))
+    config_dir = tmp_path / "config"
+    monkeypatch.setenv("VERSO_CONFIG_DIR", str(config_dir))
+    return config_dir
 
 
 @pytest.fixture(autouse=True)

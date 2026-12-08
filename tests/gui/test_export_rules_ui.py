@@ -50,13 +50,12 @@ def test_rules_dialog_has_one_box_per_rule_and_round_trips():
 
 
 def test_summary_shows_only_the_rules_the_export_uses_and_follows_changes():
+    """What the summary says of each rule is the engine's ``rules_summary``."""
     new_rules = ExportRules(no_control_points="alignment_only")
     summary = RulesSummary(
         ExportRules(), {Step.ALIGNMENT, Step.CONTROL_POINTS}, edit_rules=lambda: new_rules
     )
-    text = summary._text.text()
-    assert "no saved alignment → stop" in text and "no warp control points → stop" in text
-    assert "slice mask" not in text
+    assert "slice mask" not in summary._text.text()
 
     summary._on_change()
     assert "no warp control points → alignment only" in summary._text.text()

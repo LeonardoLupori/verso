@@ -46,18 +46,18 @@ def test_natural_name_key_orders_numbers_numerically():
     ]
 
 
-def test_next_section_ids_continues_from_max():
-    assert next_section_ids(["s001", "s002", "s003"], 2) == ["s004", "s005"]
-
-
-def test_next_section_ids_ignores_gaps_and_ids_of_another_form():
-    # Gaps are not refilled; ids that are not s<number> do not count.
-    assert next_section_ids(["s001", "s003", "x", "weird", "s12b"], 2) == ["s004", "s005"]
-    assert next_section_ids(["s7"], 1) == ["s008"]
-
-
-def test_next_section_ids_empty_project():
-    assert next_section_ids([], 3) == ["s001", "s002", "s003"]
+@pytest.mark.parametrize(
+    ("existing", "count", "expected"),
+    [
+        (["s001", "s002", "s003"], 2, ["s004", "s005"]),
+        # Gaps are not refilled; ids that are not s<number> do not count.
+        (["s001", "s003", "x", "weird", "s12b"], 2, ["s004", "s005"]),
+        (["s7"], 1, ["s008"]),
+        ([], 3, ["s001", "s002", "s003"]),
+    ],
+)
+def test_next_section_ids_continue_from_the_largest_number(existing, count, expected):
+    assert next_section_ids(existing, count) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -96,24 +96,29 @@ def test_make_added_sections_skips_duplicate_original(tmp_path):
     assert skipped == ["a/img_01.tif"]
 
 
-def test_make_added_sections_adds_nothing_when_a_name_is_taken_in_the_project(tmp_path):
+@pytest.mark.parametrize(
+    ("in_project", "added", "conflict"),
+    [
+        (
+            ["a/img_01.tif"],
+            ["b/img_02.tif", "b/img_01.png"],
+            ("b/img_01.png", "a/img_01.tif", True),
+        ),
+        ([], ["a/img_01.tif", "b/img_01.tif"], ("b/img_01.tif", "a/img_01.tif", False)),
+    ],
+    ids=["taken_in_the_project", "two_new_images_share_a_name"],
+)
+def test_make_added_sections_adds_nothing_when_a_name_is_taken(
+    tmp_path, in_project, added, conflict
+):
     """One clash refuses the whole pick, so a series is never added with a gap."""
     thumbs = tmp_path / "thumbnails"
-    existing = [_section("s001", 1, "a/img_01.tif", thumbs)]
+    existing = [_section(f"s{i:03d}", i, path, thumbs) for i, path in enumerate(in_project, 1)]
 
     with pytest.raises(ImageNameConflictError) as exc:
-        make_added_sections(existing, ["b/img_02.tif", "b/img_01.png"], thumbs)
+        make_added_sections(existing, added, thumbs)
 
-    assert exc.value.conflicts == [NameConflict("b/img_01.png", "a/img_01.tif", other_added=True)]
-
-
-def test_make_added_sections_adds_nothing_when_two_new_images_share_a_name(tmp_path):
-    thumbs = tmp_path / "thumbnails"
-
-    with pytest.raises(ImageNameConflictError) as exc:
-        make_added_sections([], ["a/img_01.tif", "b/img_01.tif"], thumbs)
-
-    assert exc.value.conflicts == [NameConflict("b/img_01.tif", "a/img_01.tif", other_added=False)]
+    assert exc.value.conflicts == [NameConflict(*conflict)]
 
 
 # ---------------------------------------------------------------------------

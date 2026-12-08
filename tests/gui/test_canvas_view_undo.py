@@ -123,11 +123,9 @@ def _saved_mask(section: Section) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
-def test_bar_is_idle_for_an_untouched_slice(rig):
-    assert rig.buttons() == (False, False, False)
-
-
 def test_an_edit_offers_save_clear_edits_and_reset(rig):
+    assert rig.buttons() == (False, False, False)  # idle for an untouched slice
+
     _paint(rig.view)
 
     assert rig.mask().any()
@@ -232,14 +230,17 @@ def test_clear_edits_on_a_never_saved_slice_goes_back_to_the_default(rig, tmp_pa
 # ---------------------------------------------------------------------------
 
 
-def test_reset_wipes_saved_and_unsaved_changes(rig):
+@pytest.mark.parametrize("saved_first", [True, False], ids=["saved and unsaved", "unsaved only"])
+def test_reset_wipes_saved_and_unsaved_changes(rig, saved_first):
     _paint(rig.view)
-    rig.bar._save_btn.click()
-    _paint(rig.view, 20.0, 12.0)  # unsaved, on top of the saved mask
+    if saved_first:
+        rig.bar._save_btn.click()
+        _paint(rig.view, 20.0, 12.0)  # unsaved, on top of the saved mask
+    assert rig.buttons() == (True, True, True)
 
     rig.bar._reset_btn.click()
 
-    assert rig.window_calls == ["save", "clear"]
+    assert rig.window_calls == (["save", "clear"] if saved_first else ["clear"])
     assert not slice_mask_path_for(rig.s0).exists()
     assert rig.s0.preprocessing == Preprocessing()
     assert not rig.mask().any()
@@ -249,17 +250,6 @@ def test_reset_wipes_saved_and_unsaved_changes(rig):
     # Nothing saved is left for Clear edits to bring back.
     rig.view.revert()
     assert not rig.mask().any()
-
-
-def test_reset_of_unsaved_edits_alone_is_offered_and_wipes_them(rig):
-    _paint(rig.view)
-    assert rig.buttons() == (True, True, True)
-
-    rig.bar._reset_btn.click()
-
-    assert not rig.mask().any()
-    assert rig.s0.preprocessing == Preprocessing()
-    assert not rig.dirty()
 
 
 def test_reset_deletes_the_mask_and_keeps_the_flip_and_the_alignment_made_on_it(rig):
@@ -308,6 +298,9 @@ def test_undo_of_the_later_edit_keeps_the_earlier_one_unsaved(rig):
 
 
 def test_undo_history_holds_the_last_ten_edits(rig):
+    rig.view.undo()  # no history yet: does nothing
+    assert not rig.mask().any() and not rig.dirty()
+
     masks = []
     for i in range(12):
         _paint(rig.view, 2.0 + 2 * i, 5.0)
@@ -318,13 +311,6 @@ def test_undo_history_holds_the_last_ten_edits(rig):
 
     np.testing.assert_array_equal(rig.mask(), masks[1])
     assert rig.dirty()
-
-
-def test_undo_with_no_history_does_nothing(rig):
-    rig.view.undo()
-
-    assert not rig.mask().any()
-    assert not rig.dirty()
 
 
 @pytest.mark.parametrize("ending", ["save", "revert", "clear"])

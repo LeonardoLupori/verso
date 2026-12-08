@@ -8,6 +8,7 @@ the controls (the only place that sees every channel).
 
 from __future__ import annotations
 
+import pytest
 from PyQt6.QtCore import Qt
 
 from verso.engine.model.project import ChannelSpec
@@ -95,25 +96,17 @@ def test_enter_key_commits_and_locks(qtbot):
     assert field.isReadOnly()
 
 
-def test_duplicate_name_is_disambiguated(qtbot):
+@pytest.mark.parametrize("typed", ["DAPI", "dapi"], ids=["same case", "other case"])
+def test_duplicate_name_is_disambiguated(qtbot, typed):
     controls = _make_controls(qtbot, ["DAPI", "GFP"])
     field = controls._rows[1]._name_edit
 
     with qtbot.waitSignal(controls.channels_committed) as blocker:
-        _edit(field, "DAPI")  # collides with row 0
+        _edit(field, typed)  # collides with row 0, whatever the letter case
 
-    assert controls._channels[1].name == "DAPI (2)"
-    assert [c.name for c in blocker.args[0]] == ["DAPI", "DAPI (2)"]
-    assert field.text() == "DAPI (2)"
-
-
-def test_duplicate_is_case_insensitive(qtbot):
-    controls = _make_controls(qtbot, ["DAPI", "GFP"])
-    field = controls._rows[1]._name_edit
-
-    _edit(field, "dapi")
-
-    assert controls._channels[1].name == "dapi (2)"
+    assert controls._channels[1].name == f"{typed} (2)"
+    assert [c.name for c in blocker.args[0]] == ["DAPI", f"{typed} (2)"]
+    assert field.text() == f"{typed} (2)"
 
 
 def test_rename_then_color_commit_keeps_new_name(qtbot):

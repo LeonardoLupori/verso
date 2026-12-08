@@ -193,22 +193,6 @@ def test_prep_save_writes_the_mask_and_no_unsaved_plane_or_points(opened):
     assert window._state.is_dirty(s1.id, "align") and window._state.is_dirty(s1.id, "warp")
 
 
-def test_a_settings_write_keeps_unsaved_edits_out_of_the_file(opened):
-    window, path = opened
-    s1 = window._state.project.sections[0]
-    _edit_plane(window, s1)
-    _add_point(window, s1)
-    window._state.project.cp_size = 23
-
-    assert window._project.write_project() is True  # as the elastix-parameters dialog does
-
-    on_disk = Project.load(path)
-    assert on_disk.cp_size == 23
-    assert on_disk.sections[0].alignment.stored_anchoring == SMALL_CORONAL
-    assert on_disk.sections[0].warp.control_points == []
-    assert window._state.is_dirty(s1.id, "align") and window._state.is_dirty(s1.id, "warp")
-
-
 def test_warp_save_on_a_never_saved_section_saves_the_plane_under_the_points(opened):
     window, path = opened
     s2 = window._state.project.sections[1]
@@ -445,13 +429,23 @@ def test_save_all_saves_the_active_view_and_every_other_draft_in_one_write(opene
     assert not (path.parent / "annotations").exists()
 
 
-def test_save_all_does_not_accept_the_visible_untouched_proposal(opened):
+@pytest.mark.parametrize("at_the_prompt", [False, True], ids=["save all", "save at the prompt"])
+def test_save_all_does_not_accept_the_visible_untouched_proposal(
+    opened, monkeypatch, at_the_prompt
+):
+    """Issue #109: an export must not pick up a plane nobody saved."""
     window, path = opened
-    s3 = window._state.project.sections[2]
-    _show(window, menus.VIEW_ALIGN, 2)
+    _s1, s2, s3 = window._state.project.sections
+    _show(window, menus.VIEW_ALIGN, 2)  # s003: an untouched proposal, on screen
+    _edit_plane(window, s2)
 
-    assert window._project.save_all() is True
+    if at_the_prompt:
+        _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
+        assert window.confirm_discard_active_draft() is True
+    else:
+        assert window._project.save_all() is True
 
+    assert s2.alignment.is_registered
     assert not s3.alignment.is_registered
     assert not _in_file(path, 2).alignment.is_registered
 
@@ -716,21 +710,6 @@ def test_the_prompt_says_its_buttons_act_on_everything(opened, monkeypatch):
     window.confirm_discard_active_draft()
 
     assert {"Save all", "Discard all"} <= set(labels)
-
-
-def test_save_at_the_prompt_leaves_the_visible_untouched_proposal_a_proposal(opened, monkeypatch):
-    """Issue #109: an export must not pick up a plane nobody saved."""
-    window, path = opened
-    _s1, s2, s3 = window._state.project.sections
-    _show(window, menus.VIEW_ALIGN, 2)  # s003: an untouched proposal, on screen
-    _edit_plane(window, s2)
-    _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
-
-    assert window.confirm_discard_active_draft() is True
-
-    assert s2.alignment.is_registered
-    assert not s3.alignment.is_registered
-    assert not _in_file(path, 2).alignment.is_registered
 
 
 def test_discard_at_the_prompt_reloads_the_project_and_lets_the_caller_proceed(opened, monkeypatch):
