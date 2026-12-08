@@ -9,7 +9,7 @@ anchorings (its helpers read ``annotation.shape`` only).
 import numpy as np
 import pytest
 
-from fakes import fake_atlas, make_section
+from fakes import fake_atlas, make_project, make_section
 from verso.engine.anchoring import anchoring_center, make_atlas_sample_grid, normalized_to_atlas
 from verso.engine.atlas import AtlasVolume
 from verso.engine.model.alignment import Alignment, ControlPoint
@@ -56,10 +56,9 @@ def _section(
 
 
 def _project(sections: list[Section]) -> Project:
-    return Project(
-        name="t",
+    return make_project(
+        *sections,
         atlas=AtlasRef(name="fake", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
-        sections=sections,
         working_scale=0.5,
     )
 

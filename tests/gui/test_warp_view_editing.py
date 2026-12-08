@@ -9,15 +9,13 @@ saved points and Reset wipes them (see ``.claude/ui-design.md``).
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 
-from fakes import CORONAL_25UM, make_section
-from verso.engine.io import image_io
+from fakes import CORONAL_25UM, make_project, make_section
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import Section
 from verso.gui.state import AppState
 from verso.gui.views.warp_view import WarpView
 from verso.gui.widgets.section_canvas_panel import SectionCanvasPanel
@@ -26,16 +24,11 @@ _W, _H = 100, 80  # working image size
 
 
 @pytest.fixture
-def warp(qtbot, monkeypatch) -> tuple[WarpView, AppState, Section]:
+def warp(qtbot, blank_images) -> tuple[WarpView, AppState, Section]:
     """An active WarpView showing a section with a saved plane and no control points."""
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 3), np.uint8)
-    )
     section = make_section("s0", plane=CORONAL_25UM, work=(_W, _H))
     state = AppState()
-    state.load_project(
-        Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section])
-    )
+    state.load_project(make_project(section))
     panel = SectionCanvasPanel()
     view = WarpView(panel, state)
     qtbot.addWidget(view)

@@ -23,17 +23,17 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from fakes import CORONAL_25UM, make_section
+from fakes import CORONAL_25UM, make_project, make_section
 from verso.engine.drafts import slice_mask_path_for
-from verso.engine.io import image_io
-from verso.engine.model.project import AtlasRef, Preprocessing, Project, Section
+from verso.engine.model.project import Preprocessing, Section
 from verso.engine.preprocessing import load_mask
 from verso.gui.controllers.save_controller import SaveController
 from verso.gui.state import AppState
 from verso.gui.views.prep_view import PrepView
 from verso.gui.widgets.properties.sections.save_bar import SaveBarBox
 
-_SHAPE = (20, 30)  # working image (H, W)
+_W, _H = 30, 20  # working image size
+_SHAPE = (_H, _W)  # working image as an array
 
 
 @dataclass
@@ -61,18 +61,15 @@ class _Rig:
 
 
 @pytest.fixture
-def rig(qtbot, tmp_path: Path, monkeypatch) -> _Rig:
+def rig(qtbot, tmp_path: Path, blank_images) -> _Rig:
     """Prep showing ``s0`` of a two-section project, wired to its save bar as the window does."""
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((*_SHAPE, 1), np.uint8)
-    )
     thumbs = tmp_path / "thumbnails"
-    s0 = make_section("s0", 0, thumbnail_path=str(thumbs / "s0.ome.tif"), plane=CORONAL_25UM)
-    s1 = make_section("s1", 1, thumbnail_path=str(thumbs / "s1.ome.tif"))
-    state = AppState()
-    state.load_project(
-        Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[s0, s1])
+    s0 = make_section(
+        "s0", 0, thumbnail_path=str(thumbs / "s0.ome.tif"), plane=CORONAL_25UM, work=(_W, _H)
     )
+    s1 = make_section("s1", 1, thumbnail_path=str(thumbs / "s1.ome.tif"), work=(_W, _H))
+    state = AppState()
+    state.load_project(make_project(s0, s1))
     view = PrepView(state)
     bar = SaveBarBox()
     qtbot.addWidget(view)

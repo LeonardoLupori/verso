@@ -19,9 +19,9 @@ import numpy as np
 import pytest
 from PyQt6.QtWidgets import QMessageBox
 
-from fakes import CORONAL_25UM, fake_atlas, make_section
+from fakes import CORONAL_25UM, fake_atlas, make_project, make_section
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import Project, Section
 from verso.gui.controllers import job_controller
 from verso.gui.controllers.job_controller import JobController
 
@@ -38,10 +38,6 @@ def _section(sid: str, *, saved: bool, **kwargs) -> Section:
         work=(100, 80),
         **kwargs,
     )
-
-
-def _project(*sections: Section) -> Project:
-    return Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=list(sections))
 
 
 def _discard_to(reloaded: Project):
@@ -134,8 +130,8 @@ def _controller(
 def test_clear_all_slice_masks_clears_the_project_reloaded_by_discard(monkeypatch, tmp_path):
     mask = tmp_path / "s1-slice-mask.png"
     mask.write_bytes(b"png")
-    old = _project(_section("s1", saved=True, mask_path=str(mask)))
-    reloaded = _project(_section("s1", saved=True, mask_path=str(mask)))
+    old = make_project(_section("s1", saved=True, mask_path=str(mask)))
+    reloaded = make_project(_section("s1", saved=True, mask_path=str(mask)))
     controller, _messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
 
     controller.clear_all_slice_masks()
@@ -145,8 +141,8 @@ def test_clear_all_slice_masks_clears_the_project_reloaded_by_discard(monkeypatc
 
 
 def test_clear_all_alignments_clears_the_project_reloaded_by_discard(monkeypatch):
-    old = _project(_section("s1", saved=True))
-    reloaded = _project(_section("s1", saved=True))
+    old = make_project(_section("s1", saved=True))
+    reloaded = make_project(_section("s1", saved=True))
     controller, _messages, _runs = _controller(monkeypatch, old, on_prompt=_discard_to(reloaded))
 
     controller.clear_all_alignments()
@@ -158,7 +154,7 @@ def test_clear_all_alignments_clears_the_project_reloaded_by_discard(monkeypatch
 def test_clear_all_cps_clears_the_project_reloaded_by_discard(monkeypatch, auto):
     def project() -> Project:
         cps = [ControlPoint(1, 2, 3, 4, auto=False), ControlPoint(5, 6, 7, 8, auto=True)]
-        return _project(_section("s1", saved=True, cps=cps))
+        return make_project(_section("s1", saved=True, cps=cps))
 
     reloaded = project()
     controller, _messages, _runs = _controller(
@@ -174,7 +170,7 @@ def test_clear_all_cps_clears_the_project_reloaded_by_discard(monkeypatch, auto)
 
 
 def test_batch_masks_detect_on_the_project_reloaded_by_discard(monkeypatch):
-    reloaded = _project(_section("s1", saved=True))
+    reloaded = make_project(_section("s1", saved=True))
     detected: list[list[Section]] = []
     monkeypatch.setattr(
         job_controller, "BatchMaskWorker", lambda sections, _scale: detected.append(sections)
@@ -185,7 +181,7 @@ def test_batch_masks_detect_on_the_project_reloaded_by_discard(monkeypatch):
         lambda *_args, **_kw: SimpleNamespace(start=lambda *_callbacks: None),
     )
     controller, _messages, _runs = _controller(
-        monkeypatch, _project(_section("s1", saved=True)), on_prompt=_discard_to(reloaded)
+        monkeypatch, make_project(_section("s1", saved=True)), on_prompt=_discard_to(reloaded)
     )
 
     controller.batch_autodetect_masks()
@@ -200,7 +196,7 @@ def test_batch_masks_detect_on_the_project_reloaded_by_discard(monkeypatch):
 
 def test_batch_runs_only_on_saved_alignments(monkeypatch):
     saved, proposal = _section("s1", saved=True), _section("s2", saved=False)
-    controller, messages, runs = _controller(monkeypatch, _project(saved, proposal))
+    controller, messages, runs = _controller(monkeypatch, make_project(saved, proposal))
 
     controller.batch_auto_generate_warps()
 
@@ -209,9 +205,9 @@ def test_batch_runs_only_on_saved_alignments(monkeypatch):
 
 
 def test_batch_lists_sections_from_the_project_reloaded_by_discard(monkeypatch):
-    reloaded = _project(_section("s1", saved=True))
+    reloaded = make_project(_section("s1", saved=True))
     controller, _messages, runs = _controller(
-        monkeypatch, _project(_section("s1", saved=True)), on_prompt=_discard_to(reloaded)
+        monkeypatch, make_project(_section("s1", saved=True)), on_prompt=_discard_to(reloaded)
     )
 
     controller.batch_auto_generate_warps()
@@ -220,7 +216,7 @@ def test_batch_lists_sections_from_the_project_reloaded_by_discard(monkeypatch):
 
 
 def test_batch_with_no_saved_alignment_explains_and_does_not_run(monkeypatch):
-    controller, messages, runs = _controller(monkeypatch, _project(_section("s1", saved=False)))
+    controller, messages, runs = _controller(monkeypatch, make_project(_section("s1", saved=False)))
 
     controller.batch_auto_generate_warps()
 
@@ -230,7 +226,9 @@ def test_batch_with_no_saved_alignment_explains_and_does_not_run(monkeypatch):
 
 def test_single_section_runs_on_the_current_section(monkeypatch):
     saved = _section("s1", saved=True)
-    controller, _messages, runs = _controller(monkeypatch, _project(saved), current_section=saved)
+    controller, _messages, runs = _controller(
+        monkeypatch, make_project(saved), current_section=saved
+    )
 
     controller.auto_generate_warp_cps()
 
@@ -240,7 +238,9 @@ def test_single_section_runs_on_the_current_section(monkeypatch):
 def test_single_section_uses_unsaved_edits_without_asking_to_save(monkeypatch):
     """The run gets the section itself (its live control points) and the unsaved mask."""
     saved = _section("s1", saved=True)
-    controller, messages, runs = _controller(monkeypatch, _project(saved), current_section=saved)
+    controller, messages, runs = _controller(
+        monkeypatch, make_project(saved), current_section=saved
+    )
     unsaved_mask = np.ones((4, 6), dtype=bool)
     controller._state.working = {("s1", "prep"): unsaved_mask}
 
@@ -253,7 +253,9 @@ def test_single_section_uses_unsaved_edits_without_asking_to_save(monkeypatch):
 
 def test_single_section_passes_no_mask_when_the_saved_one_is_current(monkeypatch):
     saved = _section("s1", saved=True)
-    controller, messages, _runs = _controller(monkeypatch, _project(saved), current_section=saved)
+    controller, messages, _runs = _controller(
+        monkeypatch, make_project(saved), current_section=saved
+    )
 
     controller.auto_generate_warp_cps()
 
@@ -263,7 +265,9 @@ def test_single_section_passes_no_mask_when_the_saved_one_is_current(monkeypatch
 def test_single_section_refuses_unsaved_alignment_edits(monkeypatch):
     """Registration runs on the saved plane, which is not what the user is looking at."""
     edited = _section("s1", saved=True)
-    controller, messages, runs = _controller(monkeypatch, _project(edited), current_section=edited)
+    controller, messages, runs = _controller(
+        monkeypatch, make_project(edited), current_section=edited
+    )
     edited.alignment.current_anchoring = [v + 1.0 for v in _PLANE]
 
     controller.auto_generate_warp_cps()
@@ -276,7 +280,7 @@ def test_single_section_refuses_unsaved_alignment_edits(monkeypatch):
 def test_single_section_refuses_a_proposal(monkeypatch):
     proposal = _section("s1", saved=False)
     controller, messages, runs = _controller(
-        monkeypatch, _project(proposal), current_section=proposal
+        monkeypatch, make_project(proposal), current_section=proposal
     )
 
     controller.auto_generate_warp_cps()
@@ -314,7 +318,7 @@ def _backed_out_of(monkeypatch, tmp_path, action, **controller_kwargs):
         lambda *_args, **_kw: SimpleNamespace(start=lambda *_callbacks: None),
     )
     controller, messages, runs = _controller(
-        monkeypatch, _project(section), current_section=section, **controller_kwargs
+        monkeypatch, make_project(section), current_section=section, **controller_kwargs
     )
 
     getattr(controller, action)()

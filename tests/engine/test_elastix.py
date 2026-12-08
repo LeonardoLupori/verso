@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from fakes import CORONAL_25UM, fake_atlas
+from fakes import CORONAL_25UM, fake_atlas, register_atlas
 from verso.engine import auto_points, elastix
 from verso.engine.auto_points import DroppedPoints, anchor_source_points, load_anchor_lines
 from verso.engine.cancel import Cancelled
@@ -122,8 +122,8 @@ def test_auto_cp_available_on_ccf_atlases():
     assert auto_cp_unsupported_reason("allen_mouse_10um") is None
 
 
-def test_auto_cp_unavailable_outside_ccf_space(atlas_without_capabilities):
-    reason = auto_cp_unsupported_reason(atlas_without_capabilities.name)
+def test_auto_cp_unavailable_outside_ccf_space(monkeypatch):
+    reason = auto_cp_unsupported_reason(register_atlas(monkeypatch, ccf_space=False).name)
     assert reason is not None and "CCFv3" in reason
 
 

@@ -9,7 +9,7 @@ import tifffile
 from PIL import Image
 from scipy import ndimage
 
-from fakes import fake_atlas, make_section
+from fakes import fake_atlas, make_project, make_section
 from verso.engine.atlas import AtlasVolume
 from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportRules, ExportStopped
@@ -113,7 +113,7 @@ def test_overlay_export_places_warp_by_working_size(out_size):
 
 def test_overlay_export_rejects_control_points_without_working_size():
     """Without a working size the control points cannot be placed: fail, don't guess."""
-    section = make_section(plane=_PLANE, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)])
+    section = make_section(plane=_PLANE, cps=[ControlPoint(50.0, 37.5, 70.0, 37.5)], work=(0, 0))
     with pytest.raises(ValueError, match="working-resolution size"):
         render_overlay_rgba(section, _split_atlas(), 200, 150)
 
@@ -165,10 +165,8 @@ def test_overlay_labels_match_quantification():
         ControlPoint(60.0, 15.0, 62.0, 18.0),
     ]
     section = make_section(plane=plane, cps=cps, work=(w, h), full=(10 * w, 10 * h))
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="fake", resolution_um=25.0, shape=annotation.shape),
-        sections=[section],
+    project = make_project(
+        section, atlas=AtlasRef(name="fake", resolution_um=25.0, shape=annotation.shape)
     )
     reg = VersoRegistration.from_project(project)
     reg._atlas_volume = atlas
@@ -393,12 +391,7 @@ def _write_half_bright_section(tmp_path, *, flip_h: bool) -> tuple[Section, Proj
     path = tmp_path / "img.tif"
     tifffile.imwrite(str(path), image)
     section = make_section(original_path=str(path), flip_h=flip_h, plane=_PLANE)
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        sections=[section],
-        channels=[ChannelSpec(name="c")],
-    )
+    project = make_project(section, channels=[ChannelSpec(name="c")])
     return section, project
 
 

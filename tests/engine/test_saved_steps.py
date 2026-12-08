@@ -11,10 +11,10 @@ import logging
 
 import pytest
 
-from fakes import CORONAL_25UM, make_section
+from fakes import CORONAL_25UM, make_project, make_section
 from verso.engine.drafts import SavedSteps, commit_alignment, reset_alignment
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
-from verso.engine.model.project import AtlasRef, Project
+from verso.engine.model.project import Project
 
 _OTHER_PLANE = [0.0, 300.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
 
@@ -24,7 +24,7 @@ def _project() -> Project:
     a = make_section("a", 1, plane=CORONAL_25UM, cps=[ControlPoint(5.0, 5.0, 7.0, 7.0)])
     a.warp.status = AlignmentStatus.COMPLETE
     b = make_section("b", 2, plane=_OTHER_PLANE, saved=False)
-    return Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[a, b])
+    return make_project(a, b)
 
 
 def _section_data(data: dict, section_id: str) -> dict:

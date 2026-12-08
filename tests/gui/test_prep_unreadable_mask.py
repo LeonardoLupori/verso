@@ -9,13 +9,13 @@ import numpy as np
 import pytest
 from PyQt6.QtWidgets import QMessageBox
 
-from fakes import make_section
+from fakes import make_project, make_section
 from verso.engine.drafts import slice_mask_path_for
-from verso.engine.io import image_io
-from verso.engine.model.project import AtlasRef, Project
 from verso.engine.preprocessing import save_mask
 from verso.gui.state import AppState
 from verso.gui.views.prep_view import PrepView
+
+pytestmark = pytest.mark.usefixtures("blank_images")
 
 
 def _prep_with_mask(qtbot, tmp_path: Path, monkeypatch, mask_bytes: bytes):
@@ -24,18 +24,15 @@ def _prep_with_mask(qtbot, tmp_path: Path, monkeypatch, mask_bytes: bytes):
     The mask sits where Save writes a section's mask, so a Save that wrote one
     would overwrite it.
     """
-    section = make_section("s0", 0, thumbnail_path=str(tmp_path / "thumbnails" / "s0.ome.tif"))
+    section = make_section(
+        "s0", 0, thumbnail_path=str(tmp_path / "thumbnails" / "s0.ome.tif"), work=(10, 8)
+    )
     mask_path = slice_mask_path_for(section)
     mask_path.parent.mkdir()
     mask_path.write_bytes(mask_bytes)
     section.preprocessing.slice_mask_path = str(mask_path)
     state = AppState()
-    state.load_project(
-        Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section])
-    )
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda s, scale: np.zeros((8, 10, 1), np.uint8)
-    )
+    state.load_project(make_project(section))
     warnings: list[str] = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a: warnings.append(a[1]))
     view = PrepView(state)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import CORONAL_25UM, make_section
+from fakes import CORONAL_25UM, make_project, make_section
 from verso.engine import export_rules
 from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import (
@@ -26,7 +26,7 @@ from verso.engine.export_rules import (
     write_export_info,
 )
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import Project, Section
 
 _PLANE = CORONAL_25UM
 _ALL = frozenset(Step)
@@ -79,7 +79,7 @@ def test_rules_round_trip_through_the_project_file():
     rules = ExportRules(no_alignment="skip", no_control_points="alignment_only")
     assert ExportRules.from_dict(rules.to_dict()) == rules
 
-    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), export_rules=rules)
+    project = make_project(export_rules=rules)
     assert Project.from_dict(json.loads(json.dumps(project.to_dict()))).export_rules == rules
 
 

@@ -8,13 +8,11 @@ A flip is not a draft: flipping back restores nothing and Discard does not undo 
 
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 
-from fakes import fake_atlas, make_section
-from verso.engine.io import image_io
+from fakes import SMALL_CORONAL, make_project, make_section
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
-from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
+from verso.engine.model.project import ChannelSpec, Project, Section
 from verso.gui import menus
 from verso.gui.controllers.project_controller import ProjectController
 from verso.gui.state import AppState
@@ -24,9 +22,7 @@ def _state(*sections: Section) -> AppState:
     """A real AppState (no atlas, so no default proposal is re-seeded after a wipe)."""
     state = AppState()
     if sections:
-        state.load_project(
-            Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=list(sections))
-        )
+        state.load_project(make_project(*sections))
     return state
 
 
@@ -164,35 +160,23 @@ def test_the_flip_warning_is_asked_every_time(monkeypatch):
 # The Prep flip buttons on a real window (MainWindow._on_flip_changed)
 # ---------------------------------------------------------------------------
 
-_SHAPE = (40, 30, 20)  # (AP, DV, LR)
-_PLANE = [0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]
-
 
 @pytest.fixture
-def prep_window(main_window, monkeypatch, tmp_path):
+def prep_window(open_project, tmp_path):
     """The window in Prep on a section with a saved alignment and one control point.
 
     The project has a file, holding that alignment and that point.
     """
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((80, 100, 3), np.uint8)
-    )
-    atlas = fake_atlas(np.ones(_SHAPE, np.int32))
-    atlas.atlas_name = "allen_mouse_25um"
-    atlas.resolution_um = 25.0
-    main_window._state._atlas = atlas  # already loaded, so no atlas download starts
     section = make_section(
-        "s001", plane=_PLANE, cps=[ControlPoint(1, 2, 3, 4)], work=(100, 80), full=(1000, 800)
+        "s001",
+        plane=SMALL_CORONAL,
+        cps=[ControlPoint(1, 2, 3, 4)],
+        work=(100, 80),
+        full=(1000, 800),
     )
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        channels=[ChannelSpec("c0")],
-        sections=[section],
+    main_window = open_project(
+        make_project(section, channels=[ChannelSpec("c0")]), tmp_path / "p_verso.json"
     )
-    path = tmp_path / "p_verso.json"
-    project.save(path)
-    main_window._state.load_project(project, path)
     main_window._switch_view(menus.VIEW_PREP)
     return main_window
 

@@ -15,6 +15,7 @@ import pytest
 from PyQt6 import sip
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
+from fakes import make_section
 from verso.engine.io import annotation_io
 from verso.engine.io.annotation_io import load_annotations, save_annotations
 from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
@@ -25,12 +26,8 @@ from verso.gui.controllers.annotation_controller import AnnotationController
 
 def _section(path: str, scene_index: int = 0) -> Section:
     """A real Section so ``image_key`` (used for annotation identity) is genuine."""
-    return Section(
-        id=f"s{scene_index:03d}",
-        slice_index=scene_index,
-        original_path=path,
-        thumbnail_path=path,
-        scene_index=scene_index,
+    return make_section(
+        f"s{scene_index:03d}", scene_index, original_path=path, scene_index=scene_index
     )
 
 

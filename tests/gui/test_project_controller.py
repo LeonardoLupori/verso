@@ -15,10 +15,10 @@ import pytest
 import tifffile
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
-from fakes import fake_atlas, make_section
+from fakes import make_project, make_section
 from verso.engine import drafts
 from verso.engine.model.alignment import Alignment
-from verso.engine.model.project import AtlasRef, ChannelSpec, Project
+from verso.engine.model.project import ChannelSpec, Project
 from verso.gui import file_dialogs
 from verso.gui.controllers import project_controller
 from verso.gui.controllers.project_controller import ProjectController
@@ -51,12 +51,7 @@ class _Harness:
                     thumbnail_path=str(thumbnail),
                 )
             )
-        self.project = Project(
-            name="p",
-            atlas=AtlasRef(name="allen_mouse_25um"),
-            channels=[ChannelSpec("c0"), ChannelSpec("c1")],
-            sections=sections,
-        )
+        self.project = make_project(*sections, channels=[ChannelSpec("c0"), ChannelSpec("c1")])
         self.path = self.dir / "project-verso.json"
         self.project.save(self.path)
 
@@ -294,24 +289,15 @@ def test_import_settings_refuses_without_a_project_or_a_readable_file(harness, t
 
 
 def test_import_settings_copies_the_styling_into_the_open_project(
-    main_window, monkeypatch, tmp_path
+    open_project, monkeypatch, tmp_path
 ):
-    source = Project(
-        name="source",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        channels=[ChannelSpec("other", color=(1, 2, 3))],
-        cp_size=17,
+    source = make_project(
+        name="source", channels=[ChannelSpec("other", color=(1, 2, 3))], cp_size=17
     )
     source.save(tmp_path / "source.json")
-    project = Project(
-        name="p", atlas=AtlasRef(name="allen_mouse_25um"), channels=[ChannelSpec("c0")]
-    )
+    project = make_project(channels=[ChannelSpec("c0")])
     path = tmp_path / "project-verso.json"
-    atlas = fake_atlas()
-    atlas.atlas_name = "allen_mouse_25um"
-    atlas.resolution_um = 25.0
-    main_window._state._atlas = atlas  # already loaded, so no atlas download starts
-    main_window._state.load_project(project, path)
+    main_window = open_project(project, path)
     monkeypatch.setattr(file_dialogs, "open_file", lambda *_a, **_k: str(tmp_path / "source.json"))
 
     main_window._project.import_settings_from_project()

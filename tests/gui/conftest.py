@@ -7,17 +7,23 @@ module finished and a second one created later, so widgets made under the first
 one outlived it. Tearing those down at interpreter exit segfaulted the run intermittently,
 after every test had passed (exit code 139 on CI).
 
-``main_window`` gives a test a real :class:`MainWindow`.
+``main_window`` gives a test a real :class:`MainWindow`; ``open_project`` loads a
+project into it. ``blank_images`` stands in for the working images.
 """
 
 from __future__ import annotations
 
 import gc
+from pathlib import Path
 
+import numpy as np
 import pytest
 from PyQt6 import sip
 from PyQt6.QtWidgets import QApplication
 
+from fakes import small_atlas
+from verso.engine.io import image_io
+from verso.engine.model.project import Project
 from verso.gui.controllers import job_controller
 
 # Module-level so the application outlives every fixture and test module.
@@ -63,3 +69,36 @@ def main_window(monkeypatch):
     finally:
         sip.delete(window)
         gc.collect()
+
+
+@pytest.fixture
+def blank_images(monkeypatch) -> None:
+    """Every working image is black, one channel, at the section's working size.
+
+    So views show a section without an image file on disk.
+    """
+
+    def blank(section, _scale) -> np.ndarray:
+        width, height = section.resolution_thumbnail_wh
+        return np.zeros((height, width, 1), np.uint8)
+
+    monkeypatch.setattr(image_io, "ensure_working_copy", blank)
+
+
+@pytest.fixture
+def open_project(main_window, blank_images):
+    """Load a project into the real window: ``open_project(project, path=None)``.
+
+    The window already holds :func:`fakes.small_atlas`, so no atlas download
+    starts. With ``path`` the project is saved there first, as an opened
+    project is. Returns the window.
+    """
+
+    def open_(project: Project, path: Path | None = None):
+        main_window._state._atlas = small_atlas()
+        if path is not None:
+            project.save(path)
+        main_window._state.load_project(project, path)
+        return main_window
+
+    return open_

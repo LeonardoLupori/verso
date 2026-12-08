@@ -10,30 +10,28 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 from PIL import Image
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog, QWidget
 
-from verso.engine.io import image_io
-from verso.engine.model.alignment import Alignment
-from verso.engine.model.project import AtlasRef, Project, Section
+from fakes import make_project, make_section, register_atlas
+from verso.engine.model.project import AtlasRef
 from verso.gui.controllers import export_controller
 from verso.gui.controllers.export_controller import ExportController
+
+pytestmark = pytest.mark.usefixtures("blank_images")
 
 _PNG = "thumbnails/a-thumb.png"  # where the export of section a.tif looks for its image
 
 
 def _controller(qtbot, atlas_name: str, *, confirm: bool = True) -> ExportController:
-    section = Section(
-        id="s001",
-        slice_index=1,
+    section = make_section(
+        "s001",
         original_path="a.tif",
         thumbnail_path="",
-        resolution_thumbnail_wh=(400, 300),
-        alignment=Alignment.from_plane([0.0, 200.0, 320.0, 456.0, 0, 0, 0, 0, -320.0]),
+        plane=[0.0, 200.0, 320.0, 456.0, 0, 0, 0, 0, -320.0],
     )
-    project = Project(name="p", atlas=AtlasRef(name=atlas_name), sections=[section])
+    project = make_project(section, atlas=AtlasRef(name=atlas_name))
     window = QWidget()
     qtbot.addWidget(window)
     window._state = SimpleNamespace(project=project)
@@ -92,9 +90,7 @@ def test_nothing_is_exported_when_the_file_dialog_is_cancelled(qtbot, monkeypatc
     assert png_offers == []
 
 
-def test_visualign_export_is_refused_before_asking_for_a_path(
-    qtbot, monkeypatch, atlas_without_capabilities
-):
+def test_visualign_export_is_refused_before_asking_for_a_path(qtbot, monkeypatch):
     warnings = []
     monkeypatch.setattr(export_controller.QMessageBox, "warning", lambda *a: warnings.append(a))
     monkeypatch.setattr(
@@ -103,7 +99,7 @@ def test_visualign_export_is_refused_before_asking_for_a_path(
         lambda *a, **k: pytest.fail("asked for a path"),
     )
 
-    _controller(qtbot, atlas_without_capabilities.name).export_visualign()
+    _controller(qtbot, register_atlas(monkeypatch, visualign_target=None).name).export_visualign()
 
     assert len(warnings) == 1
 
@@ -128,13 +124,6 @@ def answer(monkeypatch):
         return asked
 
     return set_answer
-
-
-@pytest.fixture(autouse=True)
-def _working_image(monkeypatch):
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.full((30, 40, 1), 7, np.uint8)
-    )
 
 
 def test_missing_pngs_are_written_on_yes(qtbot, tmp_path: Path, answer):

@@ -10,9 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from fakes import CORONAL_25UM, make_section
-from verso.engine.io import image_io
-from verso.engine.model.project import AtlasRef, Project, Section
+from fakes import CORONAL_25UM, make_project, make_section
+from verso.engine.model.project import Section
 from verso.gui.state import AppState
 from verso.gui.views.align_view import AlignView
 from verso.gui.widgets.section_canvas_panel import SectionCanvasPanel
@@ -21,16 +20,11 @@ _W, _H = 100, 80  # working image size
 
 
 @pytest.fixture
-def align(qtbot, monkeypatch) -> tuple[AlignView, AppState, Section]:
+def align(qtbot, blank_images) -> tuple[AlignView, AppState, Section]:
     """An active AlignView showing a section with a saved coronal plane."""
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 3), np.uint8)
-    )
     section = make_section("s0", plane=CORONAL_25UM, work=(_W, _H))
     state = AppState()
-    state.load_project(
-        Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section])
-    )
+    state.load_project(make_project(section))
     panel = SectionCanvasPanel()
     view = AlignView(panel, state)
     qtbot.addWidget(view)
@@ -120,10 +114,8 @@ def test_a_whole_drag_is_one_undo_step(align):
     assert not state.is_dirty("s0", "align")
 
 
-def test_gestures_do_nothing_to_a_section_without_a_plane(qtbot, monkeypatch):
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 3), np.uint8)
-    )
+@pytest.mark.usefixtures("blank_images")
+def test_gestures_do_nothing_to_a_section_without_a_plane(qtbot):
     section = make_section("s0", work=(_W, _H))
     state = AppState()
     panel = SectionCanvasPanel()

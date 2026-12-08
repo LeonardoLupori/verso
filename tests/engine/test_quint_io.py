@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from fakes import make_section
+from fakes import make_project, make_section, register_atlas
 from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io import image_io
 from verso.engine.io.quint_import import match_originals_by_similarity, match_registration_images
@@ -349,12 +349,7 @@ def _export_project(name: str = "export") -> Project:
         saved=False,
         work=(200, 150),
     )
-    return Project(
-        name=name,
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        sections=[registered, proposal],
-        interpolation_axis="AP",
-    )
+    return make_project(registered, proposal, name=name)
 
 
 def test_save_quicknii_file_content(tmp_path: Path):
@@ -550,14 +545,13 @@ def test_load_quicknii_refuses_an_unsupported_target(tmp_path: Path):
         load_quicknii(path)
 
 
-def test_save_visualign_refuses_an_atlas_visualign_lacks(
-    tmp_path: Path, atlas_without_capabilities
-):
-    project = Project(name="p", atlas=AtlasRef(name=atlas_without_capabilities.name))
+def test_save_visualign_refuses_an_atlas_visualign_lacks(tmp_path: Path, monkeypatch):
+    atlas = register_atlas(monkeypatch, visualign_target=None)
+    project = make_project(atlas=AtlasRef(name=atlas.name))
     path = tmp_path / "va.json"
     assert visualign_unsupported_reason("allen_mouse_25um") is None
     assert visualign_unsupported_reason(project.atlas.name) == (
-        "VisuAlign has no atlas matching Test atlas without capabilities."
+        "VisuAlign has no atlas matching Test atlas."
     )
     with pytest.raises(ValueError, match="VisuAlign has no atlas"):
         save_visualign(project, path)
@@ -585,11 +579,9 @@ def test_export_is_independent_of_slicing_direction(tmp_path: Path):
     stored = [200.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]
 
     def build(axis_name: str) -> Project:
-        return Project(
-            name="sag",
-            atlas=AtlasRef(name="allen_mouse_25um"),
+        return make_project(
+            make_section("s001", 1, original_path="a.tif", plane=stored),
             interpolation_axis=axis_name,
-            sections=[make_section("s001", 1, original_path="a.tif", plane=stored)],
         )
 
     for save_fn, suffix in ((save_quicknii, "json"), (save_visualign, "va.json")):
@@ -612,8 +604,7 @@ def _png_project(tmp_path: Path, **project_kwargs) -> Project:
         original_path=str(tmp_path / "slice.tif"),
         thumbnail_path=str(tmp_path / "thumbnails" / "slice.ome.tif"),
     )
-    atlas = AtlasRef(name="allen_mouse_25um")
-    return Project(name="p", atlas=atlas, sections=[section], working_scale=1.0, **project_kwargs)
+    return make_project(section, working_scale=1.0, **project_kwargs)
 
 
 def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
@@ -679,7 +670,7 @@ def test_quint_export_writes_one_png_per_scene(monkeypatch, tmp_path: Path):
         Section("s001", 1, czi, "", scene_index=0, resolution_thumbnail_wh=(5, 3)),
         Section("s002", 2, czi, "", scene_index=1, resolution_thumbnail_wh=(5, 3)),
     ]
-    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=sections)
+    project = make_project(*sections)
     pixel = {0: 60, 1: 200}
     monkeypatch.setattr(
         image_io,

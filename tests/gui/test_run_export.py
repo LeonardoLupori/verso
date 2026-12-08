@@ -16,13 +16,13 @@ import pytest
 from PyQt6.QtWidgets import QDialog, QMessageBox, QProgressDialog, QWidget
 
 import verso.engine
-from fakes import CORONAL_25UM, fake_atlas, make_section
+from fakes import CORONAL_25UM, fake_atlas, make_project, make_section
 from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportPlan, ExportRules, ExportRun, Step
 from verso.engine.io import export_images, export_stack
 from verso.engine.io.export_images import ExportOptions
 from verso.engine.io.export_stack import ExportStackOptions
-from verso.engine.model.project import AtlasRef, ChannelSpec, Project
+from verso.engine.model.project import ChannelSpec
 from verso.engine.quantification import QuantifyOptions
 from verso.gui.controllers import export_controller
 from verso.gui.controllers.export_controller import ExportController
@@ -176,11 +176,9 @@ def test_report_says_so_when_every_section_was_skipped(window, monkeypatch, warn
 @pytest.fixture
 def loaded(window, monkeypatch, tmp_path) -> QWidget:
     """``window`` with a saved three-section project, an atlas, and every dialog accepted."""
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="allen_mouse_25um"),
+    project = make_project(
+        *[make_section(f"s{i}", i, plane=CORONAL_25UM) for i in (1, 2, 3)],
         channels=[ChannelSpec("DAPI")],
-        sections=[make_section(f"s{i}", i, plane=CORONAL_25UM) for i in (1, 2, 3)],
         export_rules=ExportRules(no_control_points="alignment_only", no_mask="whole_image"),
     )
     window._state = SimpleNamespace(

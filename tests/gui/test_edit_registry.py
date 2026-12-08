@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from fakes import make_section
-from verso.engine.model.project import AtlasRef, Project
+from fakes import make_project, make_section
+from verso.engine.model.project import Project
 from verso.gui.state import AppState
 
 
 def _project() -> Project:
-    sections = [make_section(f"s{i}", i) for i in range(3)]
-    return Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=sections)
+    return make_project(*(make_section(f"s{i}", i) for i in range(3)))
 
 
 def test_the_store_dirty_signal_is_forwarded_once_per_transition():

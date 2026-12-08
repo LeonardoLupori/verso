@@ -9,9 +9,10 @@ import numpy as np
 import tifffile
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
+from fakes import make_project
 from verso.engine.constants import SUPPORTED_ATLASES
 from verso.engine.io.project_metadata import AtlasUnavailableError
-from verso.engine.model.project import AtlasRef, Project
+from verso.engine.model.project import AtlasRef
 from verso.gui.dialogs import new_project
 from verso.gui.dialogs.new_project import NewProjectDialog
 from verso.gui.jobs import BackgroundJob, FunctionWorker
@@ -66,7 +67,7 @@ def test_atlas_picker_offers_only_supported_atlases(qtbot, tmp_path, monkeypatch
 
     def create_project(name, location, images, **kwargs):
         received.append(kwargs["atlas_name"])
-        return Project(name="p", atlas=AtlasRef(name=kwargs["atlas_name"])), tmp_path / "p.json"
+        return make_project(atlas=AtlasRef(name=kwargs["atlas_name"])), tmp_path / "p.json"
 
     monkeypatch.setattr(new_project, "create_project", create_project)
     dlg = _dialog(qtbot, tmp_path)
@@ -84,7 +85,7 @@ def test_atlas_picker_offers_only_supported_atlases(qtbot, tmp_path, monkeypatch
 def test_new_project_is_created_off_the_ui_thread(qtbot, tmp_path, monkeypatch):
     started, release = threading.Event(), threading.Event()
     threads: list[threading.Thread] = []
-    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"))
+    project = make_project()
 
     def slow_create_project(name, location, images, **kwargs):
         threads.append(threading.current_thread())

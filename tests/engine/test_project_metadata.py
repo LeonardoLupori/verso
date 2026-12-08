@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from fakes import make_project, make_section
 from verso.engine.constants import UnsupportedAtlasError
 from verso.engine.io.project_metadata import AtlasUnavailableError, atlas_ref
 from verso.engine.model.project import AtlasRef
@@ -70,7 +71,6 @@ def test_atlas_ref_refuses_a_shape_other_than_the_registry(monkeypatch) -> None:
 
 def test_fill_section_dimensions_fills_each_section_it_can(tmp_path: Path) -> None:
     """Add images relies on this (#75): one bad image doesn't stop the rest."""
-    from fakes import make_section
     from verso.engine.io.project_metadata import fill_section_dimensions
 
     _write_tiff(tmp_path / "a.tif", 300, 200)
@@ -78,8 +78,12 @@ def test_fill_section_dimensions_fills_each_section_it_can(tmp_path: Path) -> No
         "s001",
         original_path=str(tmp_path / "a.tif"),
         thumbnail_path=str(tmp_path / "thumbnails" / "a.ome.tif"),
+        work=(0, 0),
+        full=(0, 0),
     )
-    missing = make_section("s002", original_path=str(tmp_path / "gone.tif"))
+    missing = make_section(
+        "s002", original_path=str(tmp_path / "gone.tif"), work=(0, 0), full=(0, 0)
+    )
     done = make_section("s003", original_path="never-read.tif", work=(5, 4), full=(50, 40))
 
     failed = fill_section_dimensions([good, missing, done], tmp_path, 0.5)
@@ -93,21 +97,18 @@ def test_fill_section_dimensions_fills_each_section_it_can(tmp_path: Path) -> No
 def test_import_project_styling_copies_channel_display_and_control_point_style() -> None:
     """By channel position; names and channels without a counterpart stay."""
     from verso.engine.io.project_metadata import import_project_styling
-    from verso.engine.model.project import ChannelSpec, Project
+    from verso.engine.model.project import ChannelSpec
 
-    atlas = AtlasRef(name="allen_mouse_25um")
-    target = Project(
+    target = make_project(
         name="target",
-        atlas=atlas,
         channels=[
             ChannelSpec(name="DAPI", color=(1, 2, 3), scale=1.0, gamma=1.5, visible=True),
             ChannelSpec(name="GFP", color=(4, 5, 6), scale=1.0, visible=True),
             ChannelSpec(name="RFP", color=(7, 8, 9), scale=0.9, visible=True),
         ],
     )
-    source = Project(
+    source = make_project(
         name="source",
-        atlas=atlas,
         channels=[
             ChannelSpec(name="a", color=(10, 20, 30), scale=0.4, gamma=2.5, visible=False),
             ChannelSpec(name="b", color=(40, 50, 60), scale=0.7, visible=True),

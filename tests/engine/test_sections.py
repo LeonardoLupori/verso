@@ -8,7 +8,7 @@ import pytest
 
 from fakes import make_section
 from verso.engine.io.scene_readers import SceneInfo
-from verso.engine.model.project import Section
+from verso.engine.model.project import Section, thumbnail_filename
 from verso.engine.sections import (
     ImageNameConflictError,
     NameConflict,
@@ -22,12 +22,11 @@ from verso.engine.sections import (
 
 def _section(sid: str, slice_index: int, original: str, thumbs: Path, scene: int = 0) -> Section:
     """A section whose thumbnail has the canonical name inside ``thumbs``."""
-    suffix = f"-scene{scene:02d}" if scene else ""
     return make_section(
         sid,
         slice_index,
         original_path=original,
-        thumbnail_path=str(thumbs / f"{Path(original).stem}{suffix}-thumb.ome.tif"),
+        thumbnail_path=str(thumbs / thumbnail_filename(original, scene)),
         scene_index=scene,
     )
 

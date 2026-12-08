@@ -145,8 +145,8 @@ Rules:
   with the reason (`run_deepslice_suggestions`, `save_visualign`, quantification with
   mid/coarse grouping), and the GUI uses it to disable the feature or explain why. Auto
   control points are checked in the GUI only: `register_section` takes no atlas name.
-  Every supported atlas has every capability today; tests exercise the checks with the
-  `atlas_without_capabilities` fixture.
+  Every supported atlas has every capability today; each check's test registers an atlas
+  with only that capability turned off (`register_atlas` in `tests/fakes.py`).
 - **Reading the registry.** Through `supported_atlas(name)` or `constants.SUPPORTED_ATLASES`
   at call time, never `from ... import SUPPORTED_ATLASES`, so a test can replace it.
 - **Adding an atlas.** Check its BrainGlobe manifest (space, template, terminology, shape,

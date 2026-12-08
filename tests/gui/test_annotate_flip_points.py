@@ -23,10 +23,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from fakes import make_section
-from verso.engine.io import image_io
+from fakes import make_project, make_section
 from verso.engine.model.annotation import AnnotationPoint, PointSeries
-from verso.engine.model.project import AtlasRef, Project
 from verso.engine.registration import VersoRegistration
 from verso.gui.state import AppState
 from verso.gui.views.annotate_view import AnnotateView
@@ -37,23 +35,13 @@ _W, _H = 40, 30  # round(40.5), round(29.5)
 
 
 @pytest.fixture
-def make_view(qtbot, monkeypatch):
+def make_view(qtbot, blank_images):
     """Build a real AnnotateView showing one ``_W`` x ``_H`` section with a point series."""
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 1), np.uint8)
-    )
 
     def make(flip_h: bool, flip_v: bool, original_wh=(_FULL_W, _FULL_H)) -> AnnotateView:
-        section = make_section("s1", flip_h=flip_h, flip_v=flip_v, full=original_wh)
+        section = make_section("s1", flip_h=flip_h, flip_v=flip_v, work=(_W, _H), full=original_wh)
         state = AppState()
-        state.load_project(
-            Project(
-                name="p",
-                atlas=AtlasRef(name="allen_mouse_25um"),
-                working_scale=_SCALE,
-                sections=[section],
-            )
-        )
+        state.load_project(make_project(section, working_scale=_SCALE))
         view = AnnotateView(state)
         qtbot.addWidget(view)
         view.load_section(section)

@@ -15,14 +15,13 @@ import numpy as np
 import pytest
 from PyQt6.QtWidgets import QMessageBox
 
-from fakes import CORONAL_25UM, fake_atlas, make_section
+from fakes import CORONAL_25UM, SMALL_CORONAL, fake_atlas, make_project, make_section
 from verso.engine import deepslice
 from verso.engine.auto_points import DroppedPoints
 from verso.engine.elastix import AutoCPResult, RegistrationInfo
-from verso.engine.io import image_io
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.elastix import ElastixParams
-from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
+from verso.engine.model.project import ChannelSpec, Section
 from verso.gui import menus
 from verso.gui import utils as gui_utils
 from verso.gui.controllers import job_controller
@@ -62,9 +61,7 @@ class _Harness:
     def __init__(self, monkeypatch, *sections: Section) -> None:
         monkeypatch.setattr(job_controller, "ElastixWorker", lambda: None)
         self.state = AppState()
-        self.state.load_project(
-            Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=list(sections))
-        )
+        self.state.load_project(make_project(*sections))
         self.state._atlas = fake_atlas()
         self.statuses: list[str] = []
         self.refreshes: list[None] = []
@@ -176,7 +173,7 @@ def test_deepslice_proposals_become_unsaved_align_drafts(monkeypatch):
 
 
 def test_deepslice_results_are_not_applied_to_sections_without_an_image_size(monkeypatch):
-    sized, unsized = _section("s1", 1), make_section("s2", 2)
+    sized, unsized = _section("s1", 1), make_section("s2", 2, work=(0, 0))
     h = _Harness(monkeypatch, sized, unsized)
     calls = _apply_proposal_to(monkeypatch, "s1")
     refused: list[str] = []
@@ -370,32 +367,14 @@ def test_single_section_run_without_a_result_applies_nothing(monkeypatch):
     assert [title for title, _text in h.warnings] == ["Some sections failed"]
 
 
-def test_generated_points_land_in_the_real_warp_view_as_an_undoable_draft(main_window, monkeypatch):
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((80, 100, 3), np.uint8)
-    )
-    shape = (40, 30, 20)
-    atlas = fake_atlas(
-        np.ones(shape, np.int32),
-        reference=np.full(shape, 100, np.uint8),
-        color_dict={1: (200, 50, 50)},
-    )
-    atlas.atlas_name = "allen_mouse_25um"
-    atlas.resolution_um = 25.0
-    main_window._state._atlas = atlas  # already loaded, so no atlas download starts
+def test_generated_points_land_in_the_real_warp_view_as_an_undoable_draft(open_project):
     section = make_section(
         "s001",
-        plane=[0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0],
+        plane=SMALL_CORONAL,
         cps=[copy.deepcopy(_MANUAL), copy.deepcopy(_OLD_AUTO)],
         work=(100, 80),
     )
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        channels=[ChannelSpec("c0")],
-        sections=[section],
-    )
-    main_window._state.load_project(project)
+    main_window = open_project(make_project(section, channels=[ChannelSpec("c0")]))
     main_window._switch_view(menus.VIEW_WARP)
     jobs = main_window._jobs
     jobs._auto_cp_job = SimpleNamespace(worker=SimpleNamespace(results={"s001": _found(_NEW_AUTO)}))

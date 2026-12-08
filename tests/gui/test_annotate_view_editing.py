@@ -11,10 +11,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from fakes import make_section
-from verso.engine.io import image_io
+from fakes import make_project, make_section
 from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
-from verso.engine.model.project import AtlasRef, Project
 from verso.gui.state import AppState
 from verso.gui.views.annotate_view import AnnotateView
 
@@ -23,18 +21,13 @@ _KEY = "s1.tif"  # the section's image key
 
 
 @pytest.fixture
-def make_view(qtbot, monkeypatch):
+def make_view(qtbot, blank_images):
     """Build a real AnnotateView showing one section, with ``annotation`` active."""
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((_H, _W, 1), np.uint8)
-    )
 
     def make(annotation, *, flip_h: bool = False) -> AnnotateView:
-        section = make_section("s1", flip_h=flip_h, full=(2 * _W, 2 * _H))
+        section = make_section("s1", flip_h=flip_h, work=(_W, _H), full=(2 * _W, 2 * _H))
         state = AppState()
-        state.load_project(
-            Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=[section])
-        )
+        state.load_project(make_project(section))
         view = AnnotateView(state)
         qtbot.addWidget(view)
         view.load_section(section)

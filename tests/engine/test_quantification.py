@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from fakes import fake_atlas
+from fakes import fake_atlas, make_project, register_atlas
 from verso.engine import quantification
 from verso.engine.atlas import AtlasVolume
 from verso.engine.cancel import Cancelled
@@ -144,10 +144,9 @@ def _make_project(
             )
         )
 
-    project = Project(
-        name="t",
+    project = make_project(
+        *sections,
         atlas=AtlasRef(name="allen_mouse_25um", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
-        sections=sections,
         channels=[ChannelSpec(name=f"C{c}") for c in range(n_channels)],
         working_scale=work_w / full_w,
     )
@@ -430,10 +429,9 @@ def _known_project(
         alignment=Alignment.from_plane(_anchoring(3.0)),
         warp=WarpState(control_points=[]),
     )
-    project = Project(
-        name="t",
+    project = make_project(
+        section,
         atlas=AtlasRef(name="allen_mouse_25um", resolution_um=_RES_UM, shape=(_AP, _DV, _LR)),
-        sections=[section],
         channels=[ChannelSpec(name="C0"), ChannelSpec(name="C1")],
         working_scale=work_w / full_w,
     )
@@ -643,11 +641,9 @@ def test_intensity_aggregate_levels(tmp_path):
     ]
 
 
-def test_grouping_refused_without_allen_terminology_before_loading_the_atlas(
-    tmp_path, monkeypatch, atlas_without_capabilities
-):
+def test_grouping_refused_without_allen_terminology_before_loading_the_atlas(tmp_path, monkeypatch):
     project, pdir, _atlas = _make_project(tmp_path)
-    project.atlas = AtlasRef(name=atlas_without_capabilities.name)
+    project.atlas = AtlasRef(name=register_atlas(monkeypatch, allen_terminology=False).name)
     monkeypatch.setattr(
         "verso.engine.atlas.AtlasVolume", lambda name: pytest.fail("loaded the atlas")
     )

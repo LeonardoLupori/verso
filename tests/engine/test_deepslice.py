@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from fakes import make_section
+from fakes import make_project, make_section, register_atlas
 from verso.engine import deepslice
 from verso.engine.anchoring import anchoring_center, reset_in_progress_to_default_proposals
 from verso.engine.cancel import Cancelled
@@ -49,7 +49,7 @@ def _bare_project(indices: list[int], **section_kwargs) -> Project:
         make_section(f"s{i + 1:03d}", index, work=(100, 80), **section_kwargs)
         for i, index in enumerate(indices)
     ]
-    return Project(name="deep", atlas=AtlasRef(name="allen_mouse_25um"), sections=sections)
+    return make_project(*sections)
 
 
 def _project(tmp_path: Path, indices: list[int], names: list[str] | None = None) -> Project:
@@ -128,9 +128,9 @@ def test_deepslice_refuses_non_coronal_projects():
     assert deepslice_unsupported_reason(project) == "DeepSlice supports coronal projects only."
 
 
-def test_deepslice_refuses_atlases_outside_ccf_space(atlas_without_capabilities):
+def test_deepslice_refuses_atlases_outside_ccf_space(monkeypatch):
     project = _bare_project([1, 2])
-    project.atlas = AtlasRef(name=atlas_without_capabilities.name)
+    project.atlas = AtlasRef(name=register_atlas(monkeypatch, ccf_space=False).name)
     reason = deepslice_unsupported_reason(project)
     assert reason is not None and "CCFv3" in reason
 
@@ -519,12 +519,7 @@ def _ome_tiff_project(tmp_path: Path, channels, planes: np.ndarray | None = None
     section = make_section(
         "s001", 1, original_path=str(original), thumbnail_path=str(thumb), **section_kwargs
     )
-    return Project(
-        name="multich",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        sections=[section],
-        channels=list(channels),
-    )
+    return make_project(section, channels=list(channels))
 
 
 def _png_source_project(tmp_path: Path, channels) -> Project:
@@ -537,10 +532,8 @@ def _png_source_project(tmp_path: Path, channels) -> Project:
     tmp_path.mkdir(parents=True, exist_ok=True)
     img_path = tmp_path / "s001.png"
     Image.new("RGB", (50, 40), color=(40, 90, 200)).save(img_path)
-    return Project(
-        name="photo",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        sections=[Section("s001", 1, str(img_path), str(img_path))],
+    return make_project(
+        make_section("s001", original_path=str(img_path), thumbnail_path=str(img_path)),
         channels=list(channels),
     )
 

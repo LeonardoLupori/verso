@@ -4,15 +4,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 from PyQt6.QtWidgets import QGroupBox
 
-from fakes import CORONAL_25UM, fake_atlas, make_section
+from fakes import CORONAL_25UM, SMALL_CORONAL, make_project, make_section
 from verso.engine.export_rules import RULES, ExportRules, ExportStopped, Step, check_sections
-from verso.engine.io import image_io
 from verso.engine.model.alignment import ControlPoint
-from verso.engine.model.project import AtlasRef, Project, Section
+from verso.engine.model.project import Section
 from verso.engine.quantification import QUANTIFY_USES
 from verso.gui import menus
 from verso.gui.controllers.export_controller import ExportController
@@ -92,7 +90,7 @@ def _controller(monkeypatch, project, choices, new_rules=None):
 
 
 def test_changing_the_rules_from_the_stop_prompt_lets_the_export_continue(monkeypatch):
-    project = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a", cps=False)])
+    project = make_project(_section("a", cps=False))
     controller, _shown = _controller(
         monkeypatch,
         project,
@@ -107,30 +105,22 @@ def test_changing_the_rules_from_the_stop_prompt_lets_the_export_continue(monkey
 
 def test_show_sections_hands_the_window_the_sections_that_stop_the_export(monkeypatch):
     sections = [_section("ok"), _section("guess", saved=False)]
-    project = Project(name="p", atlas=AtlasRef(name="a"), sections=sections)
+    project = make_project(*sections)
     controller, shown = _controller(monkeypatch, project, [rules_ui.SHOW_SECTIONS])
 
     assert controller._check_rules(project, sections, {Step.ALIGNMENT}) is None
     assert shown == [{"guess"}]
 
 
-def test_show_sections_switches_to_the_overview_and_selects_them(main_window, monkeypatch):
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((80, 100, 3), np.uint8)
-    )
-    atlas = fake_atlas(np.ones((40, 30, 20), np.int32))
-    atlas.atlas_name = "allen_mouse_25um"
-    atlas.resolution_um = 25.0
-    main_window._state._atlas = atlas  # already loaded, so no atlas download starts
-    plane = [0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]
+def test_show_sections_switches_to_the_overview_and_selects_them(open_project, monkeypatch):
     sections = [
-        make_section("s001", 1, plane=plane, work=(100, 80)),
+        make_section("s001", 1, plane=SMALL_CORONAL, work=(100, 80)),
         make_section("s002", 2, work=(100, 80)),
-        make_section("s003", 3, plane=plane, work=(100, 80)),
+        make_section("s003", 3, plane=SMALL_CORONAL, work=(100, 80)),
         make_section("s004", 4, work=(100, 80)),
     ]
-    project = Project(name="p", atlas=AtlasRef(name="allen_mouse_25um"), sections=sections)
-    main_window._state.load_project(project)
+    project = make_project(*sections)
+    main_window = open_project(project)
     main_window.show()
     main_window._switch_view(menus.VIEW_PREP)
     monkeypatch.setattr(rules_ui, "ask_after_export_stopped", lambda *_: rules_ui.SHOW_SECTIONS)
@@ -151,7 +141,7 @@ def test_show_sections_switches_to_the_overview_and_selects_them(main_window, mo
 def test_the_export_does_not_run_when_the_stop_prompt_is_not_resolved(
     monkeypatch, choices, new_rules
 ):
-    project = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a", cps=False)])
+    project = make_project(_section("a", cps=False))
     controller, shown = _controller(monkeypatch, project, choices, new_rules=new_rules)
 
     plan = controller._check_rules(project, project.sections, {Step.ALIGNMENT, Step.CONTROL_POINTS})
@@ -253,7 +243,7 @@ _CHANGED = ExportRules(no_control_points="alignment_only")
 
 
 def test_saving_the_rules_dialog_stores_the_rules_and_writes_the_project(monkeypatch):
-    project = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a")])
+    project = make_project(_section("a"))
     controller, _state, seen = _rules_editor(monkeypatch, project)
 
     assert controller.edit_export_rules() == _CHANGED
@@ -269,7 +259,7 @@ def test_saving_the_rules_dialog_stores_the_rules_and_writes_the_project(monkeyp
     ids=["dialog cancelled", "nothing changed"],
 )
 def test_the_rules_dialog_without_a_change_writes_nothing(monkeypatch, answer):
-    project = Project(name="p", atlas=AtlasRef(name="a"), sections=[_section("a")])
+    project = make_project(_section("a"))
     controller, _state, seen = _rules_editor(monkeypatch, project, **answer)
 
     assert controller.edit_export_rules() is None
@@ -285,11 +275,7 @@ def test_overview_shows_a_ready_column_that_follows_the_rules():
     from verso.gui.state import AppState
     from verso.gui.views.overview_view import _COL_READY, OverviewView
 
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="a"),
-        sections=[_section("a"), _section("b", saved=False)],
-    )
+    project = make_project(_section("a"), _section("b", saved=False))
     state = AppState()
     state.load_project(project)
     view = OverviewView(state)

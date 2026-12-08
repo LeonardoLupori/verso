@@ -17,75 +17,44 @@ import pytest
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import QMessageBox
 
-from fakes import fake_atlas, make_section
+from fakes import SMALL_CORONAL, make_project, make_section
 from verso.engine import deepslice, drafts
 from verso.engine.drafts import SavedSteps
 from verso.engine.export_rules import ExportRules
-from verso.engine.io import image_io
 from verso.engine.io.annotation_io import load_annotations
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
-from verso.engine.model.project import AtlasRef, ChannelSpec, Project
+from verso.engine.model.project import ChannelSpec, Project
 from verso.gui import file_dialogs, menus
 from verso.gui import main_window as main_window_module
 from verso.gui.controllers import job_controller, project_controller
 from verso.gui.dialogs.export_rules import ExportRulesDialog
 from verso.gui.dialogs.new_project import SaveProjectAsDialog
 
-_SHAPE = (40, 30, 20)  # (AP, DV, LR)
-_PLANE = [0.0, 20.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 30.0]  # coronal, inside _SHAPE
-
-
-def _atlas():
-    """A fake atlas with one coloured region, so the Align overlay really renders."""
-    atlas = fake_atlas(
-        np.ones(_SHAPE, np.int32),
-        reference=np.full(_SHAPE, 100, np.uint8),
-        color_dict={1: (200, 50, 50)},
-    )
-    atlas.atlas_name = "allen_mouse_25um"
-    atlas.resolution_um = 25.0
-    return atlas
-
-
-@pytest.fixture(autouse=True)
-def _working_image(monkeypatch):
-    monkeypatch.setattr(
-        image_io, "ensure_working_copy", lambda _section, _scale: np.zeros((80, 100, 3), np.uint8)
-    )
-
 
 @pytest.fixture
-def opened(main_window, tmp_path):
+def opened(open_project, tmp_path):
     """The window with a saved three-section project open: ``(window, project_path)``.
 
     s001 has a saved alignment; s002 and s003 carry only automatic proposals.
     """
-    main_window._state._atlas = _atlas()  # already loaded, so no atlas download starts
     thumbnails = tmp_path / "thumbnails"
     sections = [
         make_section(
             f"s00{i}",
             i,
             thumbnail_path=str(thumbnails / f"s00{i}.ome.tif"),
-            plane=_PLANE if i == 1 else None,
+            plane=SMALL_CORONAL if i == 1 else None,
             work=(100, 80),
             full=(1000, 800),
         )
         for i in (1, 2, 3)
     ]
-    project = Project(
-        name="p",
-        atlas=AtlasRef(name="allen_mouse_25um"),
-        channels=[ChannelSpec("c0")],
-        sections=sections,
-    )
     path = tmp_path / "project-verso.json"
-    project.save(path)
-    main_window._state.load_project(project, path)
-    yield main_window, path
+    window = open_project(make_project(*sections, channels=[ChannelSpec("c0")]), path)
+    yield window, path
     # A failing test may leave annotation edits behind; closing the window at
     # teardown would then wait on the real "Unsaved changes" prompt.
-    main_window._annotations._dirty = False
+    window._annotations._dirty = False
 
 
 def _count_project_writes(monkeypatch) -> list:
@@ -156,7 +125,7 @@ def _saved_point_on_s1(window) -> ControlPoint:
 
 def _run_deepslice_on_s1(window, monkeypatch) -> list[float]:
     """DeepSlice proposes a plane for s001, emptying its control points; returns the plane."""
-    proposed = [v + 2.0 for v in _PLANE]
+    proposed = [v + 2.0 for v in SMALL_CORONAL]
 
     def apply_deepslice_suggestions(project, _result, *, reverse_axis):
         section = project.sections[0]
@@ -219,7 +188,7 @@ def test_prep_save_writes_the_mask_and_no_unsaved_plane_or_points(opened):
 
     in_file = _in_file(path, 0)
     assert in_file.preprocessing.slice_mask_path
-    assert in_file.alignment.stored_anchoring == _PLANE
+    assert in_file.alignment.stored_anchoring == SMALL_CORONAL
     assert in_file.warp.control_points == []
     assert window._state.is_dirty(s1.id, "align") and window._state.is_dirty(s1.id, "warp")
 
@@ -235,7 +204,7 @@ def test_a_settings_write_keeps_unsaved_edits_out_of_the_file(opened):
 
     on_disk = Project.load(path)
     assert on_disk.cp_size == 23
-    assert on_disk.sections[0].alignment.stored_anchoring == _PLANE
+    assert on_disk.sections[0].alignment.stored_anchoring == SMALL_CORONAL
     assert on_disk.sections[0].warp.control_points == []
     assert window._state.is_dirty(s1.id, "align") and window._state.is_dirty(s1.id, "warp")
 
@@ -263,7 +232,7 @@ def test_warp_save_without_points_leaves_an_unsaved_plane_edit_unsaved(opened):
 
     window._saves.on_save("warp")
 
-    assert _in_file(path, 0).alignment.stored_anchoring == _PLANE
+    assert _in_file(path, 0).alignment.stored_anchoring == SMALL_CORONAL
     assert window._state.is_dirty(s1.id, "align")
 
 
@@ -291,8 +260,8 @@ def test_clear_edits_after_deepslice_brings_back_the_plane_and_its_points(opened
 
     window._saves.on_revert("align")  # "Clear edits"
 
-    assert s1.alignment.stored_anchoring == _PLANE and s1.alignment.is_registered
-    assert s1.alignment.current_anchoring == _PLANE
+    assert s1.alignment.stored_anchoring == SMALL_CORONAL and s1.alignment.is_registered
+    assert s1.alignment.current_anchoring == SMALL_CORONAL
     assert s1.warp.control_points == [point]
     assert not window._state.any_dirty()
 
@@ -358,7 +327,7 @@ def test_a_batch_clear_is_what_later_writes_hold(opened, monkeypatch):
 
     assert s1.warp.control_points == []
     assert _in_file(path, 0).warp.control_points == []
-    assert _in_file(path, 0).alignment.stored_anchoring == _PLANE
+    assert _in_file(path, 0).alignment.stored_anchoring == SMALL_CORONAL
 
 
 def test_changing_the_export_rules_asks_nothing_and_leaves_unsaved_edits_unsaved(
@@ -380,7 +349,7 @@ def test_changing_the_export_rules_asks_nothing_and_leaves_unsaved_edits_unsaved
     assert asked == []
     on_disk = Project.load(path)
     assert on_disk.export_rules == ExportRules(no_control_points="alignment_only")
-    assert on_disk.sections[0].alignment.stored_anchoring == _PLANE
+    assert on_disk.sections[0].alignment.stored_anchoring == SMALL_CORONAL
     assert s1.alignment.current_anchoring == edited and window._state.is_dirty(s1.id, "align")
 
 
@@ -399,7 +368,8 @@ def test_a_committed_channel_edit_is_in_the_file_at_once(opened):
 
     on_disk = Project.load(path)
     assert on_disk.channels == [renamed]
-    assert on_disk.sections[0].alignment.stored_anchoring == _PLANE  # the draft stays a draft
+    # The draft stays a draft.
+    assert on_disk.sections[0].alignment.stored_anchoring == SMALL_CORONAL
     assert window._state.is_dirty(s1.id, "align")
 
     window._project.discard_all()  # a setting is not a draft: Discard keeps it
@@ -685,7 +655,8 @@ def test_discard_all_reloads_the_last_saved_project(opened):
     assert state.project_path == path
     assert not state.any_dirty()
     r1, r2, _r3 = state.project.sections
-    assert r1.alignment.current_anchoring == _PLANE and r1.alignment.stored_anchoring == _PLANE
+    assert r1.alignment.current_anchoring == SMALL_CORONAL
+    assert r1.alignment.stored_anchoring == SMALL_CORONAL
     assert r2.warp.control_points == [] and not r2.preprocessing.flip_horizontal
     assert state.section_index == 0
 
@@ -773,7 +744,7 @@ def test_discard_at_the_prompt_reloads_the_project_and_lets_the_caller_proceed(o
     assert window.confirm_discard_active_draft() is True
 
     assert window._state.project is not before
-    assert window._state.project.sections[0].alignment.current_anchoring == _PLANE
+    assert window._state.project.sections[0].alignment.current_anchoring == SMALL_CORONAL
     assert not window._state.any_dirty() and not window._annotations.is_dirty()
     assert path.read_text(encoding="utf-8") == saved_file
     assert not (path.parent / "annotations").exists()
