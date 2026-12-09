@@ -271,6 +271,13 @@ def test_a_failed_write_is_reported(harness, monkeypatch):
     assert harness.boxes == ["Cannot save project"]
 
 
+def test_save_all_fails_when_the_annotations_cannot_be_saved(harness):
+    """A close or an open-other-project then keeps the window and the edits."""
+    harness.window._annotations = SimpleNamespace(is_dirty=lambda: True, save=lambda: False)
+
+    assert harness.controller.save_all() is False
+
+
 # ---------------------------------------------------------------------------
 # Import settings from another project
 # ---------------------------------------------------------------------------

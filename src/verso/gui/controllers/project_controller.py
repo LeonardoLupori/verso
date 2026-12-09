@@ -270,7 +270,8 @@ class ProjectController:
         has been written.
 
         Returns True if the project was saved; False if there's no project, the
-        user cancelled the file prompt, or the write failed.
+        user cancelled the file prompt, or the project or its annotations could
+        not be written.
         """
         from verso.engine.drafts import commit_alignment, commit_prep_draft, commit_warp
 
@@ -322,12 +323,12 @@ class ProjectController:
 
         # 5. Flush unsaved annotations (a project-global resource with its own
         #    folder). Guarded on dirty so untouched projects don't grow an empty
-        #    annotations/ folder on every save.
-        if self._window._annotations.is_dirty():
-            self._window._annotations.save()
+        #    annotations/ folder on every save. A failure has been reported.
+        annotations = self._window._annotations
+        saved = not annotations.is_dirty() or annotations.save()
 
         self._window.sync_dependent_ui()
-        return True
+        return saved
 
     def save_project_as(self) -> None:
         """Save a copy of the project in a new folder and continue in the copy.
