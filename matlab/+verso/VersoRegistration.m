@@ -12,6 +12,9 @@ classdef VersoRegistration < handle
     %   A slice is addressed by its section id, or by the original image's
     %   file stem or basename (same resolution rules as the Python side).
     %
+    %   Atlas coordinates are BrainGlobe's, in (LR, AP, DV) order: voxel j
+    %   (0-based) covers [j, j + 1) on every axis.
+    %
     %   Atlas volumes (annotation/reference) are read from the BrainGlobe v3
     %   atlas cache shared with Python's brainglobe_atlasapi, and downloaded
     %   into it if necessary, the first time image_to_atlas is called -- see

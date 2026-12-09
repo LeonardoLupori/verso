@@ -15,11 +15,11 @@ from verso.engine.io.quint_import import (
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 
 # A coronal plane as QuickNII/VisuAlign write it, and the same plane in VERSO's
-# convention (Allen 25 µm: AP -> 527 - AP, DV -> 319 - DV, AP/DV vectors negated).
-_FILE_PLANE = [0.0, 160.0, 319.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]
-_VERSO_PLANE = [0.0, 367.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+# convention (Allen 25 µm: AP -> 528 - AP, DV -> 320 - DV, AP/DV vectors negated).
+_FILE_PLANE = [0.0, 160.0, 320.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]
+_VERSO_PLANE = [0.0, 368.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
 # A sagittal plane (u along AP, v along DV) in the file's convention.
-_SAGITTAL_FILE_PLANE = [200.0, 100.0, 319.0, 0.0, 300.0, 0.0, 0.0, 0.0, -320.0]
+_SAGITTAL_FILE_PLANE = [200.0, 100.0, 320.0, 0.0, 300.0, 0.0, 0.0, 0.0, -320.0]
 
 _MARKERS = [[500.0, 240.0, 520.0, 232.0], [100.0, 640.0, 50.0, 664.0]]
 

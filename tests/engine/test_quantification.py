@@ -90,7 +90,15 @@ def _fake_atlas() -> AtlasVolume:
 
 
 def _anchoring(position: float) -> list[float]:
-    return _fake_atlas().canonical_plane_anchoring(position, axis=1)
+    """The full coronal plane at AP ``position``, moved 0.75 voxel down.
+
+    On a 12-row image (2/3 voxel per row) row 0 then reads DV voxel 0 (the
+    background strip), rows 1-10 the regions below it, and row 11 lies outside
+    the atlas.
+    """
+    plane = _fake_atlas().canonical_plane_anchoring(position, axis=1)
+    plane[2] += 0.75
+    return plane
 
 
 # ---------------------------------------------------------------------------
@@ -661,9 +669,10 @@ def test_intensity_hemisphere_split_conserves_and_labels(tmp_path):
         hemis.setdefault(r["region_id"], set()).add(r["hemisphere"])
     assert hemis[10] == {"l"}
     assert hemis[20] == {"r"}
-    # Out-of-atlas pixels (region 0, edge pixels whose voxel is out of bounds) have
-    # no defined hemisphere and pool into the "none" bucket — nothing is dropped.
-    assert hemis[0] == {"none"}
+    # Region 0 is the background strip, inside the atlas in both hemispheres, and
+    # the out-of-atlas bottom row: those pixels have no defined hemisphere and
+    # pool into the "none" bucket — nothing is dropped.
+    assert hemis[0] == {"l", "r", "none"}
 
 
 @pytest.mark.parametrize(
@@ -988,13 +997,14 @@ def test_quantify_dots_intensity_is_the_mean_of_the_disk(tmp_path, diameter, row
 def test_dots_ccf_is_ap_dv_lr_in_microns(tmp_path):
     project, pdir, atlas = _known_project(tmp_path)
     # A quarter of the way across (LR) and half-way down (DV) a full coronal
-    # plane of the 8-voxel, 25 um atlas (200 um per axis), at AP voxel 3.
+    # plane of the 8-voxel, 25 um atlas (200 um per axis), at AP voxel 3,
+    # which _anchoring moves 0.75 voxel down.
     _add_points(pdir, project.sections[0], [(4.0, 6.0)])
     (row,) = quantify_dots(project, "cells", project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)[
         "dots"
     ]
     assert row["x_ccf"] == pytest.approx(75.0)  # AP: 3 voxels
-    assert row["y_ccf"] == pytest.approx(100.0)  # DV: half of 200 um
+    assert row["y_ccf"] == pytest.approx(118.75)  # DV: 0.75 + 4 voxels
     assert row["z_ccf"] == pytest.approx(50.0)  # LR: a quarter of 200 um
 
 

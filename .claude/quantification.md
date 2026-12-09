@@ -41,7 +41,7 @@ quantification from their own pipeline using only `project-verso.json`.
 | **Dots density** | `dots_density = n_dots / n_pixels` (per pixel). No pixel-size value is added to the model. |
 | **Output granularity** | **Pooled project-wide** by default — one row per region, aggregated across all included slices. A dialog checkbox **"Separate output per slice"** (default off) instead emits one independent output per section: every file (and every returned records list) is produced once per slice rather than pooled. |
 | **Hemisphere split** | Dialog checkbox **"Separate left/right hemispheres"** (default off; `QuantifyOptions.split_hemispheres`). When on, every per-region row (intensity, area, dots-per-region, and their mid/coarse variants) and each per-dot row gain a `hemisphere` column valued `l` / `r` (or `none` for out-of-atlas background). See §4.4. |
-| **Dot CCF coords** | **Allen CCFv3 microns**, axis order `x=AP, y=DV, z=LR` (PyNutil/QUINT convention). |
+| **Dot CCF coords** | **Allen CCFv3 microns**, axis order `x=AP, y=DV, z=LR`, in BrainGlobe's frame (see [data-model.md](data-model.md#anchoring-format)). |
 | **Which sections are used** | The project's **export rules** (`project.export_rules`, edited in Export ▸ Export rules…; `engine/export_rules.py`), shared by every export. Quantification uses every step (`QUANTIFY_USES`). Per missing step: **no saved alignment** ⇒ stop (default) or skip the section; **no warp control points** ⇒ stop (default) or map with the alignment only; **no slice mask** ⇒ stop (default) or use the whole image. A section counts as aligned only with a saved, `complete` alignment (`Alignment.registered_anchoring`) — automatic proposals never count. A saved alignment with unsaved edits always stops. A stop raises `ExportStopped` listing the sections; scripts can pass `rules=ExportRules(...)` to override the project's rules. Every run writes `export_info.json` (rules used, sections exported / skipped / with a fallback). |
 | **Channel columns** | `mean_ch_<Name>` and `tot_ch_<Name>` where `<Name>` is the slugified `ChannelSpec.name`. All channels quantified. **No median** — mean is sufficient. |
 | **Dot intensity** | Optional `mean_intensity_ch_<Name>` for **one or more user-chosen channels**; circle **diameter in original px** (default 1 px = the single pixel under the dot). |
@@ -103,7 +103,7 @@ one function that assembles this. **All mask/label resizing uses nearest-neighbo
 (these are integer maps): the working→full-res mask upsample and the area-mask
 upsample. The atlas labels are not resized at all: `image_to_atlas` maps every
 full-resolution pixel to its atlas voxel and reads the label there
-(`AtlasVolume.sample_labels_at`, VisuAlign's voxel selection).
+(`AtlasVolume.sample_labels_at`).
 
 ---
 
@@ -195,7 +195,7 @@ it is correct for asymmetric atlases too.
 > the QuickNII import/export path (`quint_io._to_quicknii_convention`) is unchanged.
 
 - **Sampling.** A new `AtlasVolume.sample_hemispheres_at` mirrors
-  `sample_labels_at` (identical VisuAlign/QUINT voxel selection), and
+  `sample_labels_at` (the same voxel selection), and
   `VersoRegistration.image_to_atlas` gained a `kind="hemisphere"` that carries it
   through the **same** affine + Delaunay + flip warp as the region labels. The
   per-pixel hemisphere map is therefore pixel-matched 1:1 with the label map — no

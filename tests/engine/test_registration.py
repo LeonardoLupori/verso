@@ -369,24 +369,32 @@ def _reg_with_fake_volume(sections: list[Section]) -> VersoRegistration:
 
 
 # The tests below use one plain section at AP 10: its 96x64 image covers LR
-# 0..24 (4 px per voxel) and DV 0..16 (4 px per voxel). Sampling floors LR and
-# ceils DV, so column c reads LR voxel c // 4 and row r reads DV voxel
-# ceil(r / 4): region 2 starts at column 48, and rows 61..63 read DV 16, which
-# is outside the 16-voxel atlas.
+# 0..24 (4 px per voxel) and DV 1..17 (4 px per voxel). Sampling floors, so
+# column c reads LR voxel c // 4 and row r reads DV voxel 1 + r // 4: region 2
+# starts at column 48, and rows 60..63 read DV 16, which is outside the
+# 16-voxel atlas.
+
+
+def _plain_section(**kwargs) -> Section:
+    sec = _section("s1", 10.0, full=(96, 64), work=(48, 32), **kwargs)
+    plane = _anchoring(10.0)
+    plane[2] += 1.0
+    sec.alignment = Alignment.from_plane(plane)
+    return sec
 
 
 def _plain_reg() -> VersoRegistration:
-    return _reg_with_fake_volume([_section("s1", 10.0, full=(96, 64), work=(48, 32))])
+    return _reg_with_fake_volume([_plain_section()])
 
 
 def test_image_to_atlas_annotation():
     labels, in_bounds = _plain_reg().image_to_atlas("s1", kind="annotation", return_valid=True)
 
     expected_inside = np.zeros((64, 96), dtype=bool)
-    expected_inside[:61] = True
+    expected_inside[:60] = True
     expected = np.zeros((64, 96), dtype=np.int32)
-    expected[:61, :48] = 1
-    expected[:61, 48:] = 2
+    expected[:60, :48] = 1
+    expected[:60, 48:] = 2
     assert labels.dtype == np.int32
     np.testing.assert_array_equal(in_bounds, expected_inside)
     np.testing.assert_array_equal(labels, expected)
@@ -399,10 +407,29 @@ def test_image_to_atlas_matches_pointwise_lookup_at_pixel_indices():
     reg = _plain_reg()
     labels = reg.image_to_atlas("s1", kind="annotation")
 
-    pts = np.array([[5, 5], [47, 10], [48, 10], [90, 60]])  # (col, row)
+    pts = np.array([[5, 5], [47, 10], [48, 10], [90, 50]])  # (col, row)
     lr = reg.coord_image_to_atlas("s1", pts)[:, 0]
-    np.testing.assert_allclose(lr, [1.25, 11.75, 12.0, 22.5])
+    np.testing.assert_allclose(lr, [1.25, 11.75, 12.0, 22.5])  # 12.0: on a face
     np.testing.assert_array_equal(labels[pts[:, 1], pts[:, 0]], [1, 1, 2, 2])
+
+
+def test_a_pixels_coordinate_looked_up_in_brainglobe_is_the_voxel_it_is_labelled_with():
+    # #118. BrainGlobe's voxel j covers [j, j + 1) on every axis. Every voxel has
+    # its own label, the plane is tilted on all three axes with no pixel exactly
+    # on a voxel face, and the full-res image is twice the working one.
+    annotation = 1 + np.arange(_AP * _DV * _LR, dtype=np.int32).reshape(_AP, _DV, _LR)
+    sec = _section("s1", 10.0, full=(194, 142), work=(97, 71))
+    sec.alignment = Alignment.from_plane([0.37, 9.413, 0.291, 23.1, 0.83, 0.47, -0.29, -0.61, 15.2])
+    reg = _reg([sec])
+    reg._atlas_volume = fake_atlas(annotation)
+
+    labels, inside = reg.image_to_atlas("s1", kind="annotation", return_valid=True)
+    rows, cols = np.nonzero(inside)
+    xyz = reg.coord_image_to_atlas("s1", np.column_stack([cols, rows]).astype(float))
+    lr, ap, dv = np.floor(xyz).astype(int).T
+
+    assert inside.mean() > 0.5
+    np.testing.assert_array_equal(annotation[ap, dv, lr], labels[rows, cols])
 
 
 def test_image_to_atlas_annotation_with_warp():
@@ -426,9 +453,7 @@ def test_image_to_atlas_flips_mirror_pixels_exactly(kind, flip_h, flip_v):
     # so its per-pixel atlas map must be the exact pixel mirror of the
     # unflipped one -- not shifted by a pixel, with no edge row/column lost.
     flat = _plain_reg()
-    flip = _reg_with_fake_volume(
-        [_section("s1", 10.0, full=(96, 64), work=(48, 32), flip_h=flip_h, flip_v=flip_v)]
-    )
+    flip = _reg_with_fake_volume([_plain_section(flip_h=flip_h, flip_v=flip_v)])
 
     img_flat, valid_flat = flat.image_to_atlas("s1", kind=kind, return_valid=True)
     img_flip, valid_flip = flip.image_to_atlas("s1", kind=kind, return_valid=True)
@@ -447,23 +472,23 @@ def test_image_to_atlas_template():
     assert gray.shape == (64, 96)
     assert gray.dtype == np.uint8
     # Voxel value 3840 + 24 dv + lr, scaled by 255 / 7679 and truncated.
-    assert gray[0, 0] == 127  # dv 0, lr 0: 3840 -> 127.52
-    assert gray[8, 40] == 129  # dv 2, lr 10: 3898 -> 129.44
+    assert gray[0, 0] == 128  # dv 1, lr 0: 3864 -> 128.31
+    assert gray[8, 40] == 130  # dv 3, lr 10: 3922 -> 130.24
     assert gray[5, 95] == 129  # dv 2, lr 23: 3911 -> 129.87
-    assert gray[60, 95] == 140  # dv 15, lr 23: 4223 -> 140.24
-    assert in_bounds[:61].all()
-    assert not in_bounds[61:].any()
-    np.testing.assert_array_equal(gray[61:], 0)
+    assert gray[59, 95] == 140  # dv 15, lr 23: 4223 -> 140.24
+    assert in_bounds[:60].all()
+    assert not in_bounds[60:].any()
+    np.testing.assert_array_equal(gray[60:], 0)
 
 
 def test_image_to_atlas_boundary():
     boundary = _plain_reg().image_to_atlas("s1", kind="boundary")
 
     # One-pixel edges, on the left/top pixel of each differing pair: column 47
-    # (region 1 | 2) and row 60 (brain above the out-of-atlas rows).
+    # (region 1 | 2) and row 59 (brain above the out-of-atlas rows).
     expected = np.zeros((64, 96), dtype=bool)
-    expected[:61, 47] = True
-    expected[60, :] = True
+    expected[:60, 47] = True
+    expected[59, :] = True
     assert boundary.dtype == np.bool_
     np.testing.assert_array_equal(boundary, expected)
 
@@ -472,8 +497,8 @@ def test_image_to_atlas_hemisphere():
     hemi = _plain_reg().image_to_atlas("s1", kind="hemisphere")
 
     expected = np.zeros((64, 96), dtype=np.uint8)
-    expected[:61, :48] = 2
-    expected[:61, 48:] = 1
+    expected[:60, :48] = 2
+    expected[:60, 48:] = 1
     assert hemi.dtype == np.uint8
     np.testing.assert_array_equal(hemi, expected)
 
@@ -504,13 +529,10 @@ def test_image_to_atlas_gives_the_same_map_in_row_chunks(monkeypatch, rows_per_c
     labels = reg.image_to_atlas("s1", kind="annotation")
 
     # On-disk row r is displayed as row d (63 - r when flipped), which reads DV
-    # voxel ceil(d / 4); d > 60 reads DV 16, outside the atlas. Column c reads
-    # LR voxel c // 4. The plane is at AP 10.
+    # voxel d // 4. Column c reads LR voxel c // 4. The plane is at AP 10.
     rows = np.arange(64)
     shown = 63 - rows if flip_v else rows
-    dv = -(-shown // 4)
-    expected = 1 + 384 * 10 + 24 * dv[:, None] + (np.arange(96) // 4)[None, :]
-    expected[shown > 60] = 0
+    expected = 1 + 384 * 10 + 24 * (shown // 4)[:, None] + (np.arange(96) // 4)[None, :]
     np.testing.assert_array_equal(labels, expected)
 
 

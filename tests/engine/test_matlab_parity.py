@@ -159,7 +159,7 @@ _VOXEL_INPUTS = [
             [32.999999999999993, 52.000000000000014, 51.999999999999986],
             [33.0, 9.9999999999999982, 10.000000000000002],
             [51.000000000000007, 4.0, 4.0],
-            [33.0 - 1e-6, 10.0 + 1e-6, 52.0 - 1e-6],
+            [33.0 - 1e-6, 10.0 - 1e-6, 52.0 - 1e-6],
         ],
     ),
 ]
@@ -223,10 +223,9 @@ def _reference_cases() -> list[dict]:
     reference = (np.arange(np.prod(shape)) % 517).astype(np.uint16).reshape(shape)
     atlas = fake_atlas(reference=reference)
 
-    # One point inside each voxel: lr -> floor, ap/dv -> ceil (see
-    # _sample_voxel_indices), so lr = i + 0.5, ap = j - 0.5, dv = k - 0.5.
+    # One point at the centre of each voxel: voxel j covers [j, j + 1).
     ap, dv, lr = np.meshgrid(*(np.arange(n) for n in shape), indexing="ij")
-    coords = np.column_stack([lr.ravel() + 0.5, ap.ravel() - 0.5, dv.ravel() - 0.5])
+    coords = np.column_stack([lr.ravel(), ap.ravel(), dv.ravel()]) + 0.5
     coords = np.vstack([coords, [[-1.0, 1.0, 1.0], [5.0, 4.5, 1.0], [5.0, 1.0, 11.5]]])
     gray, inside = atlas.sample_reference_at(coords)
     return [

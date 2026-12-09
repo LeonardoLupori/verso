@@ -22,6 +22,10 @@ Coordinate conventions
   before the transform (and un-mirrored on the way back).
 - Atlas output defaults to **voxels** (``units="voxel"``); ``"um"`` scales by the
   atlas ``resolution_um`` and ``"mm"`` by ``resolution_um / 1000``.
+- Atlas coordinates are BrainGlobe's: voxel ``j`` covers ``[j, j + 1)`` on every
+  axis. They are returned in (LR, AP, DV) order, so for a point ``p`` in microns
+  ``bg.structure_from_coords(p[[1, 2, 0]], microns=True)`` names the voxel VERSO
+  sampled.
 
 This module is pure Python — no PyQt/pyqtgraph — per the engine/GUI split.
 """

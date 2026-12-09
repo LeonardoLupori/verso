@@ -151,15 +151,9 @@ port:
   (`allen_mouse_25um`): a test that calls `image_to_atlas` without
   `setAtlasVolumeForTesting` would download it instead of failing fast.
 - **Voxel indexing convention** (`_sample_voxel_indices` in
-  `engine/atlas.py`): given a continuous atlas coordinate `(lr, ap, dv)`,
-  the sampled voxel index is `lr_idx = floor(lr)`, `ap_idx = ceil(ap)`,
-  `dv_idx = ceil(dv)` — AP/DV use `ceil` (not `floor`) because BrainGlobe's
-  raw array has AP/DV reversed relative to the anchoring axis order; this
-  asymmetric floor/ceil reproduces VisuAlign/PyNutil's sampling exactly.
-  **MATLAB reads the same raw BrainGlobe arrays** (not a QuickNII-reordered
-  export), so this exact floor/ceil split must be reproduced as-is. Add `1`
-  only when turning the result into a MATLAB array subscript (MATLAB is
-  1-indexed; the floor/ceil formulas themselves stay 0-based).
+  `engine/atlas.py`, `private/sampleVoxelIndices.m`): BrainGlobe's frame, so the
+  voxel at a continuous coordinate is `floor` on every axis, 0-based. Add `1`
+  only when turning it into a MATLAB array subscript.
 - **Nonlinear warp** (`engine/warping.py`): piecewise-affine Delaunay warp,
   VisuAlign-compatible.
   - Control points are stored in **working-resolution pixels**
@@ -214,8 +208,8 @@ JSON is the language-neutral boundary — MATLAB never runs Python. Transitively
 `python == fixture` and `matlab == fixture` give `python == matlab`.
 
 Coverage: both warp directions, `anchoringToVectors`, `sampleVoxelIndices`
-(the floor/ceil convention, including coordinates a few ulps off a voxel
-boundary, which both sides snap to the integer), `sampleReferenceAt` (template
+(floor, including coordinates a few ulps below a voxel face, which both sides
+snap to the integer), `sampleReferenceAt` (template
 gray levels: float32 product, truncated), the public `coord_image_to_atlas` /
 `coord_atlas_to_image` end-to-end, and whole-image `image_to_atlas` (all three
 kinds, with and without control points, on a fake atlas stored in the fixture;

@@ -486,8 +486,8 @@ def test_create_project_from_quint(tmp_path: Path, stub_atlas):
         assert Path(s.thumbnail_path).exists()
         assert (s.resolution_original_wh, s.resolution_thumbnail_wh) == ((100, 80), (100, 80))
         # The file's QuickNII-convention plane, as a saved alignment in VERSO's:
-        # AP 527 - 160, DV 319 - 228, the AP/DV vector components negated.
-        assert s.alignment.registered_anchoring == [0, 367, 91, 456, 0, 0, 0, -320, 0]
+        # AP 528 - 160, DV 320 - 228, the AP/DV vector components negated.
+        assert s.alignment.registered_anchoring == [0, 368, 92, 456, 0, 0, 0, -320, 0]
     assert Project.load(path) == project
     assert Project.from_dict(json.loads(path.read_text(encoding="utf-8"))).atlas.shape == (
         528,

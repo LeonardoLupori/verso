@@ -25,37 +25,23 @@ def test_orientation_labels_returns_independent_copy():
 # --- voxel selection -----------------------------------------------------------
 
 
-def test_sample_voxel_indices_ceils_ap_dv_and_floors_lr():
-    """VisuAlign/QUINT floor the voxel in anchoring space; AP/DV are array-reversed
-    there vs BrainGlobe, so they become ceil, while LR (shared) stays floor."""
-    lr = np.array([3.2, 3.0, 3.9])
-    ap = np.array([10.7, 10.0, 10.5])
-    dv = np.array([5.5, 5.0, 5.1])
+def test_sample_voxel_indices_snaps_float_noise_on_voxel_faces():
+    """A coordinate a few ulps off an integer is on that voxel face.
 
-    lr_i, ap_i, dv_i = _sample_voxel_indices(lr, ap, dv)
-
-    np.testing.assert_array_equal(lr_i, [3.0, 3.0, 3.0])  # floor (LR)
-    np.testing.assert_array_equal(ap_i, [11.0, 10.0, 11.0])  # ceil (AP)
-    np.testing.assert_array_equal(dv_i, [6.0, 5.0, 6.0])  # ceil (DV)
-
-
-def test_sample_voxel_indices_snaps_float_noise_on_voxel_boundaries():
-    """A coordinate a few ulps off an integer is on that voxel boundary.
-
-    Without snapping, floor/ceil pick a neighbouring voxel depending on the
-    side the warp's rounding error falls -- e.g. 32.999999999999993 instead of
-    33 (seen on a real atlas, and differently in the MATLAB port).
+    Without snapping, floor picks the voxel before the face when the warp's
+    rounding error falls below it -- e.g. 32.999999999999993 instead of 33
+    (seen on a real atlas, and differently in the MATLAB port).
     """
     lr = np.array([32.999999999999993, 51.000000000000007, 33.0 - 1e-6])
-    ap = np.array([10.000000000000002, 9.9999999999999982, 10.0 + 1e-6])
+    ap = np.array([10.000000000000002, 9.9999999999999982, 10.0 - 1e-6])
     dv = np.array([52.000000000000014, 51.999999999999986, 52.0 - 1e-6])
 
     lr_i, ap_i, dv_i = _sample_voxel_indices(lr, ap, dv)
 
-    # Noise-sized offsets snap to the integer; a real 1e-6 offset does not.
-    np.testing.assert_array_equal(lr_i, [33.0, 51.0, 32.0])  # floor (LR)
-    np.testing.assert_array_equal(ap_i, [10.0, 10.0, 11.0])  # ceil (AP)
-    np.testing.assert_array_equal(dv_i, [52.0, 52.0, 52.0])  # ceil (DV)
+    # Noise-sized offsets count as on the face; a real 1e-6 offset does not.
+    np.testing.assert_array_equal(lr_i, [33.0, 51.0, 32.0])
+    np.testing.assert_array_equal(ap_i, [10.0, 10.0, 9.0])
+    np.testing.assert_array_equal(dv_i, [52.0, 52.0, 51.0])
 
 
 # --- a small atlas for sampling, slices and region lookup -----------------------
@@ -91,33 +77,34 @@ def _small_atlas():
     )
 
 
-def test_sample_labels_at_floors_lr_ceils_ap_dv_and_flags_out_of_atlas():
+def test_sample_labels_at_floors_every_axis_and_flags_out_of_atlas():
     coords = np.array(
         [
-            [1.9, 1.1, 0.1],  # LR 1, AP 2, DV 1
+            [1.9, 1.1, 1.9],  # LR 1, AP 1, DV 1
             [3.0, 0.0, 2.0],  # exactly on voxel (LR 3, AP 0, DV 2)
-            [2.5, 3.0, 1.5],  # LR 2: the unlabelled column
+            [2.5, 3.9, 1.5],  # LR 2: the unlabelled column
             [-0.1, 1.0, 1.0],  # LR -1: outside
             [5.0, 1.0, 1.0],  # LR 5: outside
-            [1.0, 3.1, 1.0],  # AP 4: outside
-            [1.0, 1.0, 2.1],  # DV 3: outside
+            [1.0, -0.1, 1.0],  # AP -1: outside
+            [1.0, 4.0, 1.0],  # AP 4: outside
+            [1.0, 1.0, 3.0],  # DV 3: outside
         ]
     )
     labels, in_bounds = _small_atlas().sample_labels_at(coords)
 
-    np.testing.assert_array_equal(in_bounds, [True, True, True, False, False, False, False])
+    np.testing.assert_array_equal(in_bounds, [True] * 3 + [False] * 5)
     np.testing.assert_array_equal(labels[:3], [7, 9, 0])
 
 
 def test_sample_reference_at_scales_to_uint8_and_truncates():
     coords = np.array(
         [
-            [1.5, 1.5, 0.2],  # voxel (AP 2, DV 1, LR 1) = 8 * 36 = 288 -> 144
+            [1.5, 2.5, 1.2],  # voxel (AP 2, DV 1, LR 1) = 8 * 36 = 288 -> 144
             [0.0, 0.0, 0.0],  # voxel (0, 0, 0) = 0
             [1.2, 0.0, 0.0],  # voxel (0, 0, 1) = 7 -> 3.5, truncated to 3
             [4.9, 3.0, 2.0],  # voxel (3, 2, 4) = 510, the maximum -> 255
             [5.0, 1.0, 1.0],  # LR 5: outside
-            [1.0, 3.1, 1.0],  # AP 4: outside
+            [1.0, 4.0, 1.0],  # AP 4: outside
         ]
     )
     gray, in_bounds = _small_atlas().sample_reference_at(coords)
@@ -251,6 +238,19 @@ def test_canonical_plane_anchoring_spans_the_atlas_at_the_position(axis, expecte
     assert atlas.axis_plane_dims(axis) == (max(expected[3:6]), max(expected[6:9]))
 
 
+def test_a_canonical_plane_samples_exactly_the_voxels_it_covers():
+    # #118: voxel j covers [j, j + 1) on every axis, so the coronal plane at AP
+    # 2.5 sampled at 2 px per voxel reads AP slab 2, each voxel as 2 x 2 pixels,
+    # all inside the atlas. Every voxel has its own label.
+    annotation = np.arange(60, dtype=np.int32).reshape(4, 3, 5)
+    atlas = fake_atlas(annotation)
+
+    labels, inside = atlas.sample_labels(atlas.canonical_plane_anchoring(2.5, 1), 10, 6)
+
+    assert inside.all()
+    np.testing.assert_array_equal(labels, np.repeat(np.repeat(annotation[2], 2, 0), 2, 1))
+
+
 def test_canonical_plane_rejects_an_unknown_axis():
     atlas = fake_atlas(shape=(40, 30, 20))
     with pytest.raises(ValueError, match="axis must be 0, 1 or 2"):
@@ -262,10 +262,11 @@ def test_canonical_plane_rejects_an_unknown_axis():
 @pytest.mark.parametrize(
     "axis, expected",
     [
-        # u spans the full first in-plane axis; v = u / 1.5, centred on the second.
-        (0, [10, 0, 5 / 3, 0, 40, 0, 0, 0, 80 / 3]),  # ML: u along AP (40), v along DV
-        (1, [0, 20, 25 / 3, 20, 0, 0, 0, 0, 40 / 3]),  # AP: u along ML (20), v along DV
-        (2, [0, 40 / 3, 15, 20, 0, 0, 0, 40 / 3, 0]),  # DV: u along ML (20), v along AP
+        # On the slicing axis, the centre of the middle voxel. u spans the full
+        # first in-plane axis; v = u / 1.5, centred on the second.
+        (0, [10.5, 0, 5 / 3, 0, 40, 0, 0, 0, 80 / 3]),  # ML: u along AP (40), v along DV
+        (1, [0, 20.5, 25 / 3, 20, 0, 0, 0, 0, 40 / 3]),  # AP: u along ML (20), v along DV
+        (2, [0, 40 / 3, 15.5, 20, 0, 0, 0, 40 / 3, 0]),  # DV: u along ML (20), v along AP
     ],
     ids=["ML", "AP", "DV"],
 )
@@ -278,7 +279,7 @@ def test_default_anchoring_limits_a_tall_section_to_the_atlas_height():
     # Aspect 0.5 asks for v = 40 along DV, but the atlas is only 30 tall.
     atlas = fake_atlas(shape=(40, 30, 20))  # (AP, DV, LR)
     np.testing.assert_allclose(
-        atlas.default_anchoring(1, aspect_ratio=0.5), [0, 20, 0, 20, 0, 0, 0, 0, 30]
+        atlas.default_anchoring(1, aspect_ratio=0.5), [0, 20.5, 0, 20, 0, 0, 0, 0, 30]
     )
 
 
@@ -290,7 +291,7 @@ def test_voxel_to_mm_uses_the_atlas_resolution():
 
 def test_slice_reference_is_gray_and_opaque_only_inside_the_brain():
     # A plane across the whole (LR, DV) face at AP voxel 2: gray = 0.5 x 8 x flat index.
-    plane = [0.0, 1.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 3.0]
+    plane = [0.0, 2.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 3.0]
 
     rgba = _small_atlas().slice_reference_rgba(plane, 5, 3)
 

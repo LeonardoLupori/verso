@@ -1,10 +1,9 @@
 """Atlas volume loading, slicing, and color mapping via brainglobe-atlasapi.
 
-Coordinate mapping (anchoring voxel order → brainglobe Allen Mouse 25µm):
-  anchoring order (x=LR, y=AP, z=DV)  →  annotation[ceil(y), ceil(z), floor(x)]
-  Voxel selection matches VisuAlign/QUINT (floor in anchoring order); see
-  ``_sample_voxel_indices`` for why AP/DV use ceil and LR uses floor.
-  The annotation volume has shape (AP=528, DV=320, LR=456) for allen_mouse_25um.
+Atlas coordinates are BrainGlobe's: voxel ``j`` covers ``[j, j + 1)`` on every
+axis. Anchorings and sample grids list them as (x=LR, y=AP, z=DV), so the voxel
+at ``(x, y, z)`` is ``annotation[floor(y), floor(z), floor(x)]``; the annotation
+has shape (AP, DV, LR), e.g. (528, 320, 456) for allen_mouse_25um.
 """
 
 from __future__ import annotations
@@ -18,51 +17,29 @@ from verso.engine.anchoring import make_atlas_sample_grid
 _log = logging.getLogger(__name__)
 
 
-# Coordinates this close to an integer are treated as exactly on that voxel
-# boundary (1e-9 voxel is 1e-5 um even at 10 um), see _sample_voxel_indices.
+# Coordinates this close below an integer are treated as exactly on that voxel
+# face (1e-9 voxel is 1e-5 um even at 10 um), see _sample_voxel_indices.
 _VOXEL_SNAP_TOL = 1e-9
-
-
-def _snap_to_integer(c: np.ndarray) -> np.ndarray:
-    """Return C with values within ``_VOXEL_SNAP_TOL`` of an integer set to it."""
-    c = np.asarray(c, dtype=np.float64)
-    r = np.rint(c)
-    return np.where(np.abs(c - r) <= _VOXEL_SNAP_TOL, r, c)
 
 
 def _sample_voxel_indices(
     lr_c: np.ndarray, ap_c: np.ndarray, dv_c: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Voxel indices matching VisuAlign/QUINT (and PyNutil) sampling exactly.
+    """The voxel each continuous coordinate lies in: ``floor`` on every axis.
 
-    VisuAlign's ``getInt32Slice`` truncates (``floor``) the voxel coordinate in
-    anchoring axis order.  AP and DV are array-reversed there relative to
-    BrainGlobe (see ``quint_io._to_quicknii_convention``), so flooring a
-    reversed axis is equivalent to taking the **ceil** of the BrainGlobe
-    coordinate::
-
-        ann_ap = (ap_max - 1) - floor((ap_max - 1) - ap_bg) = ceil(ap_bg)
-
-    LR is shared (not reversed), so it **floors** directly.  Sampling this way
-    makes the atlas labels the user aligns against in VERSO identical (verified
-    100% on the stock ABA cutlas) to what VisuAlign/PyNutil quantify, instead of
-    the ~0.5-voxel boundary offset a plain ``round`` introduces.
-
-    A coordinate that is mathematically on a voxel boundary (an integer) often
-    arrives a few ulps off it after the warp's arithmetic, on either side, so
-    ``floor``/``ceil`` would pick a neighbouring voxel at random -- and
-    differently from the MATLAB port, whose arithmetic differs. Coordinates
-    within ``_VOXEL_SNAP_TOL`` of an integer are therefore snapped to it first
-    (``sampleVoxelIndices.m`` does the same).
+    A coordinate that is mathematically on a voxel face (an integer) often
+    arrives a few ulps below it after the warp's arithmetic, which would pick
+    the voxel before the face -- and differently from the MATLAB port, whose
+    arithmetic differs. So a coordinate within ``_VOXEL_SNAP_TOL`` below an
+    integer counts as on it (``sampleVoxelIndices.m`` does the same).
 
     Returns the ``(lr, ap, dv)`` index arrays (still float; caller bounds-checks
     and casts).
     """
-    return (
-        np.floor(_snap_to_integer(lr_c)),
-        np.ceil(_snap_to_integer(ap_c)),
-        np.ceil(_snap_to_integer(dv_c)),
+    lr, ap, dv = (
+        np.floor(np.asarray(c, dtype=np.float64) + _VOXEL_SNAP_TOL) for c in (lr_c, ap_c, dv_c)
     )
+    return lr, ap, dv
 
 
 def boundary_mask(labels: np.ndarray, in_bounds: np.ndarray) -> np.ndarray:
@@ -195,7 +172,6 @@ class AtlasVolume:
             in_bounds: same leading shape, bool   — True where the voxel is inside the atlas volume
         """
         # Keep floats for bounds check — converting first can overflow int32 for extreme anchorings.
-        # Use VisuAlign/QUINT-matching voxel selection (see _sample_voxel_indices).
         lr_f, ap_f, dv_f = _sample_voxel_indices(grid[..., 0], grid[..., 1], grid[..., 2])
 
         ap_max, dv_max, lr_max = self._annotation.shape
@@ -217,9 +193,9 @@ class AtlasVolume:
     def sample_hemispheres_at(self, grid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Sample the hemisphere volume at arbitrary atlas voxel coordinates.
 
-        Uses the same VisuAlign/QUINT-matching voxel selection as
-        :meth:`sample_labels_at`, so the per-pixel hemisphere map is aligned 1:1
-        with the region-label map produced by the same warp.
+        Uses the same voxel selection as :meth:`sample_labels_at`, so the
+        per-pixel hemisphere map is aligned 1:1 with the region-label map
+        produced by the same warp.
 
         Args:
             grid: (..., 3) array of atlas voxel (x=LR, y=AP, z=DV) coordinates.
@@ -431,8 +407,6 @@ class AtlasVolume:
         v = np.array(anchoring[6:9])
         voxel = o + s * u + t * v
 
-        # Match VisuAlign/QUINT voxel selection (see _sample_voxel_indices) so the
-        # region named under the cursor is the one VisuAlign/PyNutil would report.
         lr_f, ap_f, dv_f = _sample_voxel_indices(voxel[0], voxel[1], voxel[2])
         ap, dv, lr = int(ap_f), int(dv_f), int(lr_f)
 
@@ -570,7 +544,9 @@ class AtlasVolume:
         v_span = min(v_span, v_dim)
 
         origin = [0.0, 0.0, 0.0]
-        origin[axis] = float(dims[axis]) / 2.0
+        # The middle voxel's centre, not the face between two voxels, so the
+        # plane shows one slab whichever side of a face a tool picks.
+        origin[axis] = dims[axis] // 2 + 0.5
         origin[u_axis] = 0.0
         origin[v_axis] = (v_dim - v_span) / 2.0
 

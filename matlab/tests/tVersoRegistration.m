@@ -496,9 +496,10 @@ classdef tVersoRegistration < matlab.unittest.TestCase
         end
 
         function expected = expectedLabelsAt(testCase, xyz)
+            % Voxel j covers [j, j + 1) on every axis (BrainGlobe's frame).
             lr = floor(xyz(:, 1));
-            ap = ceil(xyz(:, 2));
-            dv = ceil(xyz(:, 3));
+            ap = floor(xyz(:, 2));
+            dv = floor(xyz(:, 3));
             apMax = testCase.AtlasAP; dvMax = testCase.AtlasDV; lrMax = testCase.AtlasLR;
             inside = (ap >= 0 & ap < apMax) & (dv >= 0 & dv < dvMax) & (lr >= 0 & lr < lrMax);
             half = floor(lrMax / 2);

@@ -310,10 +310,11 @@ atlas_voxel = [ox, oy, oz] + s * [ux, uy, uz] + t * [vx, vy, vz]
 - `(ux, uy, uz)` — atlas displacement across the full section width.
 - `(vx, vy, vz)` — atlas displacement across the full section height.
 
-This is identical to the QuickNII `anchoring` field and is written
-straight into QuickNII / VisuAlign JSON without conversion. See
-[quint-compat.md](quint-compat.md) for the convention shift between the
-QuickNII voxel space and BrainGlobe's coordinate frame.
+The coordinates are BrainGlobe's, in (LR, AP, DV) order: voxel `j` covers
+`[j, j + 1)` on every axis, so the voxel at `(x, y, z)` is
+`annotation[floor(y), floor(z), floor(x)]`. The layout is QuickNII's, but
+QuickNII's AP and DV axes run the other way, so the reader and writer convert
+(see [quint-compat.md](quint-compat.md#anchoring-semantics)).
 
 ### Control point format
 

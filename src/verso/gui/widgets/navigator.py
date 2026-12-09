@@ -566,6 +566,10 @@ class _SliceView(QWidget):
         else:  # horizontal: move LR and AP
             new_center[0] = cur_atlas[0]
             new_center[1] = cur_atlas[1]
+        # Land on a voxel centre along the slicing axis, never on a face (a view
+        # pixel spans more than one voxel, so no precision is lost).
+        k = self._interpolation_axis
+        new_center[k] = math.floor(new_center[k]) + 0.5
 
         new_o = new_center - u / 2.0 - v / 2.0
         self.anchoring_changed.emit(new_o.tolist() + anchoring[3:])
@@ -795,7 +799,7 @@ class NavigatorPanel(QWidget):
                 view.set_buttons_enabled(False)
             return
         center = anchoring_center(self._anchoring)
-        idx_for = {0: round(center[0]), 1: round(center[1]), 2: round(center[2])}
+        idx_for = {ax: math.floor(center[ax]) for ax in (0, 1, 2)}  # the voxel it lies in
         views_by_axis = {0: self._sag, 1: self._cor, 2: self._hor}
 
         for ax, view in views_by_axis.items():

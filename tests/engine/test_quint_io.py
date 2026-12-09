@@ -2,7 +2,7 @@
 
 Expected anchorings are written out by hand in both conventions. For the Allen
 25 µm atlas (AP 528, DV 320 voxels) the conversion is, either way:
-``oy -> 527 - oy``, ``oz -> 319 - oz``, and the AP/DV components of ``u`` and
+``oy -> 528 - oy``, ``oz -> 320 - oz``, and the AP/DV components of ``u`` and
 ``v`` change sign.
 """
 
@@ -49,7 +49,7 @@ QUICKNII_JSON = {
             "nr": 1,
             "width": 1000,
             "height": 800,
-            "anchoring": [0.0, 160.0, 319.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0],
+            "anchoring": [0.0, 160.0, 320.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0],
         },
         {
             "filename": "IMG_0002.png",
@@ -62,8 +62,8 @@ QUICKNII_JSON = {
 }
 
 # The same planes in VERSO's (BrainGlobe) convention.
-_LOADED_ANCHORING_0 = [0.0, 367.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
-_LOADED_ANCHORING_1 = [0.0, 387.0, 19.0, 456.0, -20.0, 0.0, 0.0, 0.0, 320.0]
+_LOADED_ANCHORING_0 = [0.0, 368.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+_LOADED_ANCHORING_1 = [0.0, 388.0, 20.0, 456.0, -20.0, 0.0, 0.0, 0.0, 320.0]
 
 # VisuAlign marker: [atlas_x_px, atlas_y_px, section_x_px, section_y_px]
 _MARKERS = [[500.0, 240.0, 520.0, 232.0], [100.0, 640.0, 50.0, 664.0]]
@@ -85,7 +85,7 @@ QUICKNII_XML = (
     "</series>\n"
 )
 # The XML slice's plane in VERSO's convention.
-_LOADED_XML_ANCHORING = [0.0, 367.0, 91.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]
+_LOADED_XML_ANCHORING = [0.0, 368.0, 92.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]
 
 
 def _write(tmp_path: Path, name: str, content: dict | str) -> Path:
@@ -304,9 +304,9 @@ def test_load_visualign_reads_markers_as_control_points(tmp_path: Path):
 # Writers: what is in the file
 # ---------------------------------------------------------------------------
 
-# In VERSO's convention; written as [10, 427, 279, 20, -3, -4, 5, -6, -7.1235].
+# In VERSO's convention; written as [10, 428, 280, 20, -3, -4, 5, -6, -7.1235].
 _SAVED_PLANE = [10.0, 100.0, 40.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.123456]
-_WRITTEN_PLANE = [10.0, 427.0, 279.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.1235]
+_WRITTEN_PLANE = [10.0, 428.0, 280.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.1235]
 
 
 def _export_project(name: str = "export") -> Project:
@@ -416,7 +416,7 @@ def test_save_quicknii_xml_file_content(tmp_path: Path):
                 "width": "400",
                 "height": "300",
                 "anchoring": (
-                    "ox=10.0&oy=427.0&oz=279.0&ux=20.0&uy=-3.0&uz=-4.0&vx=5.0&vy=-6.0&vz=-7.1235"
+                    "ox=10.0&oy=428.0&oz=280.0&ux=20.0&uy=-3.0&uz=-4.0&vx=5.0&vy=-6.0&vz=-7.1235"
                 ),
             },
         ),
@@ -543,25 +543,25 @@ def test_save_visualign_refuses_an_atlas_visualign_lacks(tmp_path: Path, monkeyp
 @pytest.mark.parametrize(
     ("atlas", "written", "cutlas", "resolution"),
     [
-        # The AP and DV origins flip about N - 1 of the atlas's own (AP, DV, LR) shape;
-        # the AP and DV components of u and v negate. (528, 320, 456): 527 - 100, 319 - 40.
+        # The AP and DV origins flip about N of the atlas's own (AP, DV, LR) shape;
+        # the AP and DV components of u and v negate. (528, 320, 456): 528 - 100, 320 - 40.
         (
             "allen_mouse_25um",
-            [10.0, 427.0, 279.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
+            [10.0, 428.0, 280.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
             "ABA_Mouse_CCFv3_2017_25um.cutlas",
             [456, 528, 320],
         ),
-        # (1320, 800, 1140): 1319 - 100, 799 - 40.
+        # (1320, 800, 1140): 1320 - 100, 800 - 40.
         (
             "allen_mouse_10um",
-            [10.0, 1219.0, 759.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
+            [10.0, 1220.0, 760.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
             "ABA_Mouse_CCFv3_2017_10um.cutlas",
             [1140, 1320, 800],
         ),
-        # (264, 160, 228): 263 - 100, 159 - 40.
+        # (264, 160, 228): 264 - 100, 160 - 40.
         (
             "allen_mouse_50um",
-            [10.0, 163.0, 119.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
+            [10.0, 164.0, 120.0, 20.0, -3.0, -4.0, 5.0, -6.0, -7.0],
             "ABA_Mouse_CCFv3_2017_50um.cutlas",
             [228, 264, 160],
         ),

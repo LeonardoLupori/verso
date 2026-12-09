@@ -334,16 +334,16 @@ def test_apply_deepslice_suggestions_marks_editable_and_clears_warp():
     ("atlas", "expected"),
     [
         # 25 µm, the grid DeepSlice predicts on: only the QuickNII→BrainGlobe
-        # flip. The origin's AP and DV mirror about N−1 (527 − 400 = 127,
-        # 319 − 100 = 219) and the AP and DV components of u and v change sign.
-        ("allen_mouse_25um", [10.0, 127.0, 219.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]),
+        # flip. The origin's AP and DV mirror about N (528 − 400 = 128,
+        # 320 − 100 = 220) and the AP and DV components of u and v change sign.
+        ("allen_mouse_25um", [10.0, 128.0, 220.0, 20.0, 3.0, 4.0, 5.0, 6.0, 7.0]),
         # 10 µm: every voxel coordinate ×2.5 first, [25, 1000, 250, 50, −7.5,
-        # −10, 12.5, −15, −17.5], then the flip on that grid (1319 − 1000,
-        # 799 − 250). Without the rescale the plane lands 2.5× too small and
+        # −10, 12.5, −15, −17.5], then the flip on that grid (1320 − 1000,
+        # 800 − 250). Without the rescale the plane lands 2.5× too small and
         # hundreds of voxels from where it belongs.
-        ("allen_mouse_10um", [25.0, 319.0, 549.0, 50.0, 7.5, 10.0, 12.5, 15.0, 17.5]),
-        # 50 µm: ×0.5, then the flip (263 − 200, 159 − 50).
-        ("allen_mouse_50um", [5.0, 63.0, 109.0, 10.0, 1.5, 2.0, 2.5, 3.0, 3.5]),
+        ("allen_mouse_10um", [25.0, 320.0, 550.0, 50.0, 7.5, 10.0, 12.5, 15.0, 17.5]),
+        # 50 µm: ×0.5, then the flip (264 − 200, 160 − 50).
+        ("allen_mouse_50um", [5.0, 64.0, 110.0, 10.0, 1.5, 2.0, 2.5, 3.0, 3.5]),
     ],
 )
 def test_apply_converts_a_prediction_to_the_project_atlas_and_convention(atlas, expected):
@@ -365,9 +365,9 @@ def test_apply_deepslice_discards_bad_predictions_and_interpolates():
     result = DeepSliceRunResult(
         suggestions=[
             # Full coronal planes as DeepSlice writes them (QuickNII: DV counted upwards).
-            _suggest("s001", [0.0, 100.0, 319.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]),
+            _suggest("s001", [0.0, 100.0, 320.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]),
             _suggest("s002", [0.0, 999.0, 0.0, 999.0, 999.0, 999.0, 999.0, 999.0, 999.0]),
-            _suggest("s003", [0.0, 400.0, 319.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]),
+            _suggest("s003", [0.0, 400.0, 320.0, 456.0, 0.0, 0.0, 0.0, 0.0, -320.0]),
         ],
         bad_section_ids=["s002"],
     )
@@ -376,14 +376,14 @@ def test_apply_deepslice_discards_bad_predictions_and_interpolates():
 
     assert touched == {"s001", "s002", "s003"}
     s1, s2, s3 = project.sections
-    # The good planes, in VERSO's convention: AP 527 − 100 and 527 − 400.
-    assert s1.alignment.current_anchoring == [0.0, 427.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
-    assert s3.alignment.current_anchoring == [0.0, 127.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+    # The good planes, in VERSO's convention: AP 528 − 100 and 528 − 400.
+    assert s1.alignment.current_anchoring == [0.0, 428.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
+    assert s3.alignment.current_anchoring == [0.0, 128.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
     # The bad one: halfway between them, nothing of its own 999s.
     assert s2.alignment.source == "deepslice_bad_interpolated"
     np.testing.assert_allclose(
         s2.alignment.current_anchoring,
-        [0.0, 277.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0],
+        [0.0, 278.0, 0.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0],
         atol=1e-9,
     )
     assert s2.warp.control_points == []
@@ -398,8 +398,8 @@ def test_apply_deepslice_orients_series_to_verso_convention():
     ``slice_index`` (VERSO's default), and with ``reverse_axis=True`` it must
     *increase* — regardless of how DeepSlice happened to order the input.
     """
-    # Raw QuickNII oy 250, 150, 50: after the flip the planes sit at AP 277,
-    # 377, 477 — increasing with slice_index, opposite to VERSO's default.
+    # Raw QuickNII oy 250, 150, 50: after the flip the planes sit at AP 278,
+    # 378, 478 — increasing with slice_index, opposite to VERSO's default.
     suggestions = [
         _suggest(f"s{i + 1:03d}", [10.0, 250.0 - 100.0 * i, 20.0, 100.0, 0.0, 0.0, 0.0, 0.0, 80.0])
         for i in range(3)
@@ -413,8 +413,8 @@ def test_apply_deepslice_orients_series_to_verso_convention():
         return [anchoring_center(s.alignment.current_anchoring)[1] for s in project.sections]
 
     # Same planes either way, handed out in the order the convention asks for.
-    np.testing.assert_allclose(ap_centres(forward), [477.0, 377.0, 277.0], atol=1e-9)
-    np.testing.assert_allclose(ap_centres(reversed_), [277.0, 377.0, 477.0], atol=1e-9)
+    np.testing.assert_allclose(ap_centres(forward), [478.0, 378.0, 278.0], atol=1e-9)
+    np.testing.assert_allclose(ap_centres(reversed_), [278.0, 378.0, 478.0], atol=1e-9)
 
 
 def test_apply_skips_a_prediction_for_a_section_no_longer_in_the_project():
@@ -463,10 +463,10 @@ def test_run_deepslice_names_staged_files_by_the_user_serial(tmp_path: Path, mon
 
     assert runs[0].names == ["010_s010.png", "030_s030.png", "050_s050.png"]
     assert touched == {"s001", "s002", "s003"}
-    # _plane(k) in VERSO's convention on the 25 µm grid: origin AP 527 − k and
-    # DV 319 − k, v pointing the other way along AP.
+    # _plane(k) in VERSO's convention on the 25 µm grid: origin AP 528 − k and
+    # DV 320 − k, v pointing the other way along AP.
     assert [s.alignment.current_anchoring for s in project.sections] == [
-        [k, 527.0 - k, 319.0 - k, k, 0.0, 0.0, 0.0, -k, 0.0] for k in (1.0, 2.0, 3.0)
+        [k, 528.0 - k, 320.0 - k, k, 0.0, 0.0, 0.0, -k, 0.0] for k in (1.0, 2.0, 3.0)
     ]
 
 
