@@ -14,7 +14,6 @@ window re-renders. The window reference is kept only to parent modal dialogs.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import shutil
 from pathlib import Path
@@ -652,10 +651,11 @@ class ProjectController:
         """Remove sections from the project (Overview context menu).
 
         Surviving ``slice_index`` values are left untouched. Each removed
-        section's generated thumbnail and masks are deleted (guarded against
-        files still referenced by a surviving section); originals are kept.
+        section's thumbnail, slice mask and annotated points and areas are
+        deleted; originals are kept. When a file cannot be deleted, no section
+        is removed.
         """
-        from verso.engine.sections import removed_section_artifacts
+        from verso.engine.sections import delete_section_files
 
         if self._state.project is None or not section_ids:
             return
@@ -678,8 +678,8 @@ class ProjectController:
             self._window,
             "Remove from project",
             f"Remove {n} image{'s' if n != 1 else ''} from the project?\n\n"
-            "Their generated thumbnails and masks will be deleted. The original "
-            "image files are kept.",
+            "Their thumbnails, slice masks and the points and areas annotated on "
+            "them will be deleted. The original image files are kept.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -690,11 +690,32 @@ class ProjectController:
 
         # Re-fetch after the confirm gate: a "Discard" reloads the project object.
         project = self._state.project
-        if project is None:
+        project_path = self._state.project_path
+        if project is None or project_path is None:
             return
         surviving = [s for s in project.sections if s.id not in ids]
         to_remove = [s for s in project.sections if s.id in ids]
         if not to_remove or not surviving:
+            return
+
+        self._window._filmstrip.shutdown()  # its loader reads, and rebuilds, these thumbnails
+        error = None
+        try:
+            delete_section_files(project_path.parent, to_remove)
+        except OSError as exc:
+            error = exc
+        self._window._annotations.load_for_project_async()  # memory follows the disk
+        if error is not None:
+            _log.error("Cannot remove images", exc_info=error)
+            project.use_folder(project_path.parent)  # a deleted slice mask is no longer saved
+            self._state.structure_changed.emit()  # restarts the filmstrip
+            QMessageBox.critical(
+                self._window,
+                "Cannot remove images",
+                f"{error}\n\nThe images were not removed, but some of their files may "
+                "already be deleted. Close any program using the project's files and "
+                "try again.",
+            )
             return
 
         keep = self._state.current_section
@@ -702,9 +723,6 @@ class ProjectController:
         old_index = self._state.section_index
 
         for section in to_remove:
-            for artifact in removed_section_artifacts(section):
-                with contextlib.suppress(OSError):
-                    artifact.unlink(missing_ok=True)
             self._state.forget_section(section.id)
             self._state.saved_steps.forget(section.id)  # the id can be given out again
 

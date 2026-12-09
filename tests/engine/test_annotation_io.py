@@ -10,6 +10,7 @@ import pytest
 from verso.engine.io.annotation_io import (
     annotation_titles,
     annotations_dir,
+    delete_annotation_entries,
     guess_point_columns,
     load_annotation,
     load_annotations,
@@ -373,3 +374,63 @@ def test_annotation_titles_are_those_of_one_type(tmp_path: Path):
     assert annotation_titles(tmp_path, AREA) == ["lesion"]
     assert annotation_titles(tmp_path, POINT_SERIES) == ["cells"]
     assert annotation_titles(tmp_path / "no-project", POINT_SERIES) == []
+
+
+# ---------------------------------------------------------------------------
+# Deleting a removed image's entries (issue #143)
+# ---------------------------------------------------------------------------
+
+
+def test_deleting_an_image_s_entries_keeps_everything_else(tmp_path: Path):
+    """In every folder, also one that does not load, whatever spelling names the image."""
+    save_annotations(
+        tmp_path,
+        [
+            PointSeries(
+                title="cells",
+                points=[
+                    AnnotationPoint(1, 2, "slide.czi"),  # the image's first scene
+                    AnnotationPoint(3, 4, "C:/data/SLIDE.CZI"),
+                    AnnotationPoint(5, 6, "slide-scene01"),  # its second scene
+                ],
+            ),
+            PointSeries(title="untouched", points=[AnnotationPoint(7, 8, "slide-scene01")]),
+            AreaAnnotation(
+                title="injection",
+                masks={
+                    "Slide.czi": _mask(4, 4, (0, 2, 0, 2)),
+                    "slide-scene01": _mask(4, 4, (1, 3, 1, 3)),
+                },
+            ),
+        ],
+    )
+    root = annotations_dir(tmp_path)
+    unloaded = root / "unloaded"
+    unloaded.mkdir()
+    (unloaded / "annotation.json").write_text("{not json")
+    write_points_csv(
+        unloaded / "points.csv", [AnnotationPoint(1, 1, "slide.czi"), AnnotationPoint(2, 2, "b")]
+    )
+    not_utf8 = root / "not_utf8"
+    not_utf8.mkdir()
+    (not_utf8 / "annotation.json").write_text("{}")
+    (not_utf8 / "points.csv").write_bytes(b"x,y,image\n1,2,slide.czi\n3,4,caf\xe9.tif\n")
+    before = {f: f.read_bytes() for f in root.rglob("*") if f.is_file()}
+
+    delete_annotation_entries(tmp_path, ["slide.czi"])
+
+    after = {a.folder: a for a in load_annotations(tmp_path)}
+    assert [p.image for p in after["cells"].points] == ["slide-scene01"]
+    assert list(after["injection"].masks) == ["slide-scene01"]
+    assert [p.image for p in read_points_csv(unloaded / "points.csv")] == ["b"]
+    changed = {f.relative_to(root).as_posix() for f in before if before[f] != _bytes(f)}
+    assert changed == {
+        "cells/points.csv",
+        "injection/masks/Slide.czi.png",
+        "unloaded/points.csv",
+    }
+    assert _folders(tmp_path) == ["cells", "injection", "not_utf8", "unloaded", "untouched"]
+
+
+def _bytes(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None

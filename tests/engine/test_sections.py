@@ -12,10 +12,10 @@ from verso.engine.model.project import Section, thumbnail_filename
 from verso.engine.sections import (
     ImageNameConflictError,
     NameConflict,
+    delete_section_files,
     make_added_sections,
     natural_name_key,
     next_section_ids,
-    removed_section_artifacts,
     unique_new_images,
 )
 
@@ -250,23 +250,25 @@ def test_make_added_sections_dedups_existing_scene(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# removed_section_artifacts
+# delete_section_files
 # ---------------------------------------------------------------------------
 
 
-def test_removed_section_artifacts_lists_own_files(tmp_path):
-    thumbs = tmp_path / "thumbnails"
-    section = _section("s001", 1, "a/img_01.tif", thumbs)
-    assert removed_section_artifacts(section) == [
-        thumbs / "img_01-thumb.ome.tif",
-        tmp_path / "masks" / "img_01-slice-mask.png",
-    ]
-
-
-def test_removed_section_artifacts_are_the_files_of_that_scene_only(tmp_path):
+def test_deleting_a_scene_s_files_keeps_those_of_the_other_scenes(tmp_path):
     thumbs = tmp_path / "thumbnails"
     scene1 = _section("s002", 2, "a/slide.czi", thumbs, scene=1)
-    assert removed_section_artifacts(scene1) == [
+    files = [
+        thumbs / "slide-thumb.ome.tif",  # scene 0's
+        tmp_path / "masks" / "slide-slice-mask.png",
         thumbs / "slide-scene01-thumb.ome.tif",
         tmp_path / "masks" / "slide-scene01-slice-mask.png",
     ]
+    for f in files:
+        f.parent.mkdir(exist_ok=True)
+        f.touch()
+
+    delete_section_files(tmp_path, [scene1])
+    delete_section_files(tmp_path, [scene1])  # files already gone are no error
+
+    assert [f.exists() for f in files] == [True, True, False, False]
+    assert not (tmp_path / "annotations").exists()  # nothing to delete, nothing created

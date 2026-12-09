@@ -291,7 +291,11 @@ class Filmstrip(QWidget):
         self._loader_thread = None
 
     def shutdown(self) -> None:
-        """Stop the background loader. Must be called before the widget is destroyed."""
+        """Stop the background loader until the next :meth:`populate`.
+
+        Must be called before the widget is destroyed, and before deleting
+        thumbnails the loader may be reading or rebuilding.
+        """
         self._cancel_loader()
 
     def _on_thumbnail_ready(self, index: int, pixmap: QPixmap) -> None:

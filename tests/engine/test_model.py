@@ -26,7 +26,6 @@ from verso.engine.model.project import (
     Section,
     image_file_stem,
 )
-from verso.engine.sections import removed_section_artifacts
 
 _PLANE = [0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0]
 
@@ -221,8 +220,6 @@ def test_a_moved_or_copied_project_folder_uses_its_own_thumbnails_and_masks(tmp_
         ),
         (tmp_path / "new" / "thumbnails" / "slide07-scene03-thumb.ome.tif", None),
     ]
-    removable = removed_section_artifacts(project.sections[0])
-    assert removable and all(path.is_relative_to(tmp_path / "new") for path in removable)
 
 
 def test_a_section_has_a_saved_mask_exactly_when_its_file_is_in_the_folder(tmp_path: Path):

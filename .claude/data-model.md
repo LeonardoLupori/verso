@@ -60,6 +60,17 @@ their absolute paths in `section.original_path`. Only working copies
 (see "Resolution tiers" below) and filmstrip thumbnails live in the
 project folder.
 
+**Removing an image deletes what the project holds for it.** An annotation
+entry (a point in `points.csv`, an area's `masks/<image>.png`) belongs to a
+section by name alone: `image_match_key` (`engine/model/annotation.py`) is the
+basename, ignoring letter case, compared with `Section.image_key`. So Remove
+from project deletes, through `delete_section_files` (`engine/sections.py`), the
+section's thumbnail and slice mask and its entries in every annotation folder,
+including one that does not load (`delete_annotation_entries`); otherwise the
+next image added with the same name would inherit them. A file that cannot be
+deleted stops the removal: no section is removed, though some files may
+already be gone.
+
 ## project.json schema
 
 Top level:

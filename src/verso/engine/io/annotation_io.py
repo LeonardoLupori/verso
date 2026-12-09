@@ -39,6 +39,7 @@ from verso.engine.model.annotation import (
     AnnotationPoint,
     AreaAnnotation,
     PointSeries,
+    image_match_key,
 )
 
 _METADATA_FILENAME = "annotation.json"
@@ -203,13 +204,16 @@ def read_points_csv(path: str | Path) -> list[AnnotationPoint]:
 
 
 def _mask_filename(image: str) -> str:
-    """Mask PNG name for an image basename: ``<image>.png`` (round-trips)."""
+    """Mask PNG name for an image basename: ``<image>.png`` (its stem is ``image``)."""
     return f"{image}.png"
 
 
-def _image_from_mask_filename(name: str) -> str:
-    """Inverse of :func:`_mask_filename` — strip the trailing ``.png``."""
-    return name[:-4] if name.lower().endswith(".png") else name
+def _mask_files(folder: Path) -> list[Path]:
+    """An area folder's mask PNGs, by name; the image each is for is its ``stem``."""
+    masks_dir = folder / _MASKS_DIRNAME
+    if not masks_dir.exists():
+        return []
+    return [f for f in sorted(masks_dir.iterdir()) if f.is_file() and f.suffix.lower() == ".png"]
 
 
 def _read_mask_native(path: str | Path) -> np.ndarray:
@@ -253,16 +257,12 @@ def write_area_masks(folder: Path, masks: Mapping[str, np.ndarray]) -> None:
 
 def load_area_masks(folder: Path) -> dict[str, np.ndarray]:
     """Load an area's per-section masks (native size) keyed by image basename."""
-    masks_dir = folder / _MASKS_DIRNAME
     out: dict[str, np.ndarray] = {}
-    if not masks_dir.exists():
-        return out
-    for f in sorted(masks_dir.iterdir()):
-        if f.is_file() and f.suffix.lower() == ".png":
-            try:
-                out[_image_from_mask_filename(f.name)] = _read_mask_native(f)
-            except OSError:
-                continue
+    for f in _mask_files(folder):
+        try:
+            out[f.stem] = _read_mask_native(f)
+        except OSError:
+            continue
     return out
 
 
@@ -385,3 +385,39 @@ def save_annotations(
         child = root / name
         if _is_readable_annotation(child):
             shutil.rmtree(child, ignore_errors=True)
+
+
+def delete_annotation_entries(project_dir: str | Path, image_keys: Iterable[str]) -> None:
+    """Delete the points and area masks annotated on images, from every annotation.
+
+    An entry belongs to a section by :func:`image_match_key` alone, so entries
+    left behind by a removed section would show on the next image added with
+    the same name. Every annotation folder is searched, also one that did not
+    load. Each annotation keeps its folder and its other entries.
+
+    Args:
+        project_dir: Project folder.
+        image_keys: The removed sections' ``Section.image_key``.
+
+    Raises:
+        OSError: If a file cannot be read, rewritten or deleted.
+    """
+    keys = {image_match_key(key) for key in image_keys}
+    root = annotations_dir(project_dir)
+    if not keys or not root.exists():
+        return
+    for folder in sorted(root.iterdir()):
+        if not (folder / _METADATA_FILENAME).exists():
+            continue
+        points_path = folder / _POINTS_FILENAME
+        if points_path.exists():
+            try:
+                points = read_points_csv(points_path)
+            except (ValueError, csv.Error):
+                points = []  # a file VERSO cannot parse holds no entries VERSO would show
+            kept = [p for p in points if image_match_key(p.image) not in keys]
+            if len(kept) < len(points):
+                write_points_csv(points_path, kept)
+        for mask in _mask_files(folder):
+            if image_match_key(mask.stem) in keys:
+                mask.unlink()

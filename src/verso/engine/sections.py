@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from verso.engine.drafts import slice_mask_path_for
+from verso.engine.io.annotation_io import delete_annotation_entries
 from verso.engine.io.image_io import enumerate_scenes
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
 from verso.engine.model.project import Section, image_file_stem, thumbnail_filename
@@ -263,11 +264,21 @@ def make_added_sections(
     return sections, skipped
 
 
-def removed_section_artifacts(section: Section) -> list[Path]:
-    """Return the generated files to delete when ``section`` is removed.
+def delete_section_files(project_dir: Path, sections: Sequence[Section]) -> None:
+    """Delete the files a project holds for ``sections``, when they are removed.
 
-    Its working-resolution thumbnail and slice mask. No other section shares
-    them: images with the same file name are refused. Original images are never
-    included.
+    The points and area masks annotated on them, then their working-resolution
+    thumbnails and slice masks. No other section shares these: images with the
+    same file name are refused. Original images are never touched.
+
+    Args:
+        project_dir: The folder the project file is in.
+        sections: The sections being removed.
+
+    Raises:
+        OSError: If a file cannot be deleted; the files before it are gone.
     """
-    return [Path(section.thumbnail_path), slice_mask_path_for(section)]
+    delete_annotation_entries(project_dir, [s.image_key for s in sections])
+    for section in sections:
+        Path(section.thumbnail_path).unlink(missing_ok=True)
+        slice_mask_path_for(section).unlink(missing_ok=True)

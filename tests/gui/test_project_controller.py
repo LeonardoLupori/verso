@@ -17,7 +17,9 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from fakes import make_project, make_section
 from verso.engine import drafts
+from verso.engine.io.annotation_io import annotations_dir, load_annotations, save_annotations
 from verso.engine.model.alignment import Alignment
+from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
 from verso.engine.model.project import ChannelSpec, Project
 from verso.gui import file_dialogs
 from verso.gui.controllers import project_controller
@@ -33,6 +35,8 @@ class _Harness:
     The project has three sections (``s1``..``s3``) whose thumbnails exist on
     disk. ``answer`` is what the user clicks in a question box, ``picked`` what
     the file pickers return; ``boxes`` collects the title of every box shown.
+    ``thumbnails_when_filmstrip_stopped`` lists the thumbnails on disk each time
+    the filmstrip's loader is stopped; ``annotation_reloads`` counts reloads.
     """
 
     def __init__(self, qtbot, monkeypatch, tmp_path: Path) -> None:
@@ -62,12 +66,25 @@ class _Harness:
         self.state.structure_changed.connect(lambda: self.structure_changes.append(None))
         self.state.status_message.connect(self.statuses.append)
 
+        self.thumbnails_when_filmstrip_stopped: list[list[str]] = []
+        self.annotation_reloads = 0
+
+        def stop_filmstrip() -> None:
+            names = sorted(p.name for p in thumbnails.iterdir())
+            self.thumbnails_when_filmstrip_stopped.append(names)
+
+        def reload_annotations() -> None:
+            self.annotation_reloads += 1
+
         self.window = QWidget()
         qtbot.addWidget(self.window)
         self.window._state = self.state
         self.window.confirm_discard_active_draft = lambda: True
         self.window.active_view = lambda: None
-        self.window._annotations = SimpleNamespace(is_dirty=lambda: False)
+        self.window._annotations = SimpleNamespace(
+            is_dirty=lambda: False, load_for_project_async=reload_annotations
+        )
+        self.window._filmstrip = SimpleNamespace(shutdown=stop_filmstrip)
         self.window.sync_dependent_ui = lambda: None
         self.controller = ProjectController(self.window)
 
@@ -110,6 +127,9 @@ def test_removing_a_section_deletes_its_thumbnail_and_saves(harness):
     assert harness.ids() == ["s1", "s3"] == harness.saved_ids()
     assert not (harness.dir / "thumbnails" / "s2.ome.tif").exists()
     assert (harness.dir / "thumbnails" / "s1.ome.tif").exists()
+    # The filmstrip stopped reading thumbnails before one was deleted.
+    assert harness.thumbnails_when_filmstrip_stopped == [["s1.ome.tif", "s2.ome.tif", "s3.ome.tif"]]
+    assert harness.annotation_reloads == 1
     assert harness.state.current_section.id == "s3"  # still on the same section
     assert not harness.state.any_dirty()  # the removed section's edits went with it
     assert harness.structure_changes == [None]
@@ -144,6 +164,21 @@ def test_a_declined_removal_changes_nothing(harness):
     assert harness.boxes == ["Remove from project"]
     assert harness.ids() == ["s1", "s2", "s3"]
     assert (harness.dir / "thumbnails" / "s2.ome.tif").exists()
+
+
+def test_a_removal_that_cannot_delete_a_file_removes_no_image(harness):
+    save_annotations(harness.dir, [PointSeries(title="cells")])
+    points = annotations_dir(harness.dir) / "cells" / "points.csv"
+    points.unlink()
+    points.mkdir()  # a points file that cannot be read
+
+    harness.controller.remove_sections(["s2"])
+
+    assert harness.boxes == ["Remove from project", "Cannot remove images"]
+    assert harness.ids() == harness.saved_ids() == ["s1", "s2", "s3"]
+    assert (harness.dir / "thumbnails" / "s2.ome.tif").exists()  # annotations go first
+    assert harness.annotation_reloads == 1  # memory follows whatever was deleted
+    assert harness.structure_changes == [None]  # which restarts the filmstrip
 
 
 # ---------------------------------------------------------------------------
@@ -199,13 +234,23 @@ def test_added_images_join_the_end_of_the_series_with_their_thumbnails(harness, 
 
 
 def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness, tmp_path):
-    """Section ids are given out again after a removal."""
+    """Section ids are given out again after a removal, and annotations find
+    their image by its name (#143)."""
     last = harness.project.sections[-1]
     last.id = "s003"  # the id the next added image gets once this section is gone
     last.alignment = Alignment.from_plane([0.0, 160.0, 228.0, 456.0, 0.0, 0.0, 0.0, 320.0, 0.0])
     harness.state.record_all_saved()
+    name = Path(last.original_path).name
+    save_annotations(
+        harness.dir,
+        [
+            PointSeries("cells", points=[AnnotationPoint(1, 2, name), AnnotationPoint(3, 4, "b")]),
+            AreaAnnotation("injection", masks={name: np.ones((4, 4), dtype=bool)}),
+        ],
+    )
     harness.controller.remove_sections([last.id])
-    new_image = tmp_path / "brain_s010.tif"
+    new_image = tmp_path / "elsewhere" / name
+    new_image.parent.mkdir()
     tifffile.imwrite(new_image, np.full((20, 30), 7, np.uint8))
     harness.picked = [str(new_image)]
 
@@ -216,6 +261,9 @@ def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness,
     in_file = Project.load(harness.path).sections[-1]
     assert in_file.original_path == str(new_image)
     assert not in_file.alignment.is_registered
+    cells, injection = load_annotations(harness.dir)
+    assert [p.image for p in cells.points] == ["b"]
+    assert injection.masks == {}
 
 
 def test_adding_images_with_a_name_conflict_adds_none_of_them(harness, tmp_path):
