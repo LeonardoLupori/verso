@@ -42,6 +42,29 @@ def _sample_voxel_indices(
     return lr, ap, dv
 
 
+def _voxel_index(
+    grid: np.ndarray, shape: tuple[int, ...]
+) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray], np.ndarray]:
+    """Index a volume of ``shape`` (AP, DV, LR) at the voxel each coordinate lies in.
+
+    Args:
+        grid: (..., 3) array of atlas voxel (x=LR, y=AP, z=DV) coordinates.
+        shape: Shape of the volume to sample, (AP, DV, LR).
+
+    Returns:
+        ``((ap, dv, lr), in_bounds)``: int32 index arrays, clamped into the volume
+        so they can always index it, and True where the voxel is inside it.
+    """
+    lr_f, ap_f, dv_f = _sample_voxel_indices(grid[..., 0], grid[..., 1], grid[..., 2])
+    in_bounds = np.ones(lr_f.shape, dtype=bool)
+    index = []
+    # Bounds-check the floats: casting first can overflow int32 for extreme anchorings.
+    for c, n in zip((ap_f, dv_f, lr_f), shape, strict=True):
+        in_bounds &= (c >= 0) & (c < n)
+        index.append(np.clip(c, 0, n - 1).astype(np.int32))
+    return tuple(index), in_bounds
+
+
 def boundary_mask(labels: np.ndarray, in_bounds: np.ndarray) -> np.ndarray:
     """Bool edge mask between differing labels, keeping brain-adjacent edges only.
 
@@ -171,24 +194,8 @@ class AtlasVolume:
             labels:    same leading shape, int32 — annotation labels (in-bounds only)
             in_bounds: same leading shape, bool   — True where the voxel is inside the atlas volume
         """
-        # Keep floats for bounds check — converting first can overflow int32 for extreme anchorings.
-        lr_f, ap_f, dv_f = _sample_voxel_indices(grid[..., 0], grid[..., 1], grid[..., 2])
-
-        ap_max, dv_max, lr_max = self._annotation.shape
-        in_bounds: np.ndarray = (
-            (ap_f >= 0)
-            & (ap_f < ap_max)
-            & (dv_f >= 0)
-            & (dv_f < dv_max)
-            & (lr_f >= 0)
-            & (lr_f < lr_max)
-        )
-
-        # Now safe to clip and cast — all values are within [0, dim-1]
-        ap = np.clip(ap_f, 0, ap_max - 1).astype(np.int32)
-        dv = np.clip(dv_f, 0, dv_max - 1).astype(np.int32)
-        lr = np.clip(lr_f, 0, lr_max - 1).astype(np.int32)
-        return self._annotation[ap, dv, lr], in_bounds
+        index, in_bounds = _voxel_index(grid, self._annotation.shape)
+        return self._annotation[index], in_bounds
 
     def sample_hemispheres_at(self, grid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Sample the hemisphere volume at arbitrary atlas voxel coordinates.
@@ -207,20 +214,8 @@ class AtlasVolume:
             in_bounds: same leading shape, bool — True where the voxel is inside
                 the atlas volume.
         """
-        lr_f, ap_f, dv_f = _sample_voxel_indices(grid[..., 0], grid[..., 1], grid[..., 2])
-        ap_max, dv_max, lr_max = self._hemispheres.shape
-        in_bounds: np.ndarray = (
-            (ap_f >= 0)
-            & (ap_f < ap_max)
-            & (dv_f >= 0)
-            & (dv_f < dv_max)
-            & (lr_f >= 0)
-            & (lr_f < lr_max)
-        )
-        ap = np.clip(ap_f, 0, ap_max - 1).astype(np.int32)
-        dv = np.clip(dv_f, 0, dv_max - 1).astype(np.int32)
-        lr = np.clip(lr_f, 0, lr_max - 1).astype(np.int32)
-        hemi = self._hemispheres[ap, dv, lr].astype(np.uint8)
+        index, in_bounds = _voxel_index(grid, self._hemispheres.shape)
+        hemi = self._hemispheres[index].astype(np.uint8)
         hemi[~in_bounds] = 0
         return hemi, in_bounds
 
@@ -405,16 +400,11 @@ class AtlasVolume:
         o = np.array(anchoring[:3])
         u = np.array(anchoring[3:6])
         v = np.array(anchoring[6:9])
-        voxel = o + s * u + t * v
-
-        lr_f, ap_f, dv_f = _sample_voxel_indices(voxel[0], voxel[1], voxel[2])
-        ap, dv, lr = int(ap_f), int(dv_f), int(lr_f)
-
-        ap_max, dv_max, lr_max = self._annotation.shape
-        if not (0 <= ap < ap_max and 0 <= dv < dv_max and 0 <= lr < lr_max):
+        labels, inside = self.sample_labels_at((o + s * u + t * v)[None])
+        if not inside[0]:
             return "Outside atlas", (20, 20, 20)
 
-        label = int(self._annotation[ap, dv, lr])
+        label = int(labels[0])
         if label == 0:
             return "Outside brain", (40, 40, 40)
 
@@ -479,21 +469,9 @@ class AtlasVolume:
             in_bounds: same leading shape, bool   — True where the voxel is
                 inside the atlas volume.
         """
-        lr_f, ap_f, dv_f = _sample_voxel_indices(grid[..., 0], grid[..., 1], grid[..., 2])
-        ap_max, dv_max, lr_max = self._reference.shape
-        in_bounds = (
-            (ap_f >= 0)
-            & (ap_f < ap_max)
-            & (dv_f >= 0)
-            & (dv_f < dv_max)
-            & (lr_f >= 0)
-            & (lr_f < lr_max)
-        )
-        ap = np.clip(ap_f, 0, ap_max - 1).astype(np.int32)
-        dv = np.clip(dv_f, 0, dv_max - 1).astype(np.int32)
-        lr = np.clip(lr_f, 0, lr_max - 1).astype(np.int32)
+        index, in_bounds = _voxel_index(grid, self._reference.shape)
         gray = (
-            (self._reference[ap, dv, lr].astype(np.float32) * self._reference_scale)
+            (self._reference[index].astype(np.float32) * self._reference_scale)
             .clip(0, 255)
             .astype(np.uint8)
         )
@@ -506,8 +484,8 @@ class AtlasVolume:
         Alpha is 255 within the annotated brain, 0 everywhere else (outside the
         atlas bounds or within the bounding box but outside the labeled brain).
         """
-        labels, in_bounds = self.sample_labels(anchoring, out_w, out_h)
         grid = make_atlas_sample_grid(anchoring, out_w, out_h)
+        labels, in_bounds = self.sample_labels_at(grid)
         gray, _ = self.sample_reference_at(grid)
         rgb = np.stack([gray, gray, gray], axis=-1)
         alpha = np.where(in_bounds & (labels > 0), 255, 0).astype(np.uint8)
