@@ -157,6 +157,28 @@ def test_points_added_to_a_series_are_drawn_without_regrouping_it(make_view):
     assert (list(layer["xs"]), list(layer["ys"])) == ([10.0, 20.0], [5.0, 10.0])
 
 
+def test_added_points_are_drawn_as_after_regrouping_the_series(make_view):
+    """Also a point that names the section's image in another spelling."""
+    series = PointSeries(title="t", points=[AnnotationPoint(20.0, 10.0, _KEY)])
+    view = make_view(series)
+    drawn: list[list[dict]] = []
+    view._canvas.set_annotations = drawn.append
+
+    series.points.extend(
+        [AnnotationPoint(40.0, 20.0, "/data/S1.TIF"), AnnotationPoint(1.0, 1.0, "other.tif")]
+    )
+    view.set_annotations([series], active_index=0)
+    (added,) = drawn[-1]
+    view._point_bucket_cache.clear()  # group the whole series again
+    view.set_annotations([series], active_index=0)
+    (regrouped,) = drawn[-1]
+
+    def pairs(layer: dict) -> list[tuple[float, float]]:
+        return sorted(zip(layer["xs"].tolist(), layer["ys"].tolist(), strict=True))
+
+    assert pairs(added) == pairs(regrouped) == [(10.0, 5.0), (20.0, 10.0)]
+
+
 # ---------------------------------------------------------------------------
 # Areas: brush and freehand
 # ---------------------------------------------------------------------------

@@ -9,7 +9,14 @@ from verso.engine.model.annotation import (
     AnnotationPoint,
     AreaAnnotation,
     PointSeries,
+    image_match_key,
 )
+
+
+def test_an_entry_matches_its_image_by_basename_ignoring_case():
+    assert image_match_key("Slide_01.TIF") == "slide_01.tif"
+    assert image_match_key("/data/sub/Slide_01.tif") == "slide_01.tif"
+    assert image_match_key("slide-scene01") == "slide-scene01"  # a scene's key is no path
 
 
 def test_point_series_returns_lowercased_basenames():

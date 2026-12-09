@@ -20,6 +20,7 @@ handle both.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +29,16 @@ import numpy as np
 # Annotation type discriminators, persisted as ``type`` in annotation.json.
 POINT_SERIES = "point_series"
 AREA = "area"
+
+
+def image_match_key(image: str) -> str:
+    """The key that matches an annotation entry to a section.
+
+    A point's ``image``, or an area mask's key, belongs to the section whose
+    ``Section.image_key`` has the same key: the same basename, ignoring letter
+    case, so a CSV made elsewhere may name the image by a path or in other case.
+    """
+    return os.path.basename(image).casefold()
 
 
 @dataclass(slots=True)
@@ -124,14 +135,15 @@ class AreaAnnotation:
     folder: str | None = field(default=None, compare=False, repr=False)
 
     def mask_key(self, image_key: str) -> str:
-        """The key the area holds for ``image_key``, ignoring letter case; else ``image_key``.
+        """The key the area holds for ``image_key``'s section; else ``image_key``.
 
         Every read and write of ``masks`` for a section goes through this, so
         a mask whose file name differs from the image's in letter case is that
-        section's mask: ``area.masks.get(area.mask_key(section.image_key))``.
+        section's mask (see :func:`image_match_key`):
+        ``area.masks.get(area.mask_key(section.image_key))``.
         """
-        wanted = image_key.casefold()
-        return next((key for key in self.masks if key.casefold() == wanted), image_key)
+        wanted = image_match_key(image_key)
+        return next((key for key in self.masks if image_match_key(key) == wanted), image_key)
 
     def metadata_to_dict(self) -> dict[str, Any]:
         """Serialise everything except the masks (which live as PNGs)."""

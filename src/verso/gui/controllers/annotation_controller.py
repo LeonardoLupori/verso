@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import csv
 import logging
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -38,6 +37,7 @@ from verso.engine.model.annotation import (
     AnnotationPoint,
     AreaAnnotation,
     PointSeries,
+    image_match_key,
 )
 from verso.engine.settings import DIR_ANNOTATION
 from verso.gui import file_dialogs
@@ -391,27 +391,15 @@ class AnnotationController:
         section = self._state.current_section
         if not isinstance(ann, PointSeries) or section is None or len(polygon) < 3:
             return
-        image = section.image_key.lower()
-        # Find the current section's points (and their coords) in a single pass.
-        # A point's basename is normalised once per *distinct* image string, not
-        # once per point: a series can hold hundreds of thousands of points that
-        # share only a handful of image strings, so a per-point basename() call
-        # was ~1.2 s of pure string work on a 740k-point series.
-        norm: dict[str, str] = {}
-        on_section: list[int] = []
-        xs: list[float] = []
-        ys: list[float] = []
-        for i, p in enumerate(ann.points):
-            key = norm.get(p.image)
-            if key is None:
-                key = norm[p.image] = os.path.basename(p.image).lower()
-            if key == image:
-                on_section.append(i)
-                xs.append(p.x)
-                ys.append(p.y)
+        # Key the distinct image strings, not every point: a series can hold
+        # hundreds of thousands of points that share a handful of them, and
+        # keying each point was ~1.2 s of string work on a 740k-point series.
+        key = image_match_key(section.image_key)
+        spellings = {raw for raw in {p.image for p in ann.points} if image_match_key(raw) == key}
+        on_section = [i for i, p in enumerate(ann.points) if p.image in spellings]
         if not on_section:
             return
-        coords = np.column_stack((xs, ys))
+        coords = np.array([(ann.points[i].x, ann.points[i].y) for i in on_section], dtype=float)
         inside = points_in_polygon(coords, np.array(polygon, dtype=float))
         remove = {on_section[k] for k in np.nonzero(inside)[0]}
         if not remove:
@@ -570,5 +558,7 @@ class AnnotationController:
             return
         images = annotation_images(ann)
         color = "#{:02x}{:02x}{:02x}".format(*ann.color)
-        colors = [color if s.image_key.lower() in images else None for s in project.sections]
+        colors = [
+            color if image_match_key(s.image_key) in images else None for s in project.sections
+        ]
         filmstrip.set_statuses(colors, shape="square")

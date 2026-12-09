@@ -34,6 +34,7 @@ from verso.engine.export_rules import (
     make_export_dir,
     write_export_info,
 )
+from verso.engine.model.annotation import image_match_key
 from verso.engine.quantification.aggregate import (
     LEVELS,
     RegionAggregator,
@@ -493,8 +494,7 @@ def _dots_unit(
             labels, scope, hemi = match_to_raw(labels, scope, raw.shape[:2], hemi)
         footprint.add(labels, scope, None, hemi)
 
-        key = section.image_key.lower()
-        pts = coords_by_image.get(key)
+        pts = coords_by_image.get(image_match_key(section.image_key))
         if pts is None:
             continue
         xy = np.column_stack(pts)
@@ -565,7 +565,7 @@ def quantify_dots(
     from verso.engine.annotations import point_coords_by_image
 
     series = _load_annotation(pdir, annotation, kind="points")
-    coords_by_image = point_coords_by_image(series)
+    coords_by_image = point_coords_by_image(series.points)
 
     sample = _resolve_original(sections[0], pdir)
     if intensity_channels:

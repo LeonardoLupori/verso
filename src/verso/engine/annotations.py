@@ -7,12 +7,18 @@ caller works in; :func:`points_in_polygon` is space-agnostic.
 
 from __future__ import annotations
 
-import os
+from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from verso.engine.model.annotation import Annotation, AreaAnnotation, PointSeries
+from verso.engine.model.annotation import (
+    Annotation,
+    AnnotationPoint,
+    AreaAnnotation,
+    PointSeries,
+    image_match_key,
+)
 
 
 def points_in_polygon(points: ArrayLike, polygon: ArrayLike) -> np.ndarray:
@@ -60,29 +66,30 @@ def points_in_polygon(points: ArrayLike, polygon: ArrayLike) -> np.ndarray:
     return inside
 
 
-def point_coords_by_image(series: PointSeries) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Group a point series' coordinates by lower-cased image basename.
+def point_coords_by_image(
+    points: Sequence[AnnotationPoint],
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Group points' coordinates by the section they belong to.
 
-    Returns ``{image_lower: (xs, ys)}`` where ``xs``/``ys`` are ``float64`` arrays
-    of original-resolution pixel coordinates for the points on that image.
+    Returns ``{image_match_key(image): (xs, ys)}`` where ``xs``/``ys`` are
+    ``float64`` arrays of original-resolution pixel coordinates for the points
+    on that image.
 
     A series can hold hundreds of thousands of points spanning many sections, but
     the Annotate view only ever renders one section at a time. Grouping the whole
     series once lets each render touch just the current section's points instead
-    of rescanning (and re-``basename``-ing) every point — the costly
-    ``basename``+lower-case runs once per *distinct* image string, mirroring the
-    optimisation in :func:`annotation_images`. Callers should cache the result and
-    rebuild it only when the point list changes.
+    of rescanning every point — :func:`image_match_key` runs once per *distinct*
+    image string, mirroring the optimisation in :func:`annotation_images`.
+    Callers should cache the result and rebuild it only when the point list
+    changes.
 
     Args:
-        series: The point series to group.
+        points: The points to group, e.g. a :class:`PointSeries`' ``points``.
 
     Returns:
-        A dict mapping each covered image basename (lower-cased) to a
-        ``(xs, ys)`` pair of parallel float arrays. Empty for a series with no
-        points.
+        A dict mapping each covered image's :func:`image_match_key` to a
+        ``(xs, ys)`` pair of parallel float arrays. Empty for no points.
     """
-    points = series.points
     n = len(points)
     if n == 0:
         return {}
@@ -95,10 +102,10 @@ def point_coords_by_image(series: PointSeries) -> dict[str, tuple[np.ndarray, np
         idx_by_raw.setdefault(p.image, []).append(i)
     out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for raw, idxs in idx_by_raw.items():
-        key = os.path.basename(raw).lower()
+        key = image_match_key(raw)
         sel = np.asarray(idxs, dtype=np.intp)
         bx, by = xs[sel], ys[sel]
-        if key in out:  # two raw spellings that collapse to the same basename
+        if key in out:  # two raw spellings of the same image
             px, py = out[key]
             bx, by = np.concatenate((px, bx)), np.concatenate((py, by))
         out[key] = (bx, by)
@@ -115,18 +122,17 @@ def annotation_images(annotation: Annotation) -> set[str]:
         annotation: A point series or area annotation.
 
     Returns:
-        The set of image keys the annotation touches, lower-cased so callers can
-        match a section's ``image_key`` regardless of disk casing. For a point
-        series, the images its points reference; for an area, the images with a
-        non-empty mask (an all-``False`` mask does not count).
+        The :func:`image_match_key` of each image the annotation touches, to
+        compare with a section's ``image_match_key(section.image_key)``. For a
+        point series, the images its points reference; for an area, the images
+        with a non-empty mask (an all-``False`` mask does not count).
     """
     if isinstance(annotation, PointSeries):
         # A point series can hold hundreds of thousands of points but only ever
         # spans a few dozen images. Collapse to the distinct raw image strings
-        # first (a cheap set insert per point), then run the costly basename +
-        # lower-case on just those uniques — ~50x faster than transforming every
-        # point (357 ms -> 7 ms for 200k points).
-        return {os.path.basename(img).lower() for img in {p.image for p in annotation.points}}
+        # first (a cheap set insert per point), then key just those uniques —
+        # ~50x faster than keying every point (357 ms -> 7 ms for 200k points).
+        return {image_match_key(img) for img in {p.image for p in annotation.points}}
     if isinstance(annotation, AreaAnnotation):
-        return {name.lower() for name, mask in annotation.masks.items() if bool(np.any(mask))}
+        return {image_match_key(k) for k, mask in annotation.masks.items() if bool(np.any(mask))}
     return set()

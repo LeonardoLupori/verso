@@ -30,7 +30,7 @@ from verso.engine.frames import (
     original_to_working,
     working_to_original,
 )
-from verso.engine.model.annotation import AreaAnnotation, PointSeries
+from verso.engine.model.annotation import AreaAnnotation, PointSeries, image_match_key
 from verso.engine.preprocessing import apply_brush_stroke, apply_freehand_stroke, mask_to_rgba
 from verso.gui.utils import require
 from verso.gui.widgets.canvas import ImageCanvas
@@ -295,7 +295,7 @@ class AnnotateView(QWidget):
         project = self._state.project
         if self._raw_image is None or section is None or project is None:
             return None
-        filename = section.image_key.lower()
+        filename = image_match_key(section.image_key)
         h, w = self._raw_image.shape[:2]
         return (
             filename,
@@ -385,7 +385,7 @@ class AnnotateView(QWidget):
                 self._append_to_buckets(buckets, points[cached[2] : n])
                 self._point_bucket_cache[key] = (cached[0], points, n, buckets)
             return buckets
-        buckets = point_coords_by_image(series)
+        buckets = point_coords_by_image(points)
         self._point_bucket_cache[key] = (
             weakref.ref(series, lambda _ref, k=key: self._point_bucket_cache.pop(k, None)),
             points,
@@ -401,18 +401,10 @@ class AnnotateView(QWidget):
     ) -> None:
         """Fold appended points into existing image buckets (see ``_series_buckets``).
 
-        Mirrors :func:`point_coords_by_image`'s basename-lower keying so the
-        incremental result is identical to a full rebuild.
+        Groups them with :func:`point_coords_by_image`, so the buckets hold the
+        same points per image as a full rebuild.
         """
-        by_key: dict[str, tuple[list[float], list[float]]] = {}
-        for p in new_points:
-            k = os.path.basename(p.image).lower()
-            xs, ys = by_key.setdefault(k, ([], []))
-            xs.append(p.x)
-            ys.append(p.y)
-        for k, (xs, ys) in by_key.items():
-            nx = np.asarray(xs, dtype=np.float64)
-            ny = np.asarray(ys, dtype=np.float64)
+        for k, (nx, ny) in point_coords_by_image(new_points).items():
             if k in buckets:
                 px, py = buckets[k]
                 buckets[k] = (np.concatenate((px, nx)), np.concatenate((py, ny)))
