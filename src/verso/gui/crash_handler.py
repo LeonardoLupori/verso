@@ -103,11 +103,23 @@ _QT_LEVEL = {
     QtMsgType.QtFatalMsg: logging.CRITICAL,
 }
 
+# Parts of Qt messages that are expected and harmless in some setups: logged as
+# DEBUG so they don't fill the log.
+_QT_HARMLESS = (
+    # Remote desktop: the virtual display has no monitor device in the registry,
+    # so Qt cannot read its name and physical size and uses defaults.
+    "Unable to open monitor interface",
+)
+
 
 def install_qt_message_handler() -> None:
     """Route Qt's own diagnostic messages into the ``verso.qt`` logger."""
 
     def handler(msg_type: QtMsgType, context: object, message: str) -> None:
-        _qt_log.log(_QT_LEVEL.get(msg_type, logging.INFO), "%s", message)
+        if any(part in message for part in _QT_HARMLESS):
+            level = logging.DEBUG
+        else:
+            level = _QT_LEVEL.get(msg_type, logging.INFO)
+        _qt_log.log(level, "%s", message)
 
     qInstallMessageHandler(handler)

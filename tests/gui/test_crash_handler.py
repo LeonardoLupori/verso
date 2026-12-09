@@ -147,3 +147,22 @@ def test_qt_messages_are_logged_under_verso_qt(records):
     (logged,) = [r for r in records if r.name == "verso.qt"]
     assert logged.levelno == logging.WARNING
     assert logged.getMessage() == "qt-says-hello"
+
+
+def test_qt_remote_desktop_monitor_warning_is_logged_as_debug(records, caplog):
+    # Over remote desktop Qt cannot read the virtual monitor's details and warns
+    # each time it re-reads the screens; the GUI is unaffected.
+    caplog.set_level(logging.DEBUG, logger="verso.qt")
+    message = (
+        '"Unable to open monitor interface to \\\\\\\\.\\\\DISPLAY497:" "Unknown error 0xe0000225."'
+    )
+    previous = qInstallMessageHandler(None)
+    try:
+        crash_handler.install_qt_message_handler()
+        qWarning(message)
+    finally:
+        qInstallMessageHandler(previous)
+
+    (logged,) = [r for r in records if r.name == "verso.qt"]
+    assert logged.levelno == logging.DEBUG
+    assert logged.getMessage() == message
