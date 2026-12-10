@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from verso.engine.anchoring import anchoring_center
 from verso.engine.constants import THUMBNAILS_DIRNAME
-from verso.engine.model.project import DEFAULT_PROJECT_FILENAME, Project
+from verso.engine.model.project import Project
 from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.dialogs.new_project import NewProjectDialog, SaveProjectAsDialog
@@ -264,22 +264,12 @@ class ProjectController:
     def save_all(self) -> bool:
         """Persist every unsaved edit across all slices/steps (Ctrl+S / menu).
 
-        Writes to the project's file, or to a file the user is asked for when
-        the project has none yet; that file becomes the project's file once it
-        has been written.
-
-        Returns True if the project was saved; False if there's no project, the
-        user cancelled the file prompt, or the project or its annotations could
-        not be written.
+        Returns True if the project was saved; False if there's no project, or
+        the project or its annotations could not be written.
         """
         from verso.engine.drafts import commit_alignment, commit_prep_draft, commit_warp
 
-        project = self._state.project
-        if project is None:
-            return False
-        # Asked before anything is committed, so cancelling changes nothing.
-        path = self._state.project_path or self._ask_project_path()
-        if path is None:
+        if self._state.project is None or self._state.project_path is None:
             return False
 
         # 1. Persist the active view's in-RAM edits first — this materializes
@@ -315,10 +305,8 @@ class ProjectController:
         # 4. Single project.json write + dependent-UI refresh. Nothing is
         #    flagged unsaved any more: the file is to equal the screen.
         self._state.record_all_saved()
-        if not self.write_project(path):
+        if not self.write_project():
             return False
-        if path != self._state.project_path:
-            self._state.set_project_path(path)
 
         # 5. Flush unsaved annotations (a project-global resource with its own
         #    folder). Guarded on dirty so untouched projects don't grow an empty
@@ -342,10 +330,7 @@ class ProjectController:
 
         project = self._state.project
         source = self._state.project_path
-        if project is None:
-            return
-        if source is None:  # never saved: there is nothing to copy
-            self.save_all()
+        if project is None or source is None:
             return
         dlg = SaveProjectAsDialog(self._window, f"{project.name} copy", str(source.parent.parent))
         if dlg.exec() != SaveProjectAsDialog.DialogCode.Accepted or dlg.place is None:
@@ -399,18 +384,6 @@ class ProjectController:
         self._state.set_project_path(project_file)
         self._window._project_label.setText(name)
         self.save_all()
-
-    def _ask_project_path(self) -> Path | None:
-        """Ask where to save the project; None when the user cancels."""
-        current_path = self._state.project_path
-        suggested = str(current_path) if current_path is not None else DEFAULT_PROJECT_FILENAME
-        picked = file_dialogs.save_file(
-            self._window, "Save Project As", suggested, "JSON files (*.json)", kind=DIR_PROJECT
-        )
-        if not picked:
-            return None
-        path = Path(picked)
-        return path.with_suffix(".json") if path.suffix == "" else path
 
     def discard_all(self) -> bool:
         """Drop every unsaved edit by reloading the project as last saved.

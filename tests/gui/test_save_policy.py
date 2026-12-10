@@ -26,8 +26,8 @@ from verso.engine.export_rules import ExportRules
 from verso.engine.io.annotation_io import load_annotations
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import ChannelSpec, Project
-from verso.gui import file_dialogs, menus
 from verso.gui import main_window as main_window_module
+from verso.gui import menus
 from verso.gui.controllers import job_controller, project_controller
 from verso.gui.dialogs.export_rules import ExportRulesDialog
 from verso.gui.dialogs.new_project import SaveProjectAsDialog
@@ -664,19 +664,6 @@ def test_a_failed_save_as_keeps_the_project_and_removes_the_copy(
     assert window._state.project.name == "p" and s1.thumbnail_path == thumbnail
     assert not (tmp_path / "elsewhere" / "Copy").exists()
     assert window._state.project_path == path
-
-
-def test_cancelling_the_file_prompt_of_a_project_without_a_file_saves_nothing(opened, monkeypatch):
-    window, _path = opened
-    window._state._project_path = None
-    s2 = window._state.project.sections[1]
-    _edit_plane(window, s2)
-    monkeypatch.setattr(file_dialogs, "save_file", lambda *_args, **_kwargs: "")
-
-    assert window._project.save_all() is False
-
-    assert window._state.is_dirty(s2.id, "align")
-    assert not s2.alignment.is_registered
 
 
 # ----------------------------------------------------------------------
