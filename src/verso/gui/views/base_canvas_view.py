@@ -104,7 +104,11 @@ class BaseCanvasView(QWidget):
     # ------------------------------------------------------------------
 
     def save(self) -> bool:
-        """Commit the current draft to the section, marking it saved."""
+        """Commit the current draft to the section, marking it saved.
+
+        Raises OSError when the draft cannot be written to disk; nothing is
+        marked saved then.
+        """
         section = self._current_section()
         if section is None:
             return False

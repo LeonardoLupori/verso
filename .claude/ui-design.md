@@ -183,7 +183,10 @@ active view's `save()` first if that view has unsaved edits, then persists every
 writes `project.json` once. The per-view SaveBar button is the narrower
 option — it saves only the current slice/view. Save all saves unsaved
 edits only: it never accepts an untouched automatic proposal, not even the
-one on screen; that takes the Align view's own Save button.
+one on screen; that takes the Align view's own Save button. A slice mask
+that cannot be written stays an unsaved draft: Save all saves the rest,
+names the images whose mask failed and reports failure, so a close is
+refused.
 
 ## Filmstrip
 

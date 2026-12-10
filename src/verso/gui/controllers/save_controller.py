@@ -21,7 +21,12 @@ window in its coordinator role.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
+
+from PyQt6.QtWidgets import QMessageBox
+
+_log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from verso.gui.main_window import MainWindow
@@ -73,7 +78,13 @@ class SaveController:
 
     def on_save(self, step: str) -> None:
         view, _ = self._views[step]
-        if view.save():
+        try:
+            saved = view.save()
+        except OSError as exc:  # Prep's mask file could not be written; it stays a draft
+            _log.exception("Cannot save %s", step)
+            QMessageBox.critical(self._window, "Cannot save", str(exc))
+            return
+        if saved:
             self._window.after_view_save()
 
     def on_revert(self, step: str) -> None:

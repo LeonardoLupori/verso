@@ -14,6 +14,7 @@ window re-renders. The window reference is kept only to parent modal dialogs.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import shutil
 from pathlib import Path
@@ -277,8 +278,12 @@ class ProjectController:
     def save_all(self) -> bool:
         """Persist every unsaved edit across all slices/steps (Ctrl+S / menu).
 
-        Returns True if the project was saved; False if there's no project, or
-        the project or its annotations could not be written.
+        Everything that can be saved is saved: a slice mask that cannot be
+        written stays an unsaved draft and does not stop the rest.
+
+        Returns True if everything was saved; False if there's no project, or
+        the project file, a slice mask or the annotations could not be written
+        (each failure is reported to the user).
         """
         from verso.engine.drafts import commit_alignment, commit_prep_draft, commit_warp
 
@@ -288,50 +293,65 @@ class ProjectController:
         # the prompt still asks, and the next Save all writes it all.
         self._state.project_file_outdated = True
 
-        # 1. Persist the active view's in-RAM edits first — this materializes
-        #    prep masks held only in the view — then it clears that section/step
-        #    from the registry. Only when it has unsaved edits: Save all never
-        #    accepts the untouched automatic proposal of the section on screen
-        #    (that takes the view's own Save button).
+        # 1. The active view saves itself first, which also clears its undo
+        #    history and, in Prep, takes the written mask as its saved one. Only
+        #    when it has unsaved edits: Save all never accepts the untouched
+        #    automatic proposal of the section on screen (that takes the view's
+        #    own Save button).
         active = self._window.active_view()
         if active is not None and active.is_dirty():
-            active.save()
+            # Prep's mask may fail to write: it stays a draft, and step 2 tries
+            # it again and reports it.
+            with contextlib.suppress(OSError):
+                active.save()
 
-        # 2. Persist every remaining dirty (section, step).  Snapshot the list up
-        #    front since we mutate the registry inside the loop.
+        # 2. Every remaining dirty (section, step).
         pending = self._state.dirty_sections()
         _log.info("Save all: flushing %d dirty section(s)", len(pending))
+        unwritten_masks: list[str] = []  # images whose slice mask could not be written
         for section, steps in pending:
             if "prep" in steps:
                 # The draft store is step-agnostic (returns ``object | None``);
                 # the prep payload is always the slice mask array.
-                mask = cast("np.ndarray | None", self._state.pop_working(section.id, "prep"))
-                commit_prep_draft(section, mask)
-                self._state.clear_dirty(section.id, "prep")
+                mask = cast("np.ndarray | None", self._state.get_working(section.id, "prep"))
+                try:
+                    commit_prep_draft(section, mask)
+                except OSError:
+                    _log.exception("Cannot write the slice mask of %s", section.id)
+                    unwritten_masks.append(Path(section.original_path).name)
+                else:  # dropped from memory only once it is on disk
+                    self._state.pop_working(section.id, "prep")
+                    self._state.clear_dirty(section.id, "prep")
             if "align" in steps and self._state.is_dirty(section.id, "align"):
                 commit_alignment(section)
                 self._state.clear_dirty(section.id, "align")
             if "warp" in steps and self._state.is_dirty(section.id, "warp"):
                 commit_warp(section)
                 self._state.clear_dirty(section.id, "warp")
+        if unwritten_masks:
+            QMessageBox.critical(
+                self._window,
+                "Cannot save slice masks",
+                "The slice mask of these images could not be written and is still unsaved:\n\n"
+                + "\n".join(unwritten_masks),
+            )
 
         # 3. Re-seed the proposals now that the saved planes may have changed.
         self.seed_default_proposals()
 
-        # 4. Single project.json write + dependent-UI refresh. Nothing is
-        #    flagged unsaved any more: the file is to equal the screen.
+        # 4. Take everything committed as saved, then write the project file
+        #    once (it is written from the saved steps).
         self._state.record_all_saved()
-        if not self.write_project():
-            return False
+        file_written = self.write_project()
 
         # 5. Flush unsaved annotations (a project-global resource with its own
         #    folder). Guarded on dirty so untouched projects don't grow an empty
         #    annotations/ folder on every save. A failure has been reported.
         annotations = self._window._annotations
-        saved = not annotations.is_dirty() or annotations.save()
+        annotations_saved = not annotations.is_dirty() or annotations.save()
 
         self._window.sync_dependent_ui()
-        return saved
+        return file_written and annotations_saved and not unwritten_masks
 
     def save_project_as(self) -> None:
         """Save a copy of the project in a new folder and continue in the copy.

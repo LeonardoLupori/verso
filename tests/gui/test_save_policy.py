@@ -983,3 +983,71 @@ def test_discard_at_the_prompt_after_a_failed_write_goes_back_to_the_file(opened
     assert len(asked) == 1
     assert not window._state.project.sections[1].alignment.is_registered  # as the file has it
     assert window.confirm_discard_active_draft() is True and len(asked) == 1
+
+
+# ----------------------------------------------------------------------
+# A slice mask that cannot be written (issue #107)
+# ----------------------------------------------------------------------
+
+
+def _fail_mask_writes(monkeypatch) -> None:
+    """Every write of a slice mask fails, as when its file is open in another program."""
+
+    def fail(_mask, path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(drafts, "save_mask", fail)
+
+
+@pytest.mark.parametrize("shown_in_prep", [False, True], ids=["another section", "on screen"])
+def test_save_all_saves_the_rest_when_a_slice_mask_cannot_be_written(
+    opened, monkeypatch, shown_in_prep
+):
+    window, path = opened
+    state = window._state
+    s1, s2, _s3 = state.project.sections
+    edited = _edit_plane(window, s1)
+    if shown_in_prep:
+        _show(window, menus.VIEW_PREP, 1)
+        window._prep.autodetect_mask()
+    else:
+        state.set_working(s2.id, "prep", np.ones((80, 100), bool))
+        state.mark_dirty(s2.id, "prep")
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda _p, title, text: shown.append((title, text))
+    )
+
+    with monkeypatch.context() as patch:
+        _fail_mask_writes(patch)
+        assert window._project.save_all() is False
+
+    assert [title for title, _text in shown] == ["Cannot save slice masks"]
+    assert "s002.tif" in shown[0][1]
+    assert state.is_dirty(s2.id, "prep") and not state.is_dirty(s1.id, "align")
+    assert _in_file(path, 0).alignment.stored_anchoring == edited
+
+    assert window._project.save_all() is True  # the mask can be written again
+
+    assert (path.parent / "masks" / "s002-slice-mask.png").is_file()
+    assert not state.any_dirty()
+
+
+def test_the_prep_save_button_keeps_a_mask_it_cannot_write_unsaved(opened, monkeypatch):
+    window, path = opened
+    _show(window, menus.VIEW_PREP, 1)
+    window._prep.autodetect_mask()
+    shown = _errors_shown(monkeypatch)
+    writes = _count_project_writes(monkeypatch)
+
+    with monkeypatch.context() as patch:
+        _fail_mask_writes(patch)
+        window._saves.on_save("prep")
+
+    assert shown == ["Cannot save"] and writes == []
+    assert window._state.is_dirty("s002", "prep")
+
+    window._saves.on_save("prep")
+
+    assert (path.parent / "masks" / "s002-slice-mask.png").is_file()
+    assert not window._state.any_dirty()
