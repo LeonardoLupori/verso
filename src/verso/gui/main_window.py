@@ -253,7 +253,8 @@ class MainWindow(QMainWindow):
         """Prompt when unsaved edits exist anywhere before a disruptive operation.
 
         Offers Save all / Discard all / Cancel across every dirty section and any
-        unsaved annotation edits.  Returns True if the caller may proceed (nothing
+        unsaved annotation edits; also while the project file is outdated by a
+        failed write.  Returns True if the caller may proceed (nothing
         dirty, or the user chose Save all / Discard all); False on Cancel, or when
         the save or the reload behind Discard all failed.
 
@@ -263,7 +264,8 @@ class MainWindow(QMainWindow):
                 when its project file can no longer be read.
         """
         annotations_dirty = self._annotations.is_dirty()
-        if not self._state.any_dirty() and not annotations_dirty:
+        outdated = self._state.project_file_outdated
+        if not self._state.any_dirty() and not annotations_dirty and not outdated:
             return True
         parts = []
         n = len(self._state.dirty_sections())
@@ -271,6 +273,8 @@ class MainWindow(QMainWindow):
             parts.append(f"{n} section(s)")
         if annotations_dirty:
             parts.append("annotations")
+        if outdated:
+            parts.append("the project file (it could not be written)")
         where = " and ".join(parts)
         box = QMessageBox(
             QMessageBox.Icon.Question,
@@ -329,8 +333,8 @@ class MainWindow(QMainWindow):
         if self._current_mode == "annotate":
             self._annotations.refresh_filmstrip_markers()
         self._update_batch_actions()
-        if write and self._state.project is not None and self._state.project_path is not None:
-            self._project.write_project(self._state.project_path)
+        if write:
+            self._project.write_project()
 
     def after_view_save(self) -> None:
         """Refresh dependent UI after a per-view save and write project."""

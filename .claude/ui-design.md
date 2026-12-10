@@ -169,7 +169,9 @@ slice mask, held in the draft store until it is saved. Edits survive
 slice/view navigation. Close,
 open-other-project, import, batch, and export all route through
 `MainWindow.confirm_discard_active_draft()` which offers
-**Save all / Discard all / Cancel** across every dirty section.
+**Save all / Discard all / Cancel** across every dirty section. It also
+asks while the project file is outdated by a failed write
+(`AppState.project_file_outdated`), until a write of it succeeds.
 **Discard all** reloads the project as last saved and keeps the view and
 section on screen; if the project file cannot be read, it says so and the
 operation is cancelled with every edit kept. When the window is closing,

@@ -111,11 +111,15 @@ class ProjectController:
         and the rest of the project are written as they are.
 
         Returns True when the file was written; a failure is reported to the user.
+        A write of the project's own file sets or clears
+        ``AppState.project_file_outdated``.
         """
         project = self._state.project
         path = path or self._state.project_path
         if project is None or path is None:
             return False
+        # Save project as first writes the copy's file, while the project is still the original.
+        own_file = path == self._state.project_path
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._state.saved_steps.save(project, path)
@@ -123,8 +127,17 @@ class ProjectController:
             self._state.show_status(f"Saved project to {path}")
         except Exception as exc:
             _log.exception("Cannot save project to %s", path)
-            QMessageBox.critical(self._window, "Cannot save project", str(exc))
+            message = str(exc)
+            if own_file:
+                self._state.project_file_outdated = True
+                message += (
+                    "\n\nYour changes are kept in memory. Fix the problem, then press "
+                    "Ctrl+S (Save all) to write the project file."
+                )
+            QMessageBox.critical(self._window, "Cannot save project", message)
             return False
+        if own_file:
+            self._state.project_file_outdated = False
         return True
 
     def import_settings_from_project(self) -> None:
@@ -271,6 +284,9 @@ class ProjectController:
 
         if self._state.project is None or self._state.project_path is None:
             return False
+        # Outdated until the write below succeeds: if anything on the way raises,
+        # the prompt still asks, and the next Save all writes it all.
+        self._state.project_file_outdated = True
 
         # 1. Persist the active view's in-RAM edits first — this materializes
         #    prep masks held only in the view — then it clears that section/step

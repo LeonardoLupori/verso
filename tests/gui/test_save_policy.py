@@ -83,6 +83,24 @@ def _answer_unsaved_prompt(monkeypatch, button) -> list[str]:
     return asked
 
 
+def _errors_shown(monkeypatch) -> list[str]:
+    """Swallow the project controller's error boxes; returns their titles."""
+    shown: list[str] = []
+    monkeypatch.setattr(
+        project_controller.QMessageBox, "critical", lambda _p, title, _text: shown.append(title)
+    )
+    return shown
+
+
+def _fail_project_writes(monkeypatch) -> None:
+    """Every write of a project file fails, as on a full disk."""
+
+    def fail(_data, _path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(drafts, "write_project_json", fail)
+
+
 def _action(window, text: str) -> QAction:
     """The window's menu action labelled ``text``."""
     return next(a for a in window.findChildren(QAction) if a.text() == text)
@@ -648,15 +666,9 @@ def test_a_failed_save_as_keeps_the_project_and_removes_the_copy(
     s1 = window._state.project.sections[0]
     thumbnail = s1.thumbnail_path
     _answer_save_as(monkeypatch, "Copy", tmp_path / "elsewhere")
-    reported: list[str] = []
-    monkeypatch.setattr(
-        project_controller.QMessageBox, "critical", lambda _p, title, _text: reported.append(title)
-    )
-
-    def fail(_data, _path):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(drafts, "write_project_json", fail)
+    reported = _errors_shown(monkeypatch)
+    _fail_project_writes(monkeypatch)
+    asked = _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Cancel)
 
     _save_as(qtbot, window)
 
@@ -664,6 +676,8 @@ def test_a_failed_save_as_keeps_the_project_and_removes_the_copy(
     assert window._state.project.name == "p" and s1.thumbnail_path == thumbnail
     assert not (tmp_path / "elsewhere" / "Copy").exists()
     assert window._state.project_path == path
+    # The file that failed was the copy's: the project's own file lacks nothing.
+    assert window.confirm_discard_active_draft() is True and asked == []
 
 
 # ----------------------------------------------------------------------
@@ -700,11 +714,7 @@ def test_discard_all_reloads_the_last_saved_project_on_the_same_view_and_section
 def _unreadable(path, monkeypatch) -> list[str]:
     """Make the project file unreadable; returns the titles of the errors shown."""
     path.write_text("not a project", encoding="utf-8")
-    shown: list[str] = []
-    monkeypatch.setattr(
-        project_controller.QMessageBox, "critical", lambda _p, title, _text: shown.append(title)
-    )
-    return shown
+    return _errors_shown(monkeypatch)
 
 
 def test_discard_at_the_prompt_stops_the_caller_when_the_file_cannot_be_read(opened, monkeypatch):
@@ -894,17 +904,82 @@ def test_closing_the_window_is_refused_when_the_prompt_is_cancelled(opened, monk
 
 def test_an_error_in_the_save_at_the_close_prompt_keeps_the_window_open(opened, monkeypatch, qtbot):
     """Issue #107: the window must not close on edits a failed save did not write."""
-    window, _path = opened
-    _edit_plane(window, window._state.project.sections[1])
+    window, path = opened
+    edited = _edit_plane(window, window._state.project.sections[1])
     window.show()
-    _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
+    asked = _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
 
     def fail() -> None:
         raise RuntimeError("a bug inside Save all")
 
-    monkeypatch.setattr(window._project, "seed_default_proposals", fail)
-
-    with qtbot.capture_exceptions() as exceptions:
+    with monkeypatch.context() as patch, qtbot.capture_exceptions() as exceptions:
+        patch.setattr(window._project, "seed_default_proposals", fail)
         assert window.close() is False
 
     assert window.isVisible() and len(exceptions) == 1
+
+    assert window.close() is True  # that Save all did not finish: asked again, and now it works
+
+    assert len(asked) == 2
+    assert _in_file(path, 1).alignment.stored_anchoring == edited
+
+
+# ----------------------------------------------------------------------
+# A failed write of the project file (issue #107)
+# ----------------------------------------------------------------------
+
+
+def test_a_failed_project_write_is_asked_about_until_the_file_is_written(opened, monkeypatch):
+    """The edits are saved in memory only, so they still need a Save all."""
+    window, path = opened
+    edited = _edit_plane(window, window._state.project.sections[1])
+    asked = _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
+    shown = _errors_shown(monkeypatch)
+
+    with monkeypatch.context() as patch:
+        _fail_project_writes(patch)
+        assert window.confirm_discard_active_draft() is False
+    assert shown == ["Cannot save project"]
+
+    assert window.confirm_discard_active_draft() is True  # the file can be written again
+
+    assert len(asked) == 2 and "the project file" in asked[1]
+    assert _in_file(path, 1).alignment.stored_anchoring == edited
+    assert window.confirm_discard_active_draft() is True and len(asked) == 2
+
+
+def test_a_failed_write_behind_a_view_save_is_asked_about_at_close(opened, monkeypatch):
+    window, path = opened
+    _show(window, menus.VIEW_ALIGN, 1)
+    edited = _edit_plane(window, window._state.project.sections[1])
+    _errors_shown(monkeypatch)
+    with monkeypatch.context() as patch:
+        _fail_project_writes(patch)
+        window._saves.on_save("align")
+    window.show()
+    asked = _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Cancel)
+
+    assert window.close() is False
+
+    assert len(asked) == 1 and window.isVisible()
+
+    window._on_channels_committed([ChannelSpec("DAPI")])  # any write of the file holds it all
+
+    assert window.confirm_discard_active_draft() is True and len(asked) == 1
+    assert _in_file(path, 1).alignment.stored_anchoring == edited
+
+
+def test_discard_at_the_prompt_after_a_failed_write_goes_back_to_the_file(opened, monkeypatch):
+    window, _path = opened
+    _edit_plane(window, window._state.project.sections[1])
+    _errors_shown(monkeypatch)
+    with monkeypatch.context() as patch:
+        _fail_project_writes(patch)
+        assert window._project.save_all() is False
+    asked = _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Discard)
+
+    assert window.confirm_discard_active_draft() is True
+
+    assert len(asked) == 1
+    assert not window._state.project.sections[1].alignment.is_registered  # as the file has it
+    assert window.confirm_discard_active_draft() is True and len(asked) == 1

@@ -79,9 +79,13 @@ class AppState(QObject):
         # drafts) lives in one store keyed by (id, step). Its dirty_changed is
         # forwarded as this object's own signal.
         self._drafts = DraftStore(self)
-        # What the project file holds for each section's alignment and warp;
-        # taken whenever a project is loaded.
+        # What the project file holds for each section's alignment and warp
+        # (unless project_file_outdated); taken whenever a project is loaded.
         self._saved_steps: SavedSteps | None = None
+        # True while the project file may lack changes saved in memory (a write
+        # of it failed, or a Save all did not finish); a successful write of it
+        # clears it.
+        self.project_file_outdated = False
         self._drafts.dirty_changed.connect(self.dirty_changed)
 
     # ------------------------------------------------------------------
@@ -109,6 +113,7 @@ class AppState(QObject):
         self._section_index = 0
         self._drafts.clear_all()
         self._saved_steps = SavedSteps(project)
+        self.project_file_outdated = False
         self.project_changed.emit()
         self.section_changed.emit(0)
 

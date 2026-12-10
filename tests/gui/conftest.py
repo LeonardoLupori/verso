@@ -51,9 +51,10 @@ class _NoElastix:
 def main_window(monkeypatch):
     """A real MainWindow, closed and freed on the UI thread at teardown.
 
-    Section edits a failing test left unsaved are dropped first, so closing never
-    waits on the "Unsaved changes" prompt (unsaved annotation edits would still
-    prompt). The window leaves Qt objects in reference
+    Section edits a failing test left unsaved are dropped first, and a project
+    file it left outdated is forgotten, so closing never waits on the "Unsaved
+    changes" prompt (unsaved annotation edits would still prompt). The window
+    leaves Qt objects in reference
     cycles (pyqtgraph's parentless menus among them); they are collected here
     rather than by a later automatic collection that may run on another test's
     job thread.
@@ -64,6 +65,7 @@ def main_window(monkeypatch):
     window = MainWindow()
     yield window
     window._state._drafts.clear_all()
+    window._state.project_file_outdated = False
     try:
         assert window.close()  # nothing unsaved, so no prompt and the shutdowns ran
     finally:
