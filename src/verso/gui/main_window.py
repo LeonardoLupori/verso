@@ -120,8 +120,10 @@ class MainWindow(QMainWindow):
         # No check for running jobs: a job's modal dialog blocks this window, its
         # close button included, and quitting stops at the dialog, which refuses
         # to close (see JobProgressDialog).
+        # Refused until super().closeEvent accepts it at the end: an exception on
+        # the way must not close the window with its unsaved edits.
+        event.ignore()
         if not self.confirm_discard_active_draft(closing=True):
-            event.ignore()
             return
         if self._state.is_loading_atlas:
             # Closing waits for the atlas load (see AppState.shutdown), which can

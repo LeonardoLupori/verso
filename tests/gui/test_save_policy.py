@@ -903,3 +903,21 @@ def test_closing_the_window_is_refused_when_the_prompt_is_cancelled(opened, monk
     assert window.close() is False
 
     assert len(asked) == 1 and window.isVisible()
+
+
+def test_an_error_in_the_save_at_the_close_prompt_keeps_the_window_open(opened, monkeypatch, qtbot):
+    """Issue #107: the window must not close on edits a failed save did not write."""
+    window, _path = opened
+    _edit_plane(window, window._state.project.sections[1])
+    window.show()
+    _answer_unsaved_prompt(monkeypatch, QMessageBox.StandardButton.Save)
+
+    def fail() -> None:
+        raise RuntimeError("a bug inside Save all")
+
+    monkeypatch.setattr(window._project, "seed_default_proposals", fail)
+
+    with qtbot.capture_exceptions() as exceptions:
+        assert window.close() is False
+
+    assert window.isVisible() and len(exceptions) == 1
