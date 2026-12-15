@@ -564,17 +564,18 @@ class OverviewView(QWidget):
         self._table.setVisible(False)
 
     def _structure_matches(self) -> bool:
-        """True when the table's rows still mirror the project's sections.
+        """True when the rows are these sections, in this order, with these slice indices.
 
-        A mismatch (different count, or a row whose stored id no longer lines up)
-        means a section was added, removed, or reordered, so the table must be
-        rebuilt rather than updated in place.
+        Otherwise a section was added, removed, moved or renumbered, and the
+        table is rebuilt rather than updated in place.
         """
         sections = require(self._project).sections
         if self._table.rowCount() != len(sections):
             return False
         return all(
-            self._section_id_for_row(row) == section.id for row, section in enumerate(sections)
+            self._section_id_for_row(row) == section.id
+            and require(self._table.item(row, _COL_SERIAL)).text() == str(section.slice_index)
+            for row, section in enumerate(sections)
         )
 
     def _rebuild(self) -> None:

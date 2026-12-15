@@ -783,6 +783,21 @@ def test_reorder_by_filename_keeps_the_filmstrip_dots(series, monkeypatch):
     assert [button._status_color for button in window._filmstrip._buttons] == dots
 
 
+@pytest.mark.parametrize("view", [menus.VIEW_OVERVIEW, menus.VIEW_ALIGN], ids=["shown", "hidden"])
+def test_reorder_by_filename_shows_the_new_slice_indices_in_the_overview(series, monkeypatch, view):
+    """Same order, other indices: the table kept the index typed by hand."""
+    window, _s4 = series(45)
+    window.show()  # the Overview fills its table only while shown
+    table = window._overview._table
+    assert [table.item(row, 0).text() for row in range(5)] == ["10", "20", "30", "45", "50"]
+    window._switch_view(view)
+
+    _reorder_by_filename(window, monkeypatch)
+    window._switch_view(menus.VIEW_OVERVIEW)
+
+    assert [table.item(row, 0).text() for row in range(5)] == ["10", "20", "30", "40", "50"]
+
+
 # ----------------------------------------------------------------------
 # Save project as
 # ----------------------------------------------------------------------
