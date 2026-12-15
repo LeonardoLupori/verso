@@ -276,7 +276,7 @@ def test_a_flip_leaves_an_unsaved_mask_unsaved_and_clear_edits_keeps_the_flip(
     prep_window._props.prep.flip._flip_h.click()
 
     assert prep_window._state.is_dirty(section.id, "prep")
-    assert prep_window._state.has_working(section.id, "prep")
+    assert prep_window._state.get_working(section.id, "prep") is not None
     in_file = _in_file(prep_window).preprocessing
     assert in_file.flip_horizontal is True
     assert in_file.slice_mask_path is None

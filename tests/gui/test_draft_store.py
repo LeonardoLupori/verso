@@ -26,11 +26,10 @@ def test_mark_clear_dirty_idempotent_and_emit():
 def test_working_payload_roundtrip():
     store = DraftStore()
     store.set_working("s1", "prep", "mask")
-    assert store.has_working("s1", "prep")
     assert store.get_working("s1", "prep") == "mask"
 
     assert store.pop_working("s1", "prep") == "mask"
-    assert not store.has_working("s1", "prep")
+    assert store.get_working("s1", "prep") is None
 
 
 def test_forget_section_drops_all_and_emits_for_dirty():
@@ -48,7 +47,7 @@ def test_forget_section_drops_all_and_emits_for_dirty():
 
     assert not store.is_dirty("s0", "align")
     assert not store.is_dirty("s0", "warp")
-    assert not store.has_working("s0", "prep")
+    assert store.get_working("s0", "prep") is None
     assert store.is_dirty("s2", "align")  # other sections untouched
     # Only the two dirty steps of s0 re-emit; the clean prep entry does not.
     assert sorted(events) == [("s0", "align"), ("s0", "warp")]
@@ -64,5 +63,5 @@ def test_clear_all_wipes_without_emitting():
 
     store.clear_all()
     assert not store.any_dirty()
-    assert not store.has_working("s1", "prep")
+    assert store.get_working("s1", "prep") is None
     assert events == []

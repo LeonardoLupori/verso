@@ -445,7 +445,7 @@ def test_save_all_saves_the_active_view_and_every_other_draft_in_one_write(opene
     assert s1.alignment.stored_anchoring == edited
     assert s2.alignment.stored_anchoring == proposed and s2.alignment.is_registered
     assert s2.warp.status == AlignmentStatus.COMPLETE
-    assert s2.preprocessing.slice_mask_path and not state.has_working(s2.id, "prep")
+    assert s2.preprocessing.slice_mask_path and state.get_working(s2.id, "prep") is None
     assert not s3.alignment.is_registered  # untouched and not visible: still a proposal
 
     on_disk = Project.load(path)
@@ -815,7 +815,7 @@ def test_discard_all_reloads_the_last_saved_project_on_the_same_view_and_section
     assert state.project is not before
     assert state.project_path == path
     assert not state.any_dirty()
-    assert not state.has_working(s2.id, "prep")
+    assert state.get_working(s2.id, "prep") is None
     r1, r2, _r3 = state.project.sections
     assert r1.alignment.current_anchoring == SMALL_CORONAL
     assert r1.alignment.stored_anchoring == SMALL_CORONAL

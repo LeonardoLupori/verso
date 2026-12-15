@@ -113,10 +113,6 @@ class DraftStore(QObject):
         self._prune(section_id, step)
         return payload
 
-    def has_working(self, section_id: str, step: str) -> bool:
-        entry = self._entries.get((section_id, step))
-        return entry is not None and entry.working is not None
-
     # ------------------------------------------------------------------
     # Bulk
     # ------------------------------------------------------------------

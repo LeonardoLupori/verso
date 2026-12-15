@@ -66,4 +66,4 @@ def test_load_project_clears_registry_and_drafts():
     state.load_project(_project())  # fresh load wipes unsaved edits
 
     assert not state.any_dirty()
-    assert not state.has_working("s1", "prep")
+    assert state.get_working("s1", "prep") is None

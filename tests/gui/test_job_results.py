@@ -111,7 +111,7 @@ def test_detected_masks_become_unsaved_prep_drafts(monkeypatch):
     assert h.state.get_working("s1", "prep") is mask
     assert h.state.is_dirty("s1", "prep")
     assert s1.preprocessing == saved_prep  # the saved mask stays until the user saves
-    assert not h.state.is_dirty("s2", "prep") and not h.state.has_working("s2", "prep")
+    assert not h.state.is_dirty("s2", "prep") and h.state.get_working("s2", "prep") is None
     assert h.state.dirty_sections() == [(s1, {"prep"})]
     assert h.refreshes == [None] and h.writes == []
     assert h.statuses == ["Auto-detected 1 slice masks"]

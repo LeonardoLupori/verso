@@ -214,9 +214,6 @@ class AppState(QObject):
     def pop_working(self, section_id: str, step: str) -> object | None:
         return self._drafts.pop_working(section_id, step)
 
-    def has_working(self, section_id: str, step: str) -> bool:
-        return self._drafts.has_working(section_id, step)
-
     # ------------------------------------------------------------------
     # Section selection
     # ------------------------------------------------------------------
