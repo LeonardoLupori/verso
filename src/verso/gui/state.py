@@ -60,9 +60,8 @@ class AppState(QObject):
     # Controllers emit this after mutating the model instead of poking the window.
     sections_changed = pyqtSignal()
     status_message = pyqtSignal(str)  # transient status-bar text
-    # The section *list* changed (add/remove/reorder), so list-dependent UI
-    # (filmstrip tiles, overview table) must be rebuilt — heavier than the
-    # status-only sections_changed, which only recolours existing dots/rows.
+    # The section *list* changed (add/remove/reorder): on top of what
+    # sections_changed asks for, the filmstrip tiles must be rebuilt.
     structure_changed = pyqtSignal()
 
     def __init__(self, parent: QObject | None = None) -> None:

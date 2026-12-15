@@ -509,8 +509,8 @@ class ProjectController:
         Called after a slice-index edit in Overview and after add/remove/reorder.
         The untouched proposals are re-seeded for the new order; planes moved by
         hand, DeepSlice's and proposals carrying control points are kept. The
-        list-dependent widgets are rebuilt by the window's ``structure_changed``
-        slot, which this emits before writing the project once.
+        window shows the new list from its ``structure_changed`` slot (which
+        reloads the view on screen), emitted before the project is written once.
         """
         if self._state.project is None:
             return

@@ -310,8 +310,9 @@ class MainWindow(QMainWindow):
 
         Args:
             write: Persist ``project.json`` after refreshing.
-            reload_active: Reload the current section into the active canvas view
-                (needed after a batch op mutates the visible section in place).
+            reload_active: Reload the current section into the active canvas view,
+                which ends its undo history (needed after a batch op changed the
+                visible section in place, or the section list changed).
         """
         if reload_active:
             section = self._state.current_section
@@ -556,19 +557,19 @@ class MainWindow(QMainWindow):
         self._switch_view(menus.VIEW_PREP)
 
     def _on_structure_changed(self) -> None:
-        """Rebuild list-dependent UI after the section list changes.
+        """Show the new section list after an add, a removal or a new order.
 
-        ProjectController mutates + persists the section list (add/remove/reorder)
-        and emits ``structure_changed``; here the window rebuilds the widgets that
-        track the list itself — the filmstrip tiles and the overview table.
+        The filmstrip gets new tiles; everything else is refreshed as after a batch
+        operation. That reloads the view on screen and ends its undo history: its
+        plane may have been re-seeded for the new order, and an undo step would
+        bring back the old one.
         """
         project = self._state.project
         if project is None:
             return
         self._filmstrip.populate(project.sections, project.working_scale)
         self._filmstrip.set_current(self._state.section_index)
-        self._overview.refresh()
-        self._update_slicing_position()
+        self.sync_dependent_ui(reload_active=True)
 
     def _refresh_properties(self) -> None:
         self._props.update_section(self._state.current_section, self._current_mode)

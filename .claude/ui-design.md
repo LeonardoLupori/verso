@@ -224,9 +224,15 @@ checkable pill buttons. Right-aligned: the current project name.
     every unsaved edit is saved into the copy, and VERSO continues in it. The
     original keeps its last saved state. Exports and original images are not
     copied. A cancelled or failed copy leaves no folder behind.
-- **Image** — Channels… (opens the global Channel settings dialog:
-  per-channel visibility, name, color, and brightness; all project-wide,
-  not per-section).
+- **Image**
+  - Channels… (opens the global Channel settings dialog: per-channel
+    visibility, name, color, and brightness; all project-wide, not
+    per-section).
+  - Reorder slices based on filename… (after an OK / Cancel question, takes
+    every slice index from the filenames again, overwriting indices typed by
+    hand; unsaved edits are kept, see "Section ordering" in
+    [data-model.md](data-model.md#section-ordering)).
+  - Add images to project…
 - **Batch**
   - **Preprocess**: Autodetect slice masks; *Clear all slice masks*.
   - **Align**: Run DeepSlice; *Clear all alignments*.

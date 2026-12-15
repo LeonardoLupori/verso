@@ -691,6 +691,98 @@ def test_a_new_slice_index_keeps_unsaved_planes_and_reseeds_only_untouched_propo
     assert _in_file(path, 2).alignment.stored_anchoring == under_point
 
 
+@pytest.fixture
+def series(open_project, tmp_path):
+    """``series(hand_index)`` opens brain_s010 … brain_s050 with s4's slice index typed by hand.
+
+    Returns ``(window, s4)``. s1 and s5 are saved at AP 10 and 30, so an untouched
+    proposal lies on the line between them: at AP 25 for s4 once it is slice 40
+    again, as its filename says.
+    """
+
+    def open_(hand_index: int):
+        planes = [_coronal_at(10.0), None, None, None, _coronal_at(30.0)]
+        sections = [
+            make_section(
+                f"s{i}",
+                hand_index if i == 4 else 10 * i,
+                original_path=f"brain_s0{i}0.tif",
+                plane=plane,
+                work=(100, 80),
+                full=(1000, 800),
+            )
+            for i, plane in enumerate(planes, start=1)
+        ]
+        project = make_project(*sections, channels=[ChannelSpec("c0")])
+        project.sort_sections()
+        window = open_project(project, tmp_path / "project-verso.json")
+        return window, sections[3]
+
+    return open_
+
+
+def _reorder_by_filename(window, monkeypatch) -> None:
+    """Image ▸ Reorder slices based on filename, answered OK."""
+    monkeypatch.setattr(
+        project_controller.QMessageBox,
+        "question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok,
+    )
+    _action(window, "Reorder slices based on &filename…").trigger()
+
+
+def test_reorder_by_filename_ends_the_undo_history_of_the_view_on_screen(series, monkeypatch):
+    """Ctrl+Z brought back the old order's proposal, as an untouched one (issue #152)."""
+    window, s4 = series(45)  # slice 45 and slice 40 are the same place in the list
+    _show(window, menus.VIEW_ALIGN, 3)
+    assert anchoring_center(s4.alignment.current_anchoring)[1] == pytest.approx(27.5)
+    window._align._navigator._sag._btn_right.click()  # one step along the series
+    nudged = list(s4.alignment.current_anchoring)
+    assert anchoring_center(nudged)[1] == pytest.approx(28.5)
+
+    _reorder_by_filename(window, monkeypatch)
+    assert s4.slice_index == 40 and window._state.current_section is s4
+    window._align.undo()
+
+    assert s4.alignment.current_anchoring == nudged
+    assert s4.alignment.source == "manual"
+    assert window._state.is_dirty(s4.id, "align")
+
+
+@pytest.mark.parametrize("hand_index", [45, 25], ids=["same place", "moves"])
+def test_reorder_by_filename_shows_the_proposal_of_the_new_order(series, monkeypatch, hand_index):
+    """The untouched proposal was re-seeded behind the view, which kept showing the old one."""
+    window, s4 = series(hand_index)
+    sections = window._state.project.sections
+    _show(window, menus.VIEW_ALIGN, sections.index(s4))
+    old = list(s4.alignment.current_anchoring)
+    drawn: list[list[float]] = []
+    window._panel.overlay_updated.connect(lambda plane, _w, _h: drawn.append(plane))
+
+    _reorder_by_filename(window, monkeypatch)
+
+    proposal = s4.alignment.current_anchoring
+    assert sections.index(s4) == 3 and window._state.current_section is s4
+    assert proposal != old and anchoring_center(proposal)[1] == pytest.approx(25.0)
+    assert s4.alignment.source == "series_interpolation" and not window._state.any_dirty()
+    assert drawn and drawn[-1] == proposal
+    assert window._align._navigator._anchoring == proposal
+    window._align._navigator._sag._btn_right.click()  # the next nudge starts from it
+    assert anchoring_center(s4.alignment.current_anchoring)[1] == pytest.approx(26.0)
+
+
+def test_reorder_by_filename_keeps_the_filmstrip_dots(series, monkeypatch):
+    """The tiles are rebuilt for the new order; they came back without their dots."""
+    window, _s4 = series(45)
+    _show(window, menus.VIEW_ALIGN, 3)
+    dots = [button._status_color for button in window._filmstrip._buttons]
+    assert None not in dots and len(set(dots)) == 2  # saved and not saved
+
+    _reorder_by_filename(window, monkeypatch)
+
+    assert [button._status_color for button in window._filmstrip._buttons] == dots
+
+
 # ----------------------------------------------------------------------
 # Save project as
 # ----------------------------------------------------------------------

@@ -422,6 +422,12 @@ order) breaking ties for duplicates.
 - Editable after import via the overview `#` column (double-click; rows re-sort
   on commit). Drag-to-reorder is intentionally not implemented.
 
+Whenever the list changes (add, remove, a new slice index, *Image ▸ Reorder
+slices based on filename*), proposals nobody touched are computed again for the
+new order and the view on screen is reloaded. Unsaved edits and their flags are
+kept; Ctrl+Z no longer reaches edits made before the change, and the zoom is
+reset.
+
 ## Interpolation axis
 
 The project-level `interpolation_axis` field declares which atlas axis

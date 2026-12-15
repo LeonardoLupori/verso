@@ -144,7 +144,8 @@ def connect_signals(window: MainWindow) -> None:
     # Lambdas defer _statusbar lookup (built after connect_signals).
     window._state.sections_changed.connect(lambda: window.sync_dependent_ui(reload_active=True))
     window._state.status_message.connect(lambda m: window._statusbar.showMessage(m, 3000))
-    # The section list changed (add/remove/reorder) → rebuild list-dependent UI.
+    # The section list changed (add/remove/reorder) → new filmstrip tiles, then
+    # the same refresh and reload.
     window._state.structure_changed.connect(window._on_structure_changed)
 
     # Overview interactions
