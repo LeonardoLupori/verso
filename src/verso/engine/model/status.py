@@ -7,7 +7,9 @@ traffic-light colour:
 - yellow — has unsaved edits (the section is dirty for this step), or a warp made
   up only of auto-generated control points that has not yet been saved/accepted
   (an elastix proposal awaiting review)
-- green — saved/persisted state exists and no unsaved edits
+- green — the step is saved and has no unsaved edits.  Saved means: prep, a
+  slice mask (a flip is a state, not a task, and does not count); align, a
+  saved alignment; warp, control points
 
 The ``dirty`` flag is supplied by the caller (the GUI's edit registry) so this
 module stays UI-agnostic and importable from the pure engine layer.
@@ -40,12 +42,12 @@ def section_step_status(section: Section, step: str, *, dirty: bool) -> Alignmen
         section: the section to inspect.
         step: one of ``"prep"``, ``"align"``, ``"warp"``.
         dirty: whether the section has unsaved edits for this step (from the
-            GUI edit registry).  When True the status is always IN_PROGRESS
-            (yellow), regardless of any saved state.
+            GUI edit registry).  When True the status is IN_PROGRESS (yellow)
+            whatever is saved, except a warp with no control points, which
+            stays gray.
 
     Returns:
-        ``AlignmentStatus`` — IN_PROGRESS when dirty, otherwise COMPLETE when a
-        saved state exists for the step, else NOT_STARTED.
+        The step's status (see the module docstring).
     """
     if step == "warp":
         # Warp is special: with no control points the step is empty (gray) even
@@ -68,9 +70,8 @@ def section_step_status(section: Section, step: str, *, dirty: bool) -> Alignmen
         return AlignmentStatus.IN_PROGRESS
 
     if step == "prep":
-        pp = section.preprocessing
-        done = bool(pp.slice_mask_path or pp.flip_horizontal or pp.flip_vertical)
-        return AlignmentStatus.COMPLETE if done else AlignmentStatus.NOT_STARTED
+        has_mask = bool(section.preprocessing.slice_mask_path)
+        return AlignmentStatus.COMPLETE if has_mask else AlignmentStatus.NOT_STARTED
 
     if step == "align":
         return (

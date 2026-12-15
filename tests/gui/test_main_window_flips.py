@@ -9,14 +9,17 @@ A flip is not a draft: flipping back restores nothing and Discard does not undo 
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QDialog, QWidget
 
 from fakes import SMALL_CORONAL, fake_atlas, make_project, make_section
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint, WarpState
 from verso.engine.model.project import ChannelSpec, Project, Section
+from verso.engine.model.status import STATUS_COLOR
 from verso.gui import menus
 from verso.gui.controllers.project_controller import ProjectController
 from verso.gui.state import AppState
+from verso.gui.views.overview_view import _COL_STEPS_START
 
 
 def _state(*sections: Section) -> AppState:
@@ -296,3 +299,33 @@ def test_a_flip_in_a_project_without_a_file_writes_nothing(prep_window, monkeypa
     assert section.preprocessing.flip_horizontal is True
     assert not section.alignment.is_registered
     assert path.read_bytes() == before
+
+
+def test_the_prep_dot_is_the_same_in_the_overview_and_the_filmstrip(open_project, tmp_path):
+    """Gray, green, yellow in both: a flip alone is not a slice mask."""
+    sections = [
+        make_section("flipped", 1, flip_h=True, work=(100, 80)),
+        make_section("masked", 2, mask_path="masks/masked-slice-mask.png", work=(100, 80)),
+        make_section("edited", 3, work=(100, 80)),
+    ]
+    window = open_project(
+        make_project(*sections, channels=[ChannelSpec("c0")]), tmp_path / "p_verso.json"
+    )
+    window.show()  # the Overview fills its table only while shown
+    window._switch_view(menus.VIEW_PREP)
+    window._state.set_section(2)
+    window._prep.autodetect_mask()  # an unsaved mask edit
+    statuses = (AlignmentStatus.NOT_STARTED, AlignmentStatus.COMPLETE, AlignmentStatus.IN_PROGRESS)
+    expected = [QColor(STATUS_COLOR[status]).name() for status in statuses]
+
+    window._switch_view(menus.VIEW_OVERVIEW)
+    table = window._overview._table
+    overview = [
+        table.item(row, _COL_STEPS_START + 1).foreground().color().name()
+        for row in range(table.rowCount())
+    ]
+    window._switch_view(menus.VIEW_PREP)  # the filmstrip shows the dots of the active view's step
+    filmstrip = [QColor(button._status_color).name() for button in window._filmstrip._buttons]
+
+    assert overview == expected
+    assert filmstrip == expected

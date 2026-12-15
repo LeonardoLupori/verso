@@ -133,9 +133,6 @@ class JobController:
             for sid, mask in worker.results.items():
                 if sid not in known:
                     continue
-                # The detected mask is an unsaved edit: park it in the draft
-                # store's "prep" working payload (kept in RAM, shown yellow until
-                # the user saves).
                 self._state.set_working(sid, "prep", mask)
                 self._state.mark_dirty(sid, "prep")
 

@@ -38,6 +38,8 @@ Hub for organizing sections and tracking progress. Implemented in
 - Table columns: slice index, filename, dimensions, position along the
   interpolation axis (mm), flip label, status dots for Slice mask / Align /
   Warp, and **Ready**.
+- The Slice mask dot is green for a saved mask, yellow for an unsaved mask edit
+  and gray without one; a flip does not change it.
 - The Align dot is green only for a saved alignment (`Alignment.is_registered`);
   automatic proposals stay gray.
 - **Ready** shows what the exports will do with each section under the export
@@ -199,7 +201,8 @@ hidden in Overview.
 - Horizontal strip of section thumbnails (`FILMSTRIP_MAX_SIDE = 150 px`,
   see `engine/io/image_io.py`).
 - Click a thumbnail to set the current section.
-- Border colour reflects alignment status.
+- In Prep / Align / Warp each thumbnail has a status dot for that view's step,
+  the same dot as that step's Overview column (`section_step_status`).
 
 ## Top toolbar
 

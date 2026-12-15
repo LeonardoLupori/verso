@@ -47,7 +47,7 @@ class PrepView(BaseCanvasView):
 
     The only draft of this step is the slice **mask**: the in-progress mask is
     parked in the DraftStore's ``"prep"`` working payload (so it survives
-    navigation and drives the Overview mask dot).  The **flips** are not
+    navigation).  The **flips** are not
     drafts: the window writes a flip when it is toggled, and Save / Clear edits
     / Reset leave it alone.
     """

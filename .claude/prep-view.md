@@ -30,8 +30,7 @@ _undo_stack: list[tuple[np.ndarray, bool]]  # (slice mask, was it unsaved), shal
 `PrepView` derives from `gui/views/base_canvas_view.py::BaseCanvasView` (shared
 with Align/Warp): the dirty flag and the save/revert/clear/undo flow live there.
 The unsaved mask is the draft store's `"prep"` **working** payload (so it
-survives navigation and drives the Overview mask dot). Prep is "dirty" when a
-mask edit is pending. A flip is not a draft (see section 5).
+survives navigation). Prep is "dirty" when a mask edit is pending. A flip is not a draft (see section 5).
 
 Masks are stored in the **unflipped** (storage) frame; flips are applied at
 display time via `np.fliplr` / `np.flipud`. Mouse coordinates from the canvas

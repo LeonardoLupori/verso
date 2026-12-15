@@ -52,8 +52,8 @@ def test_warp_empty_is_gray_even_when_dirty():
     [
         ({}, _GRAY),
         ({"mask_path": "m.png"}, _GREEN),
-        ({"flip_h": True}, _GREEN),
-        ({"flip_v": True}, _GREEN),
+        # A flip is a state, not a task: it does not make Prep done.
+        ({"flip_h": True, "flip_v": True}, _GRAY),
     ],
 )
 def test_prep_status_from_saved_state(kwargs, expected):

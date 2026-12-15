@@ -666,23 +666,13 @@ class OverviewView(QWidget):
     def _fill_status_cells(self, row: int, section: Section) -> AlignmentStatus:
         """Fill the dynamic columns; return the warp status for the summary tally.
 
-        Prep splits into flip / slice sub-columns. Only the slice mask can be
-        unsaved (a flip is written when toggled), so an unsaved edit to an
-        already-saved mask shows yellow, matching the filmstrip dot.  Align /
-        Warp map 1:1 to their step status.
+        The Slice mask / Align / Warp dots come from ``section_step_status``,
+        as in the filmstrip.
         """
         t = self._table
 
         pos = section.alignment.position_mm
         t.setItem(row, _COL_AP, self._make_cell(f"{pos:.2f}" if pos is not None else "—"))
-
-        # An unsaved mask edit is parked in the (section, "prep") working payload.
-        mask_dirty = self._state.has_working(section.id, "prep")
-
-        def prep_status(is_done: bool, sub_dirty: bool) -> AlignmentStatus:
-            if sub_dirty:
-                return AlignmentStatus.IN_PROGRESS
-            return AlignmentStatus.COMPLETE if is_done else AlignmentStatus.NOT_STARTED
 
         # Flip is a state, not a task: both flipped and un-flipped are valid end
         # states, so it gets a plain H / V / H+V label instead of a
@@ -693,15 +683,11 @@ class OverviewView(QWidget):
         t.setItem(row, _COL_STEPS_START, self._make_cell(flip_text))
 
         # The remaining steps are genuine tasks — render them as status dots.
-        warp_status = section_step_status(
-            section, "warp", dirty=self._state.is_dirty(section.id, "warp")
+        prep_status, align_status, warp_status = (
+            section_step_status(section, step, dirty=self._state.is_dirty(section.id, step))
+            for step in ("prep", "align", "warp")
         )
-        dot_statuses = [
-            prep_status(bool(section.preprocessing.slice_mask_path), mask_dirty),
-            section_step_status(section, "align", dirty=self._state.is_dirty(section.id, "align")),
-            warp_status,
-        ]
-        for i, status in enumerate(dot_statuses):
+        for i, status in enumerate((prep_status, align_status, warp_status)):
             item = self._make_cell("")
             item.setForeground(QColor(_STATUS_COLOR[status]))
             t.setItem(row, _COL_STEPS_START + 1 + i, item)
