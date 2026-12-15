@@ -586,17 +586,10 @@ class OverviewView(QWidget):
         t = self._table
         self._suppress_edits = True
         t.setRowCount(len(p.sections))
-        complete, in_progress = 0, 0
         for row, section in enumerate(p.sections):
             self._fill_static_cells(row, section)
-            status = self._fill_status_cells(row, section)
-            if status == AlignmentStatus.COMPLETE:
-                complete += 1
-            elif status == AlignmentStatus.IN_PROGRESS:
-                in_progress += 1
         self._suppress_edits = False
-
-        self._set_summary(len(p.sections), complete, in_progress)
+        self._refresh_status()
 
         # One-shot fit for the content columns, but never the File column:
         # QTableWidget.resizeColumnsToContents() resizes EVERY column
@@ -630,19 +623,12 @@ class OverviewView(QWidget):
         """Update only the dynamic cells (and the summary) — no static churn."""
         p = require(self._project)
         self._suppress_edits = True
-        complete, in_progress = 0, 0
-        for row, section in enumerate(p.sections):
-            status = self._fill_status_cells(row, section)
-            if status == AlignmentStatus.COMPLETE:
-                complete += 1
-            elif status == AlignmentStatus.IN_PROGRESS:
-                in_progress += 1
+        warp = [self._fill_status_cells(row, section) for row, section in enumerate(p.sections)]
         self._suppress_edits = False
-        self._set_summary(len(p.sections), complete, in_progress)
-
-    def _set_summary(self, total: int, complete: int, in_progress: int) -> None:
         self._summary.setText(
-            f"  {total} sections  ·  {complete} complete  ·  {in_progress} in progress"
+            f"  {len(warp)} sections"
+            f"  ·  {warp.count(AlignmentStatus.COMPLETE)} complete"
+            f"  ·  {warp.count(AlignmentStatus.IN_PROGRESS)} in progress"
         )
 
     def _fill_static_cells(self, row: int, section: Section) -> None:
