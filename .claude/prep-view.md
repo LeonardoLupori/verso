@@ -163,7 +163,8 @@ A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
 - Shallow depth (base `_UNDO_LIMIT`); oldest popped on overflow.
 - `undo()` (bound to **U** and `Ctrl+Z`) pops and restores; undoing back to the
   saved mask clears the dirty flag (compared against `_saved_mask`).
-- The undo stack is cleared on `load_section`, save, revert, and clear.
+- The undo stack is cleared on `load_section`, save, revert, clear, and on
+  every return to Prep from another view (`reload_mask`).
 
 ---
 

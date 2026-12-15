@@ -337,3 +337,33 @@ def test_undo_does_not_carry_over_to_another_slice(rig):
     assert not rig.mask().any()  # s1 untouched
     np.testing.assert_array_equal(rig.state.get_working("s0", "prep"), draft)  # s0's draft kept
     assert rig.dirty(rig.s0)
+
+
+# ---------------------------------------------------------------------------
+# Coming back to Prep (the window calls reload_mask on every return)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("change", ["draft parked", "saved mask deleted"])
+def test_reload_mask_takes_what_changed_while_prep_was_hidden(rig, change):
+    """Batch auto-detect parks a draft; Clear all slice masks deletes the file (issue #151)."""
+    _paint(rig.view)
+    rig.bar._save_btn.click()
+    if change == "draft parked":
+        expected = np.ones(_SHAPE, bool)
+        rig.state.set_working("s0", "prep", expected)
+        rig.state.mark_dirty("s0", "prep")
+    else:
+        expected = np.zeros(_SHAPE, bool)
+        slice_mask_path_for(rig.s0).unlink()
+        rig.s0.preprocessing.slice_mask_path = None
+
+    rig.view.reload_mask()
+
+    np.testing.assert_array_equal(rig.mask(), expected)
+    # An edit and its undo come back to that mask, not to the one from before.
+    _paint(rig.view, 20.0, 12.0)
+    rig.view.undo()
+    rig.view.undo()  # the history from before is gone
+    np.testing.assert_array_equal(rig.mask(), expected)
+    assert rig.dirty() == (change == "draft parked")

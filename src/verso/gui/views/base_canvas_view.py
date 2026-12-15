@@ -11,8 +11,8 @@ Two concepts meet here; keep them distinct:
 
 * The **undo stack** is transient per-view session history holding
   ``_capture_edit()`` values (an anchoring list, a control-point list, or a mask
-  array).  It is reset on save/revert/clear and on section load, and never
-  leaves the view.  (Unrelated to ``registration._SectionSnapshot``.)
+  array).  It is reset on save/revert/clear, on section load and on entering
+  the view, and never leaves the view.  (Unrelated to ``registration._SectionSnapshot``.)
 * The **saved steps** (``AppState.saved_steps``) are what the project file
   holds for a section's alignment and warp.  Save and Reset record into them;
   "Clear edits" returns to them (``_revert_to_saved()``).
@@ -95,7 +95,7 @@ class BaseCanvasView(QWidget):
             self._undo_stack.pop(0)
 
     def _reset_undo(self) -> None:
-        """Clear the undo history (save, revert, clear, section load)."""
+        """Clear the undo history (save, revert, clear, section load, view entry)."""
         self._end_edit_gesture()
         self._undo_stack.clear()
 

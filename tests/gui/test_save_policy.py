@@ -26,6 +26,7 @@ from verso.engine.export_rules import ExportRules
 from verso.engine.io.annotation_io import load_annotations
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import ChannelSpec, Project
+from verso.engine.preprocessing import load_mask
 from verso.gui import main_window as main_window_module
 from verso.gui import menus
 from verso.gui.controllers import job_controller, project_controller
@@ -527,6 +528,36 @@ def test_save_all_also_saves_unsaved_annotations(opened):
 
 def test_save_all_without_a_project_saves_nothing(main_window):
     assert main_window._project.save_all() is False
+
+
+def test_prep_comes_back_to_the_mask_save_all_wrote_from_another_view(opened):
+    """Issue #151: Prep kept the mask and the undo history from before the save."""
+    window, _path = opened
+    prep = window._prep
+    s1 = window._state.project.sections[0]
+
+    def paint(x: float, y: float) -> None:
+        prep.set_draw_mode("brush")
+        prep.set_brush_size(4)
+        prep.canvas.canvas_clicked.emit(x, y)
+
+    _show(window, menus.VIEW_PREP, 0)
+    paint(20.0, 20.0)
+    window._saves.on_save("prep")
+    paint(60.0, 50.0)  # an unsaved edit of the saved mask
+    edited = prep._current_mask.copy()
+    prep.canvas._vb.setRange(xRange=(10, 40), yRange=(10, 30), padding=0)
+    zoomed = prep.canvas._vb.viewRange()
+
+    window._switch_view(menus.VIEW_ALIGN)
+    _action(window, "&Save all").trigger()
+    window._switch_view(menus.VIEW_PREP)
+    prep.undo()  # Ctrl+Z: nothing from before the save to go back to
+
+    np.testing.assert_array_equal(prep._current_mask, edited)
+    np.testing.assert_array_equal(load_mask(s1.preprocessing.slice_mask_path, (80, 100)), edited)
+    assert not window._state.any_dirty()
+    assert prep.canvas._vb.viewRange() == zoomed  # the image was not loaded again
 
 
 # ----------------------------------------------------------------------

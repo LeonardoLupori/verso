@@ -144,3 +144,36 @@ def test_reset_removes_the_unreadable_file_and_turns_editing_back_on(
     assert section.preprocessing.slice_mask_path is None
     view.clear_mask()
     assert state.is_dirty(section.id, "prep")
+
+
+def test_a_mask_that_became_unreadable_is_reported_on_return_to_prep(
+    qtbot, tmp_path: Path, monkeypatch
+):
+    view, state, section, mask_path, warnings = _prep_with_mask(
+        qtbot, tmp_path, monkeypatch, _good_mask_bytes(tmp_path)
+    )
+    mask_path.write_bytes(b"not a png")  # changed while Prep was hidden
+
+    view.reload_mask()  # the window calls this on every return to Prep
+
+    assert warnings == ["Cannot read slice mask"]
+    view.clear_mask()
+    assert not state.is_dirty(section.id, "prep")
+
+
+def test_saving_a_draft_over_the_unreadable_file_turns_editing_back_on(
+    qtbot, tmp_path: Path, monkeypatch
+):
+    """Batch auto-detect parks a draft on any section; saving it writes a readable file."""
+    view, state, section, mask_path, _warnings = _prep_with_mask(
+        qtbot, tmp_path, monkeypatch, b"not a png"
+    )
+    state.set_working(section.id, "prep", np.ones((8, 10), dtype=bool))
+    state.mark_dirty(section.id, "prep")
+    view.reload_mask()
+
+    assert view.save() is True
+
+    assert mask_path.read_bytes() != b"not a png"
+    view.clear_mask()
+    assert state.is_dirty(section.id, "prep")

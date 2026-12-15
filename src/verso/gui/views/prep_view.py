@@ -13,6 +13,7 @@ from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -169,19 +170,13 @@ class PrepView(BaseCanvasView):
         self._current_mask = None
         self._saved_mask = None
         self._unreadable_mask = None
-        self._undo_stack.clear()
-        self._stroke_points.clear()
-        self._stroke_active = False
+        self._reset_undo()
         self._canvas.clear()
         if section is None:
             self._status_label.setText("No section loaded")
             return
 
-        import os
-
-        self._status_label.setText(os.path.basename(section.original_path))
-
-        from PyQt6.QtWidgets import QMessageBox
+        self._status_label.setText(Path(section.original_path).name)
 
         from verso.engine.io.image_io import ensure_working_copy
 
@@ -195,20 +190,32 @@ class PrepView(BaseCanvasView):
             QMessageBox.warning(self, "Cannot load image", str(exc))
             return
 
-        # The saved mask comes from disk; a resident working payload (an unsaved
-        # edit carried across navigation) overrides it for display.
+        self._display_image()
+        self.reload_mask()
+
+    def reload_mask(self) -> None:
+        """Take the mask again from its file and the unsaved draft; drop the undo history.
+
+        The mask can change while this view is hidden (Save all, the batch mask
+        operations), so the window calls this on every return to Prep.  Warns
+        when the file cannot be read.
+        """
+        if self._raw_image is None:
+            return
+        section = require(self._section)
+        self._reset_undo()
+        # An unsaved edit, carried across navigation, is shown over the saved mask.
         self._saved_mask = self._load_saved_mask()
+        working = self._state.get_working(section.id, "prep")
+        self._current_mask = working if isinstance(working, np.ndarray) else self._saved_mask
+        self._update_mask_overlay()
         if self._unreadable_mask is not None:
             QMessageBox.warning(
                 self,
                 "Cannot read slice mask",
-                f"The saved slice mask of {os.path.basename(section.original_path)} "
+                f"The saved slice mask of {Path(section.original_path).name} "
                 f"could not be read:\n{self._unreadable_mask}\n\n{self._UNREADABLE_HINT}",
             )
-        working = self._state.get_working(section.id, "prep")
-        self._current_mask = working if isinstance(working, np.ndarray) else self._saved_mask
-        self._display_image()
-        self._update_mask_overlay()
 
     def refresh_display(self) -> None:
         """Re-render from cache after preprocessing parameter changes."""
@@ -327,11 +334,7 @@ class PrepView(BaseCanvasView):
         # mask path) is already what the project file holds.
         section = require(self._section)
         self._state.pop_working(section.id, "prep")
-        if self._raw_image is not None:
-            self._saved_mask = self._load_saved_mask()
-            self._current_mask = self._saved_mask
-            self._display_image()
-            self._update_mask_overlay()
+        self.reload_mask()
 
     def _commit(self) -> bool:
         section = require(self._section)
@@ -341,6 +344,7 @@ class PrepView(BaseCanvasView):
         self._state.pop_working(section.id, "prep")
         if mask is not None:
             self._saved_mask = mask
+            self._unreadable_mask = None  # the file was just written
         return mask is not None
 
     def _wipe(self) -> None:
@@ -357,12 +361,7 @@ class PrepView(BaseCanvasView):
 
         section.preprocessing.slice_mask_path = None
         self._state.pop_working(section.id, "prep")
-
-        if self._raw_image is not None:
-            self._saved_mask = self._load_saved_mask()
-            self._current_mask = self._saved_mask
-            self._display_image()
-            self._update_mask_overlay()
+        self.reload_mask()
 
     def _end_edit_gesture(self) -> None:
         self._stroke_points.clear()
@@ -402,17 +401,15 @@ class PrepView(BaseCanvasView):
             and np.array_equal(self._current_mask, self._saved_mask)
         )
 
-    def _load_saved_mask(self) -> np.ndarray | None:
+    def _load_saved_mask(self) -> np.ndarray:
         """Load the last-saved slice mask from disk (or zeros if none).
 
         A mask file that exists but can't be read also gives zeros, and sets
         ``_unreadable_mask`` so editing stays off (see :meth:`_mask_editable`).
         """
         self._unreadable_mask = None
-        if self._section is None or self._raw_image is None:
-            return None
-        shape = self._raw_image.shape[:2]
-        path = self._section.preprocessing.slice_mask_path
+        shape = require(self._raw_image).shape[:2]
+        path = require(self._section).preprocessing.slice_mask_path
         if path and Path(path).exists():
             try:
                 return load_mask(path, shape)

@@ -185,8 +185,8 @@ class MainWindow(QMainWindow):
         section = self._state.current_section
         project = self._state.project
         if self._current_mode == "prep":
-            if self._prep._section is section:
-                self._prep.refresh_display()
+            if self._prep._section is section and self._prep._raw_image is not None:
+                self._prep.reload_mask()
             else:
                 self._prep.load_section(section)
             # Pick up any brightness edits made while Prep was hidden.
@@ -555,7 +555,6 @@ class MainWindow(QMainWindow):
         """Double-click in Overview → switch to Prep."""
         self._state.set_section(index)
         self._switch_view(menus.VIEW_PREP)
-        self._prep.load_section(self._state.current_section)
 
     def _on_structure_changed(self) -> None:
         """Rebuild list-dependent UI after the section list changes.
