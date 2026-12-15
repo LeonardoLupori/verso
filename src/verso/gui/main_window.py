@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
 
 from verso.engine.atlas import orientation_labels
 from verso.engine.deepslice import deepslice_unsupported_reason
-from verso.engine.model.alignment import AlignmentStatus
 from verso.gui import menus, window_builder
 from verso.gui.controllers.annotation_controller import AnnotationController
 from verso.gui.controllers.export_controller import ExportController
@@ -662,15 +661,7 @@ class MainWindow(QMainWindow):
     def _on_prep_clear_mask_requested(self) -> None:
         self._prep.clear_mask()
 
-    def _on_anchoring_changed(self, anchoring: list[float]) -> None:
-        atlas = self._state.atlas
-        if atlas is not None:
-            position_mm = self._project.anchoring_position_mm(anchoring)
-            section = self._state.current_section
-            if section is not None:
-                section.alignment.position_mm = position_mm
-                if section.alignment.status != AlignmentStatus.COMPLETE:
-                    section.alignment.source = "manual"
+    def _on_anchoring_changed(self, _anchoring: list[float]) -> None:
         self._overview.refresh_row(self._state.section_index)
         self._update_slicing_position()
         self._refresh_properties()

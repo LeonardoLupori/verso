@@ -181,11 +181,35 @@ class AlignView(BaseCanvasView):
             return
         self._end_pan_run()
         self._push_undo()
-        section.alignment.current_anchoring = new_anchoring
-        self._sync_position_from_anchoring(new_anchoring)
+        self._apply_edit(new_anchoring)
+
+    def _apply_edit(self, anchoring: list[float]) -> None:
+        """Move the plane to ``anchoring`` as an unsaved hand edit."""
+        alignment = require(self._panel.section).alignment
+        alignment.current_anchoring = anchoring
+        if not alignment.is_registered:
+            alignment.source = "manual"  # no longer an automatic proposal
+        self._sync_position_from_anchoring(anchoring)
         self._panel.update_overlay()
         self._set_dirty(True)
-        self.anchoring_changed.emit(new_anchoring)
+        self.anchoring_changed.emit(anchoring)
+
+    def _continue_drag_run(self) -> None:
+        """Start, or keep alive, the canvas drag that makes one undo step.
+
+        The snapshot is taken once, when the run starts; the idle timer ends
+        the run after the user stops dragging (see :meth:`_end_pan_run`).
+        """
+        if not self._pan_run_active:
+            self._push_undo()
+            self._pan_run_active = True
+            # Canvas gestures must move keyboard focus into this view's subtree
+            # so the Ctrl+Z shortcut still fires.
+            self._panel.canvas.view.setFocus()
+            # A drag re-renders the outline every move event; sample it cheaper
+            # for the duration of the gesture (restored in _end_pan_run).
+            self._panel.set_overlay_fast(True)
+        self._pan_coalesce_timer.start()
 
     def _sync_position_from_anchoring(self, anchoring: list[float]) -> None:
         section = self._panel.section
@@ -207,30 +231,14 @@ class AlignView(BaseCanvasView):
         anchoring = section.alignment.current_anchoring
         if not section.alignment.has_current_anchoring:
             return
-        # Coalesce the whole drag gesture into a single undo step: snapshot
-        # once when the run starts, then keep the idle timer alive so the run
-        # only ends after the user stops dragging.
-        if not self._pan_run_active:
-            self._push_undo()
-            self._pan_run_active = True
-            # Canvas gestures must move keyboard focus into this view's subtree
-            # so the Ctrl+Z shortcut (WidgetWithChildrenShortcut) still fires.
-            self._panel.canvas.view.setFocus()
-            # Pan re-renders the outline every move event; sample it cheaper for
-            # the duration of the gesture (restored in _end_pan_run).
-            self._panel.set_overlay_fast(True)
-        self._pan_coalesce_timer.start()
+        self._continue_drag_run()
         h_bg, w_bg = raw.shape[:2]
         o = np.array(anchoring[:3])
         u = np.array(anchoring[3:6])
         v = np.array(anchoring[6:9])
         new_o = o - (dx / w_bg) * u - (dy / h_bg) * v
         new_anchoring = new_o.tolist() + anchoring[3:]
-        section.alignment.current_anchoring = new_anchoring
-        self._sync_position_from_anchoring(new_anchoring)
-        self._panel.update_overlay()
-        self._set_dirty(True)
-        self.anchoring_changed.emit(new_anchoring)
+        self._apply_edit(new_anchoring)
 
     # ------------------------------------------------------------------
     # Overlay rotate (handle ring drag)
@@ -256,23 +264,10 @@ class AlignView(BaseCanvasView):
         if angle_rad == 0.0:
             return  # already at the rotation limit — ignore further outward spin
 
-        # Coalesce the whole ring drag into a single undo step, mirroring the pan
-        # gesture: snapshot once, keep the idle timer alive, sample the outline
-        # cheaper while dragging.
-        if not self._pan_run_active:
-            self._push_undo()
-            self._pan_run_active = True
-            # See _on_overlay_panned: grab focus so Ctrl+Z keeps working.
-            self._panel.canvas.view.setFocus()
-            self._panel.set_overlay_fast(True)
-        self._pan_coalesce_timer.start()
+        self._continue_drag_run()
 
         new_anchoring = rotate_anchoring(anchoring, angle_rad)
-        section.alignment.current_anchoring = new_anchoring
-        self._sync_position_from_anchoring(new_anchoring)
-        self._panel.update_overlay()
-        self._set_dirty(True)
-        self.anchoring_changed.emit(new_anchoring)
+        self._apply_edit(new_anchoring)
 
     # ------------------------------------------------------------------
     # Overlay stretch (handle grip drag)
@@ -285,23 +280,12 @@ class AlignView(BaseCanvasView):
         anchoring = section.alignment.current_anchoring
         if not section.alignment.has_current_anchoring:
             return
-        # Coalesce the whole grip drag into a single undo step, mirroring pan/rotate.
-        if not self._pan_run_active:
-            self._push_undo()
-            self._pan_run_active = True
-            # See _on_overlay_panned: grab focus so Ctrl+Z keeps working.
-            self._panel.canvas.view.setFocus()
-            self._panel.set_overlay_fast(True)
-        self._pan_coalesce_timer.start()
+        self._continue_drag_run()
 
         from verso.engine.anchoring import scale_anchoring
 
         new_anchoring = scale_anchoring(anchoring, scale_s, scale_t)
-        section.alignment.current_anchoring = new_anchoring
-        self._sync_position_from_anchoring(new_anchoring)
-        self._panel.update_overlay()
-        self._set_dirty(True)
-        self.anchoring_changed.emit(new_anchoring)
+        self._apply_edit(new_anchoring)
 
     # ------------------------------------------------------------------
     # Affine controls
@@ -319,11 +303,7 @@ class AlignView(BaseCanvasView):
         from verso.engine.anchoring import scale_anchoring
 
         new_anchoring = scale_anchoring(anchoring, scale_u, scale_v)
-        section.alignment.current_anchoring = new_anchoring
-        self._sync_position_from_anchoring(new_anchoring)
-        self._panel.update_overlay()
-        self._set_dirty(True)
-        self.anchoring_changed.emit(new_anchoring)
+        self._apply_edit(new_anchoring)
 
     # ------------------------------------------------------------------
     # Draft-view hooks (see BaseCanvasView)

@@ -112,7 +112,7 @@ def _edit_plane(window, section) -> list[float]:
     edited = [v + 1.0 for v in section.alignment.current_anchoring]
     section.alignment.current_anchoring = edited
     if not section.alignment.is_registered:
-        section.alignment.source = "manual"  # as MainWindow._on_anchoring_changed tags it
+        section.alignment.source = "manual"  # as AlignView._apply_edit tags it
     window._state.mark_dirty(section.id, "align")
     return edited
 
