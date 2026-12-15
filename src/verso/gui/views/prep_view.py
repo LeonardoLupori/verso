@@ -368,7 +368,13 @@ class PrepView(BaseCanvasView):
         self._stroke_active = False
 
     def _after_undo_restore(self) -> None:
-        self._sync_working()
+        # Keep the draft in step with the flag undo() just set: dropped when
+        # the mask is back at the saved one, parked again otherwise.
+        section = require(self._section)
+        if self.is_dirty():
+            self._state.set_working(section.id, "prep", self._current_mask)
+        else:
+            self._state.pop_working(section.id, "prep")
 
     # ------------------------------------------------------------------
     # Prep-specific draft helpers
@@ -380,26 +386,6 @@ class PrepView(BaseCanvasView):
             return
         self._state.set_working(self._section.id, "prep", self._current_mask)
         self._set_dirty(True)
-
-    def _sync_working(self) -> None:
-        """Set or drop the working mask so it matches the current edit.
-
-        Used after undo: if the mask is back at the saved state the payload is
-        dropped (mask clean); otherwise the current mask is (re)parked.
-        """
-        if self._section is None:
-            return
-        if self._current_mask is not None and not self._mask_matches_saved():
-            self._state.set_working(self._section.id, "prep", self._current_mask)
-        else:
-            self._state.pop_working(self._section.id, "prep")
-
-    def _mask_matches_saved(self) -> bool:
-        return (
-            self._current_mask is not None
-            and self._saved_mask is not None
-            and np.array_equal(self._current_mask, self._saved_mask)
-        )
 
     def _load_saved_mask(self) -> np.ndarray:
         """Load the last-saved slice mask from disk (or zeros if none).
