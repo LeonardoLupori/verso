@@ -730,7 +730,7 @@ class OverviewView(QWidget):
         self.section_activated.emit(row)
 
     def _on_cell_changed(self, row: int, col: int) -> None:
-        """Commit an edited slice-index cell: update, re-sort, persist."""
+        """Commit an edited slice-index cell; the controller re-sorts and saves."""
         if self._suppress_edits or col != _COL_SERIAL or self._project is None:
             return
         item = self._table.item(row, col)
@@ -753,22 +753,7 @@ class OverviewView(QWidget):
         if new_index == section.slice_index:
             return
 
-        # Keep the same physical section selected across the re-sort.
-        current = self._state.current_section
-        keep_id = current.id if current is not None else None
-
         section.slice_index = new_index
-        self._project.sort_sections()
-        self.refresh()
-
-        if keep_id is not None:
-            new_pos = next(
-                (i for i, s in enumerate(self._project.sections) if s.id == keep_id),
-                None,
-            )
-            if new_pos is not None:
-                self._state.set_section(new_pos)
-
         self.sections_reordered.emit()
 
     def _on_selection_changed(self, row: int, *_) -> None:

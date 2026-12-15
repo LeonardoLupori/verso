@@ -401,7 +401,7 @@ full resolution ──→ working resolution ──→ normalised [0, 1] ──�
 `Section.slice_index` is the **only** ordering signal. `Project.sections`
 is kept **canonically sorted by `(slice_index, id)`** — `Project.sort_sections()`
 re-sorts in place and is called on load (`from_dict`), after import, and after
-a manual index edit. The overview table, filmstrip, and navigation all just
+every edit of the list (`ProjectController.on_sections_reordered`). The overview table, filmstrip, and navigation all just
 iterate the list, so they follow increasing `slice_index` with `id` (import
 order) breaking ties for duplicates.
 

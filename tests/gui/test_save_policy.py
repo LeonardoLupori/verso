@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from fakes import SMALL_CORONAL, make_project, make_section
 from verso.engine import deepslice, drafts
+from verso.engine import sections as sections_module
 from verso.engine.anchoring import anchoring_center
 from verso.engine.drafts import SavedSteps
 from verso.engine.export_rules import ExportRules
@@ -796,6 +797,42 @@ def test_reorder_by_filename_shows_the_new_slice_indices_in_the_overview(series,
     window._switch_view(menus.VIEW_OVERVIEW)
 
     assert [table.item(row, 0).text() for row in range(5)] == ["10", "20", "30", "40", "50"]
+
+
+def test_a_section_that_moves_in_the_list_is_loaded_once(series, monkeypatch):
+    """It was loaded when its row changed, before the re-seeding, and again after it."""
+    window, s4 = series(25)
+    _show(window, menus.VIEW_ALIGN, 2)
+    loaded: list[str] = []
+    window._panel.section_loaded.connect(lambda section: loaded.append(section.id))
+
+    _reorder_by_filename(window, monkeypatch)
+
+    assert window._state.section_index == 3 and window._panel.section is s4
+    assert loaded == ["s4"]
+
+
+def test_removing_the_current_section_shows_the_one_that_takes_its_row(series, monkeypatch):
+    """Same row, another section: nothing says the selection changed, yet all of it must."""
+    window, _s4 = series(40)
+    window.show()  # the Overview fills its table only while shown
+    monkeypatch.setattr(
+        project_controller.QMessageBox,
+        "question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(sections_module, "delete_section_files", lambda *_args: None)
+
+    window._project.remove_sections(["s1", "s2"])  # s1 was current
+
+    table = window._overview._table
+    assert [table.item(row, 0).text() for row in range(table.rowCount())] == ["30", "40", "50"]
+    assert window._state.section_index == 0 == table.currentRow()
+    assert window._state.current_section.id == "s3"
+    assert window._props.overview._title.text() == "brain_s030.tif"
+    assert [button._selected for button in window._filmstrip._buttons] == [True, False, False]
+    window._switch_view(menus.VIEW_ALIGN)
+    assert window._panel.section is window._state.current_section
 
 
 # ----------------------------------------------------------------------

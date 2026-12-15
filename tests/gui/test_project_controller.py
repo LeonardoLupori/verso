@@ -136,16 +136,36 @@ def test_removing_a_section_deletes_its_thumbnail_and_saves(harness):
     assert harness.statuses[-1] == "Removed 1 image from the project"
 
 
-def test_removing_the_current_section_reloads_the_one_that_takes_its_place(harness):
-    reloaded: list[int] = []
-    harness.state.section_changed.connect(reloaded.append)
+def test_removing_the_current_section_makes_the_one_that_takes_its_row_current(harness):
+    selections: list[int] = []
+    harness.state.section_changed.connect(selections.append)
+    assert harness.state.current_section.id == "s1"
 
     harness.controller.remove_sections(["s1", "s2"])
 
     assert harness.ids() == ["s3"]
-    assert harness.state.current_section.id == "s3"
-    assert reloaded == [0]  # same index, another section
+    assert harness.state.section_index == 0 and harness.state.current_section.id == "s3"
+    # Same row, another section: the new list is announced once, and the window
+    # shows its current section from that (no separate selection change).
+    assert harness.structure_changes == [None] and selections == []
     assert harness.statuses[-1] == "Removed 2 images from the project"
+
+
+def test_removing_sections_before_the_current_one_keeps_it_current(harness):
+    harness.state.set_section(2)  # on s3
+
+    harness.controller.remove_sections(["s1"])
+
+    assert harness.ids() == ["s2", "s3"]
+    assert harness.state.section_index == 1 and harness.state.current_section.id == "s3"
+
+
+def test_removing_the_last_section_while_on_it_moves_to_the_new_last_one(harness):
+    harness.state.set_section(2)  # on s3
+
+    harness.controller.remove_sections(["s3"])
+
+    assert harness.state.section_index == 1 and harness.state.current_section.id == "s2"
 
 
 def test_a_project_keeps_at_least_one_section(harness):

@@ -235,6 +235,23 @@ class AppState(QObject):
             self._section_index = index
             self.section_changed.emit(index)
 
+    def reselect(self, section: Section | None) -> None:
+        """Keep ``section`` current after the section list changed.
+
+        Points the current index at its row in the list as it is now, or keeps
+        the old index (clamped to the list) when the section is gone. Emits
+        nothing: the caller announces the new list with ``structure_changed``,
+        whose slot shows the current section.
+        """
+        if self._project is None:
+            return
+        sections = self._project.sections
+        for index, candidate in enumerate(sections):
+            if candidate is section:
+                self._section_index = index
+                return
+        self._section_index = max(0, min(self._section_index, len(sections) - 1))
+
     # ------------------------------------------------------------------
     # Atlas
     # ------------------------------------------------------------------

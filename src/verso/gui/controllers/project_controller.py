@@ -504,16 +504,20 @@ class ProjectController:
     # ------------------------------------------------------------------
 
     def on_sections_reordered(self) -> None:
-        """Recompute everything that depends on section order, then persist.
+        """Every edit of the section list ends here (add, remove, new slice index, reorder).
 
-        Called after a slice-index edit in Overview and after add/remove/reorder.
-        The untouched proposals are re-seeded for the new order; planes moved by
-        hand, DeepSlice's and proposals carrying control points are kept. The
-        window shows the new list from its ``structure_changed`` slot (which
-        reloads the view on screen), emitted before the project is written once.
+        Sorts the sections and keeps the current one selected. The untouched
+        proposals are re-seeded for the new order; planes moved by hand,
+        DeepSlice's and proposals carrying control points are kept. The window
+        shows the new list from its ``structure_changed`` slot (which reloads the
+        view on screen), emitted before the project is written once.
         """
-        if self._state.project is None:
+        project = self._state.project
+        if project is None:
             return
+        current = self._state.current_section
+        project.sort_sections()
+        self._state.reselect(current)
         self.seed_default_proposals()
         self._state.structure_changed.emit()
         self.write_project()
@@ -542,18 +546,8 @@ class ProjectController:
             return
 
         indices = guess_slice_indices([s.original_path for s in project.sections])
-        keep_id = (
-            self._state.current_section.id if self._state.current_section is not None else None
-        )
         for section, index in zip(project.sections, indices, strict=False):
             section.slice_index = index
-        project.sort_sections()
-
-        if keep_id is not None:
-            new_pos = next((i for i, s in enumerate(project.sections) if s.id == keep_id), None)
-            if new_pos is not None:
-                self._state.set_section(new_pos)
-
         self.on_sections_reordered()
 
     def add_images(self) -> None:
@@ -613,11 +607,7 @@ class ProjectController:
 
         self._warn_channel_mismatch(new_sections, project)
 
-        keep = self._state.current_section
-        keep_id = keep.id if keep is not None else None
-
-        project.sections.extend(new_sections)
-        project.sort_sections()
+        project.sections.extend(new_sections)  # at the end: the selection stays valid
         for section in new_sections:
             self._state.saved_steps.record(section, "align", "warp")
         generate_thumbnails(new_sections, project.working_scale, self._window, title="Add images")
@@ -626,11 +616,6 @@ class ProjectController:
         from verso.engine.io.project_metadata import fill_section_dimensions
 
         fill_section_dimensions(new_sections, project_path.parent, project.working_scale)
-
-        if keep_id is not None:
-            pos = next((i for i, s in enumerate(project.sections) if s.id == keep_id), None)
-            if pos is not None:
-                self._state.set_section(pos)
         self.on_sections_reordered()
         self._state.show_status(f"Added {len(new_sections)} image(s) to the project")
 
@@ -729,25 +714,13 @@ class ProjectController:
             )
             return
 
-        keep = self._state.current_section
-        keep_id = keep.id if keep is not None else None
-        old_index = self._state.section_index
+        current = self._state.current_section
 
         for section in to_remove:
             self._state.forget_section(section.id)
             self._state.saved_steps.forget(section.id)  # the id can be given out again
 
         project.sections = surviving
-
-        if keep_id is not None and any(s.id == keep_id for s in project.sections):
-            pos = next(i for i, s in enumerate(project.sections) if s.id == keep_id)
-        else:
-            pos = min(old_index, len(project.sections) - 1)
-        self._state.set_section(pos)
-
+        self._state.reselect(current)  # at once: the old index may be past the end
         self.on_sections_reordered()
-        # If the index is unchanged but now points at a different section, force a
-        # reload of the active view and properties.
-        if pos == old_index:
-            self._state.section_changed.emit(pos)
         self._state.show_status(f"Removed {n} image{'s' if n != 1 else ''} from the project")
