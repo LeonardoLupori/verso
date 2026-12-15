@@ -563,6 +563,86 @@ def test_prep_comes_back_to_the_mask_save_all_wrote_from_another_view(opened):
 
 
 # ----------------------------------------------------------------------
+# Undo and what is saved
+# ----------------------------------------------------------------------
+
+
+def test_an_undone_edit_leaves_a_proposal_following_the_saved_planes(opened):
+    """Issue #122: nudged and undone, a proposal kept its old plane and Save all saved it."""
+    window, path = opened
+    _s1, s2, s3 = window._state.project.sections
+    _show(window, menus.VIEW_ALIGN, 1)
+    proposal = list(s2.alignment.current_anchoring)
+    window._align._navigator._sag._btn_right.click()  # one step along the series
+    assert s2.alignment.current_anchoring != proposal
+
+    window._align.undo()
+
+    assert s2.alignment.current_anchoring == proposal and not window._state.any_dirty()
+    _show(window, menus.VIEW_ALIGN, 2)
+    _edit_plane(window, s3)
+    window._saves.on_save("align")  # a new saved plane next to it
+    assert s2.alignment.current_anchoring != proposal
+    assert s2.alignment.source == "series_interpolation"
+    assert window._project.save_all() is True
+    assert not _in_file(path, 1).alignment.is_registered  # still nobody saved it
+
+
+def test_undo_onto_the_saved_plane_keeps_a_replaced_alignment_unsaved(opened, monkeypatch):
+    """The flag was cleared, and the next Save all dropped the saved plane from the file."""
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _show(window, menus.VIEW_ALIGN, 0)
+    _run_deepslice_on_s1(window, monkeypatch)
+    navigator = window._align._navigator
+    navigator.anchoring_changed.emit(list(SMALL_CORONAL))  # by hand, back onto the saved plane
+    assert s1.alignment.current_anchoring == SMALL_CORONAL and not s1.alignment.is_registered
+    navigator.anchoring_changed.emit([v + 1.0 for v in SMALL_CORONAL])
+
+    window._align.undo()
+
+    assert s1.alignment.current_anchoring == SMALL_CORONAL
+    assert window._state.is_dirty(s1.id, "align")
+    assert window._project.save_all() is True
+    assert _in_file(path, 0).alignment.stored_anchoring == SMALL_CORONAL
+
+
+def test_undo_does_not_reach_back_past_a_save_all_the_view_took_no_part_in(opened):
+    """Without an atlas the Align view saves nothing itself; Save all still saves the plane."""
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _show(window, menus.VIEW_ALIGN, 0)
+    window._state._atlas = None  # still downloading, or the download failed
+    window._panel.set_atlas(None)
+    window._panel.overlay_panned.emit(10.0, 0.0)
+    edited = list(s1.alignment.current_anchoring)
+    assert edited != SMALL_CORONAL
+
+    assert window._project.save_all() is True
+    window._align.undo()
+
+    assert s1.alignment.current_anchoring == edited == _in_file(path, 0).alignment.stored_anchoring
+    assert not window._state.any_dirty()
+
+
+def test_undoing_a_point_on_a_plane_deepslice_replaced_leaves_warp_as_it_was(opened, monkeypatch):
+    """DeepSlice emptied the saved points with the plane; that is Align's unsaved change."""
+    window, _path = opened
+    s1 = window._state.project.sections[0]
+    _saved_point_on_s1(window)
+    _run_deepslice_on_s1(window, monkeypatch)
+    assert s1.warp.control_points == [] and not window._state.is_dirty(s1.id, "warp")
+    window._panel.canvas_clicked.emit(50.0, 40.0)
+    assert len(s1.warp.control_points) == 1 and window._state.is_dirty(s1.id, "warp")
+
+    window._warp.undo()
+
+    assert s1.warp.control_points == []
+    assert not window._state.is_dirty(s1.id, "warp")
+    assert window._state.is_dirty(s1.id, "align")
+
+
+# ----------------------------------------------------------------------
 # A new section order
 # ----------------------------------------------------------------------
 

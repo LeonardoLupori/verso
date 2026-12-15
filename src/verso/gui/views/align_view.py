@@ -12,6 +12,7 @@ Align properties page commits or wipes them.
 
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -31,6 +32,7 @@ from verso.gui.widgets.section_canvas_panel import SectionCanvasPanel
 from verso.gui.widgets.view_chrome import make_view_status_bar
 
 if TYPE_CHECKING:
+    from verso.engine.model.alignment import Alignment
     from verso.engine.model.project import Section
     from verso.gui.state import AppState
 
@@ -138,7 +140,7 @@ class AlignView(BaseCanvasView):
         self._panel.cursor_to_atlas_mapper = None
         self._panel.update_overlay()
         # The save bar's dirty state is refreshed by the window on view entry.
-        self._reset_undo()
+        self.reset_undo()
 
     def deactivate(self) -> None:
         """Release any state set on the panel."""
@@ -164,7 +166,7 @@ class AlignView(BaseCanvasView):
         if not self._active:
             return
         self._navigator.set_stretch_enabled(section is not None)
-        self._reset_undo()
+        self.reset_undo()
         if section is None:
             self._navigator.set_anchoring(None)
 
@@ -324,19 +326,14 @@ class AlignView(BaseCanvasView):
         section = self._panel.section
         return section is not None and not section.alignment.is_registered
 
-    def _capture_edit(self) -> list[float]:
-        return list(require(self._panel.section).alignment.current_anchoring)
+    def _capture_edit(self) -> Alignment:
+        # The whole alignment: an edit also changes where the plane comes from.
+        return copy.deepcopy(require(self._panel.section).alignment)
 
-    def _restore(self, snapshot: list[float]) -> None:
-        section = require(self._panel.section)
-        section.alignment.current_anchoring = snapshot
-        self._sync_position_from_anchoring(snapshot)
+    def _restore(self, snapshot: Alignment) -> None:
+        require(self._panel.section).alignment = snapshot
+        self._sync_position_from_anchoring(snapshot.current_anchoring)
         self._panel.update_overlay()
-
-    def _matches_saved(self, snapshot: list[float]) -> bool:
-        # A section that was never saved has no saved plane to go back to.
-        saved = self._state.saved_steps.alignment(require(self._panel.section))
-        return saved.is_registered and snapshot == saved.current_anchoring
 
     def _commit(self) -> bool:
         """Seed a default plane if untouched, then promote to stored + COMPLETE."""

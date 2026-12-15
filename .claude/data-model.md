@@ -248,7 +248,7 @@ It is emitted only when a saved plane exists (i.e. `stored_anchoring` is set —
 | `current_anchoring` | no | The live plane shown and edited in Align/Warp. Seeded from `stored_anchoring` on load; for never-saved sections it holds the automatic proposal (series interpolation or DeepSlice). Transient. |
 | `position_mm` | no | Section position in mm along the project's `interpolation_axis`. A derived display cache, recomputed from the plane via the atlas on load; never persisted. |
 | `status` | yes | `not_started`, `in_progress`, or `complete`. `complete` ⇔ the alignment was saved. |
-| `source` | yes (when set) | Origin of the current plane: `series_interpolation`, `deepslice`, `manual`, or `null`. |
+| `source` | yes (when set) | Origin of the current plane: `series_interpolation`, `deepslice`, `manual`, or `null`. An Align edit of a section that is not saved sets `manual`, and undoing the edit brings the earlier value back. Only a `series_interpolation` proposal is replaced when the default proposals are seeded again. |
 
 `in_progress` proposal planes are **not** persisted — they are regenerated on
 load by `initialize_default_anchorings` from the saved keyframes (GUI), so a

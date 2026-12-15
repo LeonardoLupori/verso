@@ -133,3 +133,57 @@ def test_gestures_do_nothing_to_a_section_without_a_plane(qtbot):
 
     assert not section.alignment.has_current_anchoring
     assert not state.is_dirty("s0", "align")
+
+
+# ---------------------------------------------------------------------------
+# Undo goes back to before the edit: the plane, where it came from, the flag
+# ---------------------------------------------------------------------------
+
+
+def _on_a_proposal(qtbot, source: str, *, flagged: bool) -> tuple[AlignView, AppState, Section]:
+    """An active AlignView on a never-saved section that shows an automatic proposal."""
+    section = make_section("s0", work=(_W, _H))
+    section.alignment.set_auto_proposal(list(CORONAL_25UM), source=source)
+    state = AppState()
+    state.load_project(make_project(section))
+    if flagged:
+        state.mark_dirty("s0", "align")  # as the DeepSlice job leaves its proposals
+    panel = SectionCanvasPanel()
+    view = AlignView(panel, state)
+    qtbot.addWidget(view)
+    view.activate()
+    panel.load_section(section)
+    return view, state, section
+
+
+@pytest.mark.usefixtures("blank_images")
+@pytest.mark.parametrize(
+    ("source", "flagged"),
+    [("series_interpolation", False), ("deepslice", True)],
+    ids=["default proposal", "DeepSlice proposal"],
+)
+def test_undoing_the_only_edit_gives_the_untouched_proposal_back(qtbot, source, flagged):
+    """Issue #122: the plane came back tagged "manual", so it stopped following the series."""
+    view, state, section = _on_a_proposal(qtbot, source, flagged=flagged)
+
+    view._panel.overlay_panned.emit(10.0, 8.0)
+    assert section.alignment.source == "manual" and state.is_dirty("s0", "align")
+    view.undo()
+
+    assert section.alignment.current_anchoring == CORONAL_25UM
+    assert section.alignment.source == source
+    assert state.is_dirty("s0", "align") is flagged  # as before the edit
+
+
+@pytest.mark.usefixtures("blank_images")
+def test_undoing_the_later_edit_leaves_the_proposal_hand_edited(qtbot):
+    view, state, section = _on_a_proposal(qtbot, "series_interpolation", flagged=False)
+    view._panel.overlay_panned.emit(10.0, 8.0)
+    first = list(section.alignment.current_anchoring)
+    view._navigator.scale_requested.emit(2.0, 0.5)
+
+    view.undo()
+
+    assert section.alignment.current_anchoring == first
+    assert section.alignment.source == "manual"
+    assert state.is_dirty("s0", "align")

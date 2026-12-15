@@ -128,7 +128,7 @@ class WarpView(BaseCanvasView):
         self._panel.canvas.set_interaction_mode("warp")
         self._panel.overlay_post_processor = self._warp_overlay
         self._panel.cursor_to_atlas_mapper = self._cursor_to_src
-        self._reset_undo()  # also clears the CP interaction state + warp timer
+        self.reset_undo()  # also clears the CP interaction state + warp timer
         self._panel.update_overlay()
         # The save bar's dirty state is refreshed by the window on view entry.
 
@@ -219,7 +219,7 @@ class WarpView(BaseCanvasView):
         # every connected view.  Ignore it while another view owns the panel.
         if not self._active:
             return
-        self._reset_undo()  # also clears the CP interaction state + warp timer
+        self.reset_undo()  # also clears the CP interaction state + warp timer
 
     def _on_overlay_updated(self, _anchoring, _display_w, _display_h) -> None:
         if not self._active:
@@ -405,10 +405,7 @@ class WarpView(BaseCanvasView):
 
     def has_persisted_state(self) -> bool:
         section = self._panel.section
-        return section is not None and bool(self._saved_control_points(section))
-
-    def _saved_control_points(self, section: Section) -> list[ControlPoint]:
-        return self._state.saved_steps.warp(section).control_points
+        return section is not None and bool(self._state.saved_steps.warp(section).control_points)
 
     def _capture_edit(self) -> list[ControlPoint]:
         return copy.deepcopy(self._panel.section.warp.control_points)
@@ -416,9 +413,6 @@ class WarpView(BaseCanvasView):
     def _restore(self, snapshot: list[ControlPoint]) -> None:
         self._panel.section.warp.control_points = snapshot
         self._panel.update_overlay()
-
-    def _matches_saved(self, snapshot: list[ControlPoint]) -> bool:
-        return snapshot == self._saved_control_points(self._panel.section)
 
     def _commit(self) -> bool:
         """Commit the current control-point list as this slice's warp.

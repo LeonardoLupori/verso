@@ -293,11 +293,9 @@ class ProjectController:
         # the prompt still asks, and the next Save all writes it all.
         self._state.project_file_outdated = True
 
-        # 1. The active view saves itself first, which also clears its undo
-        #    history and, in Prep, takes the written mask as its saved one. Only
-        #    when it has unsaved edits: Save all never accepts the untouched
-        #    automatic proposal of the section on screen (that takes the view's
-        #    own Save button).
+        # 1. The active view saves itself first. Only when it has unsaved
+        #    edits: Save all never accepts the untouched automatic proposal of
+        #    the section on screen (that takes the view's own Save button).
         active = self._window.active_view()
         if active is not None and active.is_dirty():
             # Prep's mask may fail to write: it stays a draft, and step 2 tries
@@ -322,17 +320,16 @@ class ProjectController:
                 else:  # dropped from memory only once it is on disk
                     self._state.pop_working(section.id, "prep")
                     self._state.clear_dirty(section.id, "prep")
-                    prep = self._window._prep
-                    if active is prep and section is prep._section:
-                        # Prep's own save failed in step 1 and this one went
-                        # through: it takes the written mask as its saved one.
-                        prep.reload_mask()
             if "align" in steps and self._state.is_dirty(section.id, "align"):
                 commit_alignment(section)
                 self._state.clear_dirty(section.id, "align")
             if "warp" in steps and self._state.is_dirty(section.id, "warp"):
                 commit_warp(section)
                 self._state.clear_dirty(section.id, "warp")
+        if active is not None:
+            # Step 2 may have saved what the view on screen could not save itself
+            # in step 1; either way its undo must not reach back past this save.
+            active.reset_undo()
         if unwritten_masks:
             QMessageBox.critical(
                 self._window,

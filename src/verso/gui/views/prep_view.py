@@ -47,10 +47,9 @@ class PrepView(BaseCanvasView):
 
     The only draft of this step is the slice **mask**: the in-progress mask is
     parked in the DraftStore's ``"prep"`` working payload (so it survives
-    navigation and drives the Overview mask dot), and ``_saved_mask`` holds the
-    last-saved mask in memory so undo can tell when an edit has returned to the
-    saved state.  The **flips** are not drafts: the window writes a flip when
-    it is toggled, and Save / Clear edits / Reset leave it alone.
+    navigation and drives the Overview mask dot).  The **flips** are not
+    drafts: the window writes a flip when it is toggled, and Save / Clear edits
+    / Reset leave it alone.
     """
 
     STEP = "prep"
@@ -73,10 +72,8 @@ class PrepView(BaseCanvasView):
         super().__init__(state, parent)
         self._section: Section | None = None
         self._raw_image: np.ndarray | None = None
-        # ``_current_mask`` is the live edit / render buffer; ``_saved_mask`` is
-        # the last-saved mask, kept in memory for undo's clean-state check.
+        # The live edit / render buffer.
         self._current_mask: np.ndarray | None = None
-        self._saved_mask: np.ndarray | None = None
         self._mask_opacity = 0.4
         self._mask_color = (255, 255, 255)
         self._negative_mask = False
@@ -168,9 +165,8 @@ class PrepView(BaseCanvasView):
         self._section = section
         self._raw_image = None
         self._current_mask = None
-        self._saved_mask = None
         self._unreadable_mask = None
-        self._reset_undo()
+        self.reset_undo()
         self._canvas.clear()
         if section is None:
             self._status_label.setText("No section loaded")
@@ -203,11 +199,11 @@ class PrepView(BaseCanvasView):
         if self._raw_image is None:
             return
         section = require(self._section)
-        self._reset_undo()
+        self.reset_undo()
         # An unsaved edit, carried across navigation, is shown over the saved mask.
-        self._saved_mask = self._load_saved_mask()
+        saved = self._load_saved_mask()
         working = self._state.get_working(section.id, "prep")
-        self._current_mask = working if isinstance(working, np.ndarray) else self._saved_mask
+        self._current_mask = working if isinstance(working, np.ndarray) else saved
         self._update_mask_overlay()
         if self._unreadable_mask is not None:
             QMessageBox.warning(
@@ -326,9 +322,6 @@ class PrepView(BaseCanvasView):
         self._current_mask = snapshot
         self._update_mask_overlay()
 
-    def _matches_saved(self, snapshot: np.ndarray) -> bool:
-        return self._saved_mask is not None and np.array_equal(snapshot, self._saved_mask)
-
     def _revert_to_saved(self) -> None:
         # Only the mask can be unsaved; the section's preprocessing (flips and
         # mask path) is already what the project file holds.
@@ -343,7 +336,6 @@ class PrepView(BaseCanvasView):
         commit_prep_draft(section, mask)
         self._state.pop_working(section.id, "prep")
         if mask is not None:
-            self._saved_mask = mask
             self._unreadable_mask = None  # the file was just written
         return mask is not None
 
@@ -368,8 +360,8 @@ class PrepView(BaseCanvasView):
         self._stroke_active = False
 
     def _after_undo_restore(self) -> None:
-        # Keep the draft in step with the flag undo() just set: dropped when
-        # the mask is back at the saved one, parked again otherwise.
+        # Keep the draft in step with the flag undo() just restored: dropped
+        # when the mask is back to before its first unsaved edit, parked otherwise.
         section = require(self._section)
         if self.is_dirty():
             self._state.set_working(section.id, "prep", self._current_mask)

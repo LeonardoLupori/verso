@@ -10,9 +10,12 @@ is not a canvas view and does not derive from this.)
 Two concepts meet here; keep them distinct:
 
 * The **undo stack** is transient per-view session history holding
-  ``_capture_edit()`` values (an anchoring list, a control-point list, or a mask
+  ``_capture_edit()`` values (an alignment, a control-point list, or a mask
   array).  It is reset on save/revert/clear, on section load and on entering
   the view, and never leaves the view.  (Unrelated to ``registration._SectionSnapshot``.)
+  Each entry also holds whether the step was unsaved, and undo restores that as
+  is: code that changes a step's unsaved flag or saved state while its view is
+  shown must drop the history (``reset_undo``, or reload the section).
 * The **saved steps** (``AppState.saved_steps``) are what the project file
   holds for a section's alignment and warp.  Save and Reset record into them;
   "Clear edits" returns to them (``_revert_to_saved()``).
@@ -46,7 +49,7 @@ class BaseCanvasView(QWidget):
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = state
-        self._undo_stack: list[Any] = []
+        self._undo_stack: list[tuple[Any, bool]] = []  # (edit, was it unsaved)
 
     # ------------------------------------------------------------------
     # Dirty flag (single source of truth is AppState / DraftStore)
@@ -76,26 +79,26 @@ class BaseCanvasView(QWidget):
     # ------------------------------------------------------------------
 
     def undo(self) -> None:
-        """Restore the previous edit from the undo history (Ctrl+Z)."""
+        """Go back to before the last edit (Ctrl+Z): its state, and whether it was unsaved."""
         section = self._current_section()
         if section is None or not self._undo_stack:
             return
         self._end_edit_gesture()
-        previous = self._undo_stack.pop()
+        previous, was_dirty = self._undo_stack.pop()
         self._restore(previous)
-        self._set_dirty(not self._matches_saved(previous))
+        self._set_dirty(was_dirty)
         self._after_undo_restore()
 
     def _push_undo(self) -> None:
-        """Snapshot the current edit before a mutating change."""
+        """Snapshot the current edit, and whether it is unsaved, before a mutating change."""
         if self._current_section() is None:
             return
-        self._undo_stack.append(self._capture_edit())
+        self._undo_stack.append((self._capture_edit(), self.is_dirty()))
         if len(self._undo_stack) > self._UNDO_LIMIT:
             self._undo_stack.pop(0)
 
-    def _reset_undo(self) -> None:
-        """Clear the undo history (save, revert, clear, section load, view entry)."""
+    def reset_undo(self) -> None:
+        """Clear the undo history (save, Save all, revert, clear, section load, view entry)."""
         self._end_edit_gesture()
         self._undo_stack.clear()
 
@@ -114,7 +117,7 @@ class BaseCanvasView(QWidget):
             return False
         if not self._commit():
             return False
-        self._reset_undo()
+        self.reset_undo()
         self._set_dirty(False)
         self._state.record_view_saved(section, self.STEP)
         self._after_save()
@@ -125,7 +128,7 @@ class BaseCanvasView(QWidget):
         if self._current_section() is None:
             return False
         self._revert_to_saved()
-        self._reset_undo()
+        self.reset_undo()
         self._set_dirty(False)
         self._after_revert()
         return True
@@ -136,7 +139,7 @@ class BaseCanvasView(QWidget):
         if section is None:
             return False
         self._wipe()
-        self._reset_undo()
+        self.reset_undo()
         self._set_dirty(False)
         self._state.record_view_saved(section, self.STEP, reset=True)
         self._after_clear()
@@ -156,10 +159,6 @@ class BaseCanvasView(QWidget):
 
     def _restore(self, snapshot: Any) -> None:
         """Apply an undo snapshot back onto the section and refresh the display."""
-        raise NotImplementedError
-
-    def _matches_saved(self, snapshot: Any) -> bool:
-        """Whether an undo snapshot equals what was last saved (→ clean)."""
         raise NotImplementedError
 
     def _revert_to_saved(self) -> None:

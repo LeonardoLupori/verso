@@ -18,14 +18,13 @@ Display / draft state, held in `PrepView` (never persisted directly):
 
 ```python
 _current_mask: np.ndarray | None       # H×W bool, working-res, storage frame
-_saved_mask: np.ndarray | None         # last-saved mask, in-memory, for undo compare
 _mask_visible: bool                    # eye toggle + M shortcut
 _negative_mask: bool                   # N shortcut + checkbox
 _mask_opacity: float
 _mask_color: (r, g, b)
 _draw_mode: "freehand" | "brush"       # default "freehand"
 _brush_radius: int                     # mask pixels (Alt+wheel to adjust)
-_undo_stack: list[np.ndarray]          # slice mask only, shallow (base _UNDO_LIMIT)
+_undo_stack: list[tuple[np.ndarray, bool]]  # (slice mask, was it unsaved), shallow (base _UNDO_LIMIT)
 ```
 
 `PrepView` derives from `gui/views/base_canvas_view.py::BaseCanvasView` (shared
@@ -161,10 +160,11 @@ A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
 - Snapshot pushed before every stroke (freehand or brush), autodetect,
   clear, or erode/expand.
 - Shallow depth (base `_UNDO_LIMIT`); oldest popped on overflow.
-- `undo()` (bound to **U** and `Ctrl+Z`) pops and restores; undoing back to the
-  saved mask clears the dirty flag (compared against `_saved_mask`).
-- The undo stack is cleared on `load_section`, save, revert, clear, and on
-  every return to Prep from another view (`reload_mask`).
+- `undo()` (bound to **U** and `Ctrl+Z`) pops and restores the mask and the
+  dirty flag as they were before the edit, so undoing the first unsaved edit
+  leaves nothing to save.
+- The undo stack is cleared on `load_section`, save, Save all, revert, clear,
+  and on every return to Prep from another view (`reload_mask`).
 
 ---
 

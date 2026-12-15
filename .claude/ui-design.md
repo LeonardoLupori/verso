@@ -91,7 +91,10 @@ Implemented in `src/verso/gui/views/align_view.py`.
   section that was never saved) and brings back the saved control points
   that DeepSlice emptied with the plane. **Reset** wipes the
   alignment + the slice's warp control points (since they were anchored to
-  the old plane).
+  the old plane). **Undo** (`Ctrl+Z`) goes back to before the edit in full:
+  with every edit of an automatic proposal undone it is an untouched proposal
+  again (the default one follows the saved planes and is not saved by Save
+  all). Save all ends the undo history of the view on screen.
 
 ### 4. Warp
 
