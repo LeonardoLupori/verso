@@ -6,6 +6,7 @@ modify the original image on disk.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -121,13 +122,22 @@ def load_mask(path: str | Path, shape: tuple[int, int]) -> np.ndarray:
 
 
 def save_mask(mask: np.ndarray, path: str | Path) -> None:
-    """Write a bool HxW mask as a 1-bit PNG."""
+    """Write a bool HxW mask as a 1-bit PNG.
+
+    The PNG goes to a temporary file next to ``path`` that then replaces it, so
+    a write that fails leaves the previous file as it was.
+    """
     from PIL import Image
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     arr = np.asarray(mask, dtype=bool).view(np.uint8) * 255
-    Image.fromarray(arr, mode="L").convert("1").save(str(path), format="PNG")
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        Image.fromarray(arr, mode="L").convert("1").save(tmp, format="PNG")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def mask_to_rgba(

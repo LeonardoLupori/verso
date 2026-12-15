@@ -322,6 +322,11 @@ class ProjectController:
                 else:  # dropped from memory only once it is on disk
                     self._state.pop_working(section.id, "prep")
                     self._state.clear_dirty(section.id, "prep")
+                    prep = self._window._prep
+                    if active is prep and section is prep._section:
+                        # Prep's own save failed in step 1 and this one went
+                        # through: it takes the written mask as its saved one.
+                        prep.reload_mask()
             if "align" in steps and self._state.is_dirty(section.id, "align"):
                 commit_alignment(section)
                 self._state.clear_dirty(section.id, "align")

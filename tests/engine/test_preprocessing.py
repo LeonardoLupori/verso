@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -92,6 +94,23 @@ def test_composite_channels_empty_specs_returns_black() -> None:
     rgb = composite_channels(image, [])
     assert rgb.shape == (2, 2, 3)
     assert np.all(rgb == 0)
+
+
+def test_a_mask_write_that_fails_leaves_the_previous_file_as_it_was(tmp_path, monkeypatch) -> None:
+    saved = np.array([[True, False, False], [True, True, False]])
+    path = tmp_path / "mask.png"
+    save_mask(saved, path)
+
+    def fail_half_way(_image, fp, **_kwargs):
+        Path(fp).write_bytes(b"half a file")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Image.Image, "save", fail_half_way)
+    with pytest.raises(OSError, match="disk full"):
+        save_mask(~saved, path)
+
+    np.testing.assert_array_equal(load_mask(path, shape=(2, 3)), saved)
+    assert [p.name for p in tmp_path.iterdir()] == ["mask.png"]  # no temporary file left
 
 
 def test_mask_save_load_roundtrip_and_resize(tmp_path) -> None:

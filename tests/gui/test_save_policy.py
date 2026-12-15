@@ -130,6 +130,14 @@ def _show(window, view, index: int) -> None:
     window._state.set_section(index)
 
 
+def _paint_in_prep(window, x: float, y: float) -> None:
+    """One brush dab on the section Prep shows, through the canvas as a click arrives."""
+    prep = window._prep
+    prep.set_draw_mode("brush")
+    prep.set_brush_size(4)
+    prep.canvas.canvas_clicked.emit(x, y)
+
+
 def _in_file(path, index: int):
     """Section ``index`` as the project file holds it."""
     return Project.load(path).sections[index]
@@ -535,16 +543,10 @@ def test_prep_comes_back_to_the_mask_save_all_wrote_from_another_view(opened):
     window, _path = opened
     prep = window._prep
     s1 = window._state.project.sections[0]
-
-    def paint(x: float, y: float) -> None:
-        prep.set_draw_mode("brush")
-        prep.set_brush_size(4)
-        prep.canvas.canvas_clicked.emit(x, y)
-
     _show(window, menus.VIEW_PREP, 0)
-    paint(20.0, 20.0)
+    _paint_in_prep(window, 20.0, 20.0)
     window._saves.on_save("prep")
-    paint(60.0, 50.0)  # an unsaved edit of the saved mask
+    _paint_in_prep(window, 60.0, 50.0)  # an unsaved edit of the saved mask
     edited = prep._current_mask.copy()
     prep.canvas._vb.setRange(xRange=(10, 40), yRange=(10, 30), padding=0)
     zoomed = prep.canvas._vb.viewRange()
@@ -1062,6 +1064,36 @@ def test_save_all_saves_the_rest_when_a_slice_mask_cannot_be_written(
 
     assert (path.parent / "masks" / "s002-slice-mask.png").is_file()
     assert not state.any_dirty()
+
+
+def test_prep_takes_the_mask_save_all_wrote_at_its_second_try(opened, monkeypatch):
+    """Prep's own save fails, Save all's retry goes through: Prep must not keep the old mask."""
+    window, _path = opened
+    prep = window._prep
+    s2 = window._state.project.sections[1]
+    _show(window, menus.VIEW_PREP, 1)
+    _paint_in_prep(window, 20.0, 20.0)
+    window._saves.on_save("prep")
+    _paint_in_prep(window, 60.0, 50.0)  # an unsaved edit of the saved mask
+    edited = prep._current_mask.copy()
+    save_mask = drafts.save_mask
+    calls: list[Path] = []
+
+    def fail_once(mask, path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError(13, "Permission denied", str(path))
+        save_mask(mask, path)
+
+    monkeypatch.setattr(drafts, "save_mask", fail_once)
+
+    assert window._project.save_all() is True
+    prep.undo()  # Ctrl+Z: nothing from before the save to go back to
+
+    assert len(calls) == 2
+    np.testing.assert_array_equal(prep._current_mask, edited)
+    np.testing.assert_array_equal(load_mask(s2.preprocessing.slice_mask_path, (80, 100)), edited)
+    assert not window._state.any_dirty()
 
 
 def test_the_prep_save_button_keeps_a_mask_it_cannot_write_unsaved(opened, monkeypatch):
