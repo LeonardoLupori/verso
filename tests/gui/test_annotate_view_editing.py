@@ -247,8 +247,9 @@ def test_a_freehand_stroke_fills_its_outline_on_release(make_view):
     assert _KEY not in area.masks and started == []
 
     # Out past the right edge: the part on the image fills the pixels whose centres
-    # are inside, and the rest is cut.
-    _drag(view, (5.0, 5.0), (45.0, 5.0), (45.0, 25.0), (5.0, 25.0))
+    # are inside, and the rest is cut. The edges lie off the pixel borders, where
+    # the fill can differ by one pixel.
+    _drag(view, (5.2, 5.2), (45.0, 5.2), (45.0, 24.8), (5.2, 24.8))
 
     expected = np.zeros((_H, _W), dtype=bool)
     expected[5:25, 5:] = True

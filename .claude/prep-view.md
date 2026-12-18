@@ -49,7 +49,7 @@ Pure / headless-safe. Public API used by `PrepView`:
 | `load_mask(path, shape)` | Load slice-mask PNG, resize to working-res bool |
 | `save_mask(mask, path)` | Write bool mask as 1-channel PNG |
 | `mask_to_rgba(mask, negative, opacity, color)` | Bool → RGBA overlay |
-| `apply_freehand_stroke(mask, polygon_xy, add)` | Polygon fill (on drag-release): the pixels whose centres are inside |
+| `apply_freehand_stroke(mask, polygon_xy, add)` | Polygon fill (on drag-release, `cv2.fillPoly`): the pixels whose centres are inside, within one pixel along the outline |
 | `apply_brush_stroke(mask, points_xy, radius, add)` | Disk stamps along a segment: the pixels whose centres are within `radius` |
 
 Both stroke functions take continuous coordinates (pixel `i` covers `[i, i + 1)`,

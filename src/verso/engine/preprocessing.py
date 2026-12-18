@@ -192,19 +192,23 @@ def apply_freehand_stroke(
     """Fill a freehand polygon into a copy of the mask.
 
     ``polygon_xy`` is in continuous mask coordinates (pixel ``i`` covers
-    ``[i, i + 1)``, see :mod:`verso.engine.frames`): a pixel is filled when its
-    centre is inside the polygon. The part of the polygon off the mask is cut.
+    ``[i, i + 1)``, see :mod:`verso.engine.frames`). The pixels whose centres are
+    inside the polygon are filled; along the outline the fill can differ from
+    that rule by one pixel. The part of the polygon off the mask is cut.
     """
-    from skimage.draw import polygon
+    import cv2
 
     out = np.asarray(mask, dtype=bool).copy()
     pts = np.asarray(polygon_xy, dtype=float)
     if pts.ndim != 2 or pts.shape[1] != 2 or len(pts) < 3:
         return out
 
-    # skimage puts pixel centres at integers.
-    rows, cols = polygon(pts[:, 1] - 0.5, pts[:, 0] - 0.5, shape=out.shape)
-    out[rows, cols] = bool(add)
+    # cv2 puts pixel centres at integers and takes fixed-point vertices
+    # (4 fractional bits).
+    vertices = np.round((pts - 0.5) * 16).astype(np.int32)
+    inside = np.zeros(out.shape, dtype=np.uint8)
+    cv2.fillPoly(inside, [vertices], 1, shift=4)
+    out[inside > 0] = bool(add)
     return out
 
 
