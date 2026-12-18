@@ -349,6 +349,18 @@ def test_region_map_scope_from_mask(tmp_path):
     assert not scope[:, 10:].any()
 
 
+def test_region_map_matches_image_to_atlas(tmp_path):
+    """The one-pass label and hemisphere maps equal the two separate maps."""
+    from verso.engine.registration import VersoRegistration
+
+    project, _pdir, atlas = _make_project(tmp_path, n_sections=1)
+    section = project.sections[0]
+    reg = VersoRegistration.from_project(project)
+    labels, _scope, hemi = region_map(reg, atlas, section, split_hemispheres=True)
+    np.testing.assert_array_equal(labels, reg.image_to_atlas(section.id, kind="annotation"))
+    np.testing.assert_array_equal(hemi, reg.image_to_atlas(section.id, kind="hemisphere"))
+
+
 # ---------------------------------------------------------------------------
 # Integration: intensity
 # ---------------------------------------------------------------------------
