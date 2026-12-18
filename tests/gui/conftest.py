@@ -37,6 +37,20 @@ def _session_qapp() -> QApplication:
     return _APP
 
 
+@pytest.fixture(autouse=True)
+def _free_qt_objects():
+    """Free a test's widgets as soon as it ends.
+
+    A view built in a test sits in reference cycles, so it is freed only by a
+    later automatic collection, at any moment of a later test. When that frees
+    a pyqtgraph scene while a Qt timer of it is still pending, the timer reads
+    freed memory and the run segfaults intermittently. Autouse fixtures are set
+    up first and torn down last, so this runs after ``qtbot`` closed the widgets.
+    """
+    yield
+    gc.collect()
+
+
 class _NoElastix:
     """Stands in for the elastix child process, which the window would warm up."""
 
