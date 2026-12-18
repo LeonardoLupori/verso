@@ -146,6 +146,8 @@ class _ThumbButton(QLabel):
         return self._oriented
 
     def set_selected(self, selected: bool) -> None:
+        if selected == self._selected:
+            return  # restyling a widget is slow, and every tile is asked on each switch
         self._selected = selected
         self._apply_border()
 

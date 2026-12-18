@@ -655,6 +655,7 @@ def load_filmstrip_thumbnail(section, working_scale: float) -> np.ndarray | None
         return None
 
     gray = arr if arr.ndim == 2 else arr.max(axis=2)
-    rgb = np.stack([gray, gray, gray], axis=2)
-    rgb, _ = resize_to_max_side(rgb, FILMSTRIP_MAX_SIDE)
-    return rgb
+    # Resize the one plane, then repeat it: the same tile as resizing three
+    # identical channels, for a third of the work.
+    gray, _ = resize_to_max_side(gray, FILMSTRIP_MAX_SIDE)
+    return np.stack([gray, gray, gray], axis=2)
