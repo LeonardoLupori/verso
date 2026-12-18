@@ -246,13 +246,23 @@ def compute_working_scale(
 
 def _stretch_uint8(image: np.ndarray, low_pct: float = 1.0, high_pct: float = 99.8) -> np.ndarray:
     """Percentile contrast stretch to uint8."""
-    lo = float(np.percentile(image, low_pct))
-    hi = float(np.percentile(image, high_pct))
+    # Both percentiles in one call: one partial sort of the plane instead of two.
+    lo, hi = (float(value) for value in np.percentile(image, [low_pct, high_pct]))
     if hi <= lo:
         if image.dtype == np.uint8:
             return image.copy()
         return np.zeros_like(image, dtype=np.uint8)
-    out = (image.astype(np.float32) - lo) * (255.0 / (hi - lo))
+    if image.dtype in (np.uint8, np.uint16):
+        # Stretch each possible value once and look the pixels up: the same
+        # arithmetic per value, without a float copy of the whole plane.
+        values = np.arange(np.iinfo(image.dtype).max + 1, dtype=image.dtype)
+        return _stretch_values(values, lo, hi)[image]
+    return _stretch_values(image, lo, hi)
+
+
+def _stretch_values(values: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """Map ``lo..hi`` linearly onto 0..255, clipped, as uint8."""
+    out = (values.astype(np.float32) - lo) * (255.0 / (hi - lo))
     return out.clip(0, 255).astype(np.uint8)
 
 

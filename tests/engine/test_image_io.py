@@ -14,6 +14,7 @@ from PIL import Image
 from fakes import make_section
 from verso.engine.io.image_io import (
     WORKING_SCALE,
+    _stretch_uint8,
     _save_ome_tiff,
     compute_working_scale,
     ensure_working_copy,
@@ -541,3 +542,16 @@ def test_probe_channels_of_an_unreadable_file_is_one_channel(tmp_path: Path):
     for name in ("broken.tif", "broken.png"):
         (tmp_path / name).write_text("not an image")
         assert probe_channels(tmp_path / name) == ["Ch 0"]
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+def test_stretch_is_the_percentile_formula_for_every_dtype(dtype):
+    # Integer images go through a lookup table; the result must be exactly the
+    # formula applied to every pixel.
+    rng = np.random.default_rng(0)
+    image = rng.gamma(2.0, 20.0, (37, 53)).clip(0, 250).astype(dtype)
+    lo = float(np.percentile(image, 1.0))
+    hi = float(np.percentile(image, 99.8))
+    expected = ((image.astype(np.float32) - lo) * (255.0 / (hi - lo))).clip(0, 255).astype(np.uint8)
+
+    np.testing.assert_array_equal(_stretch_uint8(image), expected)
