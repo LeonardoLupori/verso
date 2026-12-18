@@ -4,7 +4,7 @@ Item stack (low z to high):
   channel_items[i] — one ImageItem per section channel, each holding the raw
                      uint8 plane plus a per-channel 256x4 RGBA LUT.  Composited
                      together with CompositionMode_Lighten (component-wise max),
-                     which is the GPU equivalent of np.maximum.reduce.
+                     which is the painter's equivalent of np.maximum.reduce.
   overlay_item     — atlas overlay (z=10), normal SourceOver alpha blend.
   _cp_overlay      — warp displacement lines (z=14, 15) + control points (z=20),
                      owned by a ``ControlPointOverlay``.
@@ -470,10 +470,9 @@ class ImageCanvas(QWidget):
         while len(self._channel_items) < len(planes):
             item = pg.ImageItem()
             item.setZValue(0)
-            item.setAutoDownsample(True)
             # CompositionMode_Lighten: dst_rgb = max(src_rgb, dst_rgb) per
-            # component. Stacked across channels, this is the GPU equivalent
-            # of np.maximum.reduce — matching the old CPU composite output.
+            # component. Stacked across channels, the painter does the same as
+            # np.maximum.reduce — matching the engine's composite output.
             item.setCompositionMode(QPainter.CompositionMode.CompositionMode_Lighten)
             self._channel_items.append(item)
             self.plot.addItem(item)
