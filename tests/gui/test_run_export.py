@@ -1,7 +1,8 @@
 """ExportController: the shared export glue, and the flows from dialog to engine call.
 
-``_run_export`` hands back the engine's result, ends quietly when cancelled and
-says why when the export failed; ``_report_run`` tells the user how it went.
+``_run_export`` runs the engine call as a background job, reports its result,
+ends quietly when cancelled and says why when the export failed; ``_report_run``
+tells the user how it went.
 The flows (images with overlay, aligned stack, quantify) are run with their
 dialog accepted untouched and the engine call recorded, not executed.
 """
@@ -59,39 +60,85 @@ def _open_progress_dialogs(window: QWidget) -> list[QProgressDialog]:
 # ---------------------------------------------------------------------------
 
 
-def test_a_finished_export_hands_back_its_result(window, warnings):
-    seen: list[tuple[str, int, int, bool]] = []
+def _run_and_wait(qtbot, window, export) -> tuple[ExportController, list]:
+    """Run ``export`` through ``_run_export``; return the controller and the runs reported."""
+    controller = ExportController(window)
+    reported: list = []
+    controller._report_run = lambda run, _message: reported.append(run)
+    controller._run_export(export, "Exporting…", "Export", "Wrote it to:")
+    qtbot.waitUntil(lambda: controller._job is None)
+    return controller, reported
 
+
+def test_a_finished_export_is_reported(qtbot, window, warnings):
     def export(tick, should_cancel):
         tick(1, 2, "b.tif")
-        (dialog,) = _open_progress_dialogs(window)  # up while the export runs
-        seen.append((dialog.labelText(), dialog.value(), dialog.maximum(), should_cancel()))
-        return "the run"
+        return ("the run", should_cancel())
 
-    assert ExportController(window)._run_export(export, "Exporting…", "Export", 2) == "the run"
-    assert seen == [("Exporting…\nb.tif", 1, 2, False)]
+    _controller, reported = _run_and_wait(qtbot, window, export)
+
+    assert reported == [("the run", False)]
     assert warnings == []
     assert _open_progress_dialogs(window) == []
 
 
-def test_cancel_in_the_dialog_reaches_the_export(window, warnings):
+def test_an_export_runs_off_the_ui_thread_behind_its_dialog(qtbot, window):
+    import threading
+
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def export(tick, _should_cancel):
+        threads.append(threading.current_thread())
+        tick(1, 2, "b.tif")
+        release.wait(5)
+        return "the run"
+
+    controller = ExportController(window)
+    controller._report_run = lambda _run, _message: None
+    controller._run_export(export, "Exporting…", "Export", "Wrote it to:")
+    (dialog,) = _open_progress_dialogs(window)  # up while the export runs
+    qtbot.waitUntil(lambda: dialog.maximum() == 2)  # the UI thread keeps handling events
+    assert (dialog.value(), "b.tif" in dialog.labelText()) == (1, True)
+    release.set()
+    qtbot.waitUntil(lambda: controller._job is None)
+
+    assert threads[0] is not threading.main_thread()
+    assert _open_progress_dialogs(window) == []
+
+
+def test_cancel_in_the_dialog_reaches_the_export(qtbot, window, warnings):
+    import threading
+
+    started, cancelled = threading.Event(), threading.Event()
+
     def export(_tick, should_cancel):
-        (dialog,) = _open_progress_dialogs(window)
-        dialog.cancel()  # what the Cancel button does
+        started.set()
+        cancelled.wait(5)
         if should_cancel():
             raise Cancelled
         return "the run"
 
-    assert ExportController(window)._run_export(export, "Exporting…", "Export", 2) is None
-    assert warnings == []  # a cancelled export ends quietly
+    controller = ExportController(window)
+    reported: list = []
+    controller._report_run = lambda run, _message: reported.append(run)
+    controller._run_export(export, "Exporting…", "Export", "Wrote it to:")
+    qtbot.waitUntil(started.is_set)
+    controller._job.cancel()  # what the Cancel button does
+    cancelled.set()
+    qtbot.waitUntil(lambda: controller._job is None)
+
+    assert reported == [] and warnings == []  # a cancelled export ends quietly
     assert _open_progress_dialogs(window) == []
 
 
-def test_a_failed_export_says_why(window, warnings):
+def test_a_failed_export_says_why(qtbot, window, warnings):
     def export(_tick, _should_cancel):
         raise OSError("disk full")
 
-    assert ExportController(window)._run_export(export, "Exporting…", "Export", 2) is None
+    _controller, reported = _run_and_wait(qtbot, window, export)
+
+    assert reported == []
     assert warnings == [("Export", "The export failed:\ndisk full")]
     assert _open_progress_dialogs(window) == []
 
@@ -220,12 +267,14 @@ def test_an_export_needs_a_project_its_atlas_and_a_place_on_disk(loaded, warning
 
 
 def test_images_export_writes_the_selected_sections_to_the_exports_folder(
-    loaded, monkeypatch, done_boxes, tmp_path
+    loaded, qtbot, monkeypatch, done_boxes, tmp_path
 ):
     out_dir = tmp_path / "exports"
     calls = _record(monkeypatch, export_images, "export_images_with_overlay", _run(out_dir))
+    controller = ExportController(loaded)
 
-    ExportController(loaded).export_images_with_overlay()
+    controller.export_images_with_overlay()
+    qtbot.waitUntil(lambda: controller._job is None and bool(done_boxes))
 
     ((args, _kwargs),) = calls
     sections, project, atlas, options, target = args
@@ -236,13 +285,15 @@ def test_images_export_writes_the_selected_sections_to_the_exports_folder(
 
 
 def test_stack_export_takes_every_section_when_none_is_selected(
-    loaded, monkeypatch, done_boxes, tmp_path
+    loaded, qtbot, monkeypatch, done_boxes, tmp_path
 ):
     loaded._overview.selected_rows = lambda: []
     out_dir = tmp_path / "exports"
     calls = _record(monkeypatch, export_stack, "export_aligned_stack", _run(out_dir))
+    controller = ExportController(loaded)
 
-    ExportController(loaded).export_aligned_stack()
+    controller.export_aligned_stack()
+    qtbot.waitUntil(lambda: controller._job is None and bool(done_boxes))
 
     ((args, _kwargs),) = calls
     assert [s.id for s in args[0]] == ["s1", "s2", "s3"]
@@ -271,7 +322,7 @@ def test_quantify_runs_the_engine_in_a_job_and_reports_the_folder(
     controller = ExportController(loaded)
 
     controller.quantify_intensity()
-    qtbot.waitUntil(lambda: controller._quant_job is None and bool(done_boxes))
+    qtbot.waitUntil(lambda: controller._job is None and bool(done_boxes))
 
     ((args, kwargs),) = calls
     assert args == (loaded._state.project,)
@@ -297,7 +348,7 @@ def test_quantify_hands_the_engine_the_chosen_annotation(
     controller = ExportController(loaded)
 
     controller._quantify(kind)
-    qtbot.waitUntil(lambda: controller._quant_job is None and bool(done_boxes))
+    qtbot.waitUntil(lambda: controller._job is None and bool(done_boxes))
 
     ((args, _kwargs),) = calls
     assert args == (loaded._state.project, annotation.title)

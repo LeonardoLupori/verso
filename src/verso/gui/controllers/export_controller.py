@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtWidgets import QMessageBox, QProgressDialog
+from PyQt6.QtWidgets import QMessageBox
 
 from verso.engine.constants import EXPORTS_DIRNAME
 from verso.engine.settings import DIR_EXPORT
@@ -33,7 +33,7 @@ class ExportController:
     def __init__(self, window: MainWindow) -> None:
         self._window = window
         self._state = window._state
-        self._quant_job = None  # type: ignore[var-annotated]  # BackgroundJob[FunctionWorker]
+        self._job = None  # type: ignore[var-annotated]  # BackgroundJob[FunctionWorker]
 
     # ------------------------------------------------------------------
     # QuickNII / VisuAlign
@@ -130,22 +130,21 @@ class ExportController:
         )
         if reply == QMessageBox.StandardButton.Yes:
             from verso.engine.io.quint_io import write_section_pngs
-            from verso.gui.jobs import JobProgressDialog
 
             # Not cancellable: the PNGs are overwritten in place next to the JSON
             # just written, so a partial run would mix fresh and stale copies.
-            progress = JobProgressDialog(
+            self._start_job(
+                lambda on_progress, _should_cancel: write_section_pngs(
+                    project, out_dir, on_progress=on_progress
+                ),
                 "Creating PNG copies…",
                 "PNG export",
-                self._window,
-                maximum=len(project.sections),
-                min_width=320,
+                on_done=lambda _result: None,
+                on_error=lambda exc: QMessageBox.warning(
+                    self._window, "PNG export", f"The PNG copies could not be written:\n{exc}"
+                ),
+                cancellable=False,
             )
-            progress.show()
-            try:
-                write_section_pngs(project, out_dir, on_progress=self._progress_tick(progress))
-            finally:
-                progress.finish()
 
     # ------------------------------------------------------------------
     # Images with overlay / aligned stack
@@ -174,7 +173,7 @@ class ExportController:
             return
         options = dlg.options()
 
-        run = self._run_export(
+        self._run_export(
             lambda tick, cancelled: export_images_with_overlay(
                 sections,
                 project,
@@ -186,10 +185,8 @@ class ExportController:
             ),
             "Exporting images...",
             "Export images with atlas overlay",
-            len(sections),
+            "Wrote the images to:",
         )
-        if run is not None:
-            self._report_run(run, "Wrote the images to:")
 
     def export_aligned_stack(self) -> None:
         """Open the aligned-stack dialog and write the un-warped TIFF stack."""
@@ -218,7 +215,7 @@ class ExportController:
         if sections is None or self._check_rules(project, sections, stack_uses(options)) is None:
             return
 
-        run = self._run_export(
+        self._run_export(
             lambda tick, cancelled: export_aligned_stack(
                 sections,
                 project,
@@ -230,10 +227,8 @@ class ExportController:
             ),
             "Resampling sections...",
             "Export aligned section stack",
-            len(sections),
+            "Wrote the aligned stack to:",
         )
-        if run is not None:
-            self._report_run(run, "Wrote the aligned stack to:")
 
     # ------------------------------------------------------------------
     # Export rules
@@ -292,26 +287,45 @@ class ExportController:
                 if choice != CHANGE_RULES or self.edit_export_rules() is None:
                     return None
 
-    def _run_export(self, export, message: str, title: str, total: int):
-        """Run an engine export behind a cancellable progress dialog.
+    def _run_export(self, export, message: str, title: str, done_message: str) -> None:
+        """Run an engine export as a background job behind a cancellable dialog.
 
-        ``export(on_progress, should_cancel)`` calls the engine driver. Returns its
-        :class:`~verso.engine.export_rules.ExportRun`, or None when it was
-        cancelled or failed (after saying why).
+        ``export(on_progress, should_cancel)`` calls the engine driver. Its
+        :class:`~verso.engine.export_rules.ExportRun` is reported when it ends;
+        a cancelled export ends quietly and a failed one says why.
         """
-        from verso.engine.cancel import Cancelled
+        self._start_job(
+            export,
+            message,
+            title,
+            on_done=lambda run: self._report_run(run, done_message),
+            on_error=lambda exc: QMessageBox.warning(
+                self._window, title, f"The export failed:\n{exc}"
+            ),
+        )
 
-        progress = self._make_progress(message, title, total)
-        try:
-            return export(self._progress_tick(progress), progress.wasCanceled)
-        except Cancelled:
-            return None
-        except Exception as exc:
-            _log.exception("%s failed", title)
-            QMessageBox.warning(self._window, title, f"The export failed:\n{exc}")
-            return None
-        finally:
-            progress.close()
+    def _start_job(
+        self, run_fn, message: str, title: str, *, on_done, on_error, cancellable: bool = True
+    ) -> None:
+        """Run ``run_fn(on_progress, should_cancel)`` off the UI thread.
+
+        The window is blocked by the job's progress dialog meanwhile: its bar
+        advances per section and its label names the one being worked on.
+        """
+        from verso.gui.jobs import BackgroundJob, FunctionWorker
+
+        self._job = BackgroundJob(
+            self._window,
+            FunctionWorker(run_fn),
+            title=title,
+            message=message,
+            min_width=320,
+            cancellable=cancellable,
+        )
+        self._job.start(on_done, self._on_job_finished, on_error)
+
+    def _on_job_finished(self) -> None:
+        self._job = None
 
     def _report_run(self, run, done_message: str) -> None:
         """Tell the user how an export went: where it was written, errors, fallbacks."""
@@ -333,46 +347,6 @@ class ExportController:
         if notes:
             message += "\n\n" + "\n".join(notes)
         self._show_export_done(run.out_dir, message)
-
-    # ------------------------------------------------------------------
-    # Shared progress dialogs
-    # ------------------------------------------------------------------
-
-    def _make_progress(self, message: str, title: str, total: int) -> QProgressDialog:
-        """A modal, cancellable 0..``total`` dialog, shown immediately."""
-        from PyQt6.QtWidgets import QApplication
-
-        progress = QProgressDialog(message, "Cancel", 0, total, self._window)
-        progress.setWindowTitle(title)
-        progress.setMinimumWidth(320)
-        progress.setMinimumDuration(0)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
-        progress.setModal(True)
-        progress.show()
-        QApplication.processEvents()
-        return progress
-
-    @staticmethod
-    def _progress_tick(progress: QProgressDialog) -> Callable[[int, int, str], None]:
-        """A ``(done, total, name)`` callback that advances ``progress``.
-
-        The label names only the section being worked on — the bar itself shows
-        how far along the run is. The work runs on the UI thread here, so each
-        tick pumps the event loop to keep the dialog painting.
-        """
-        from PyQt6.QtWidgets import QApplication
-
-        message = progress.labelText()
-
-        def tick(done: int, total: int, name: str) -> None:
-            progress.setMaximum(total)
-            progress.setValue(min(done, total))
-            if name:
-                progress.setLabelText(f"{message}\n{name}")
-            QApplication.processEvents()
-
-        return tick
 
     # ------------------------------------------------------------------
     # Shared pre-flight / selection / completion
@@ -529,35 +503,21 @@ class ExportController:
         self._launch_quantify(run_fn, out_base, kind, plan.fallback_notes())
 
     def _launch_quantify(self, run_fn, out_base: Path, kind: str, notes: list[str]) -> None:
-        from verso.gui.jobs import BackgroundJob, FunctionWorker
-
         _log.info("Starting %s quantification → %s", kind, out_base)
-        self._quant_job = BackgroundJob(
-            self._window,
-            FunctionWorker(run_fn),
-            title="Quantification",
-            message=f"Running {kind} quantification…",
-            # BackgroundJob wires FunctionWorker.progress into the dialog: the bar
-            # advances per section and the label names the one being quantified.
-            min_width=320,
-            cancellable=True,
-        )
-        self._quant_job.start(
-            lambda _result: self._show_export_done(
+        self._start_job(
+            run_fn,
+            f"Running {kind} quantification…",
+            "Quantification",
+            on_done=lambda _result: self._show_export_done(
                 out_base,
                 f"{kind.capitalize()} quantification complete.\n\n"
                 f"CSV files were written under:\n{out_base}"
                 + "".join(f"\n\n{note}" for note in notes),
             ),
-            self._on_quantify_finished,
-            self._on_quantify_error,
+            on_error=lambda exc: QMessageBox.warning(
+                self._window, "Quantification could not run", str(exc)
+            ),
         )
-
-    def _on_quantify_finished(self) -> None:
-        self._quant_job = None
-
-    def _on_quantify_error(self, exc: Exception) -> None:
-        QMessageBox.warning(self._window, "Quantification could not run", str(exc))
 
     def _show_export_done(self, out_dir: Path, message: str) -> None:
         """Completion box with an "Open folder" shortcut to the export dir.
