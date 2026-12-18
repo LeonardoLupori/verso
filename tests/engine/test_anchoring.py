@@ -622,6 +622,20 @@ def test_sample_grid_corners():
     np.testing.assert_allclose(grid[-1, -1], [410.4, 440.0, 228.0], atol=1e-9)
 
 
+def test_sample_grid_is_exactly_origin_plus_s_u_plus_t_v():
+    # A tilted plane: the grid must match the plain formula to the last bit, so
+    # the display slice, quantification and the warp keep sampling the same voxels.
+    anchoring = [12.3, 160.7, 228.1, 440.2, -31.5, 12.9, 25.4, 8.6, -310.3]
+    w, h = 13, 7
+    o, u, v = (np.array(anchoring[i : i + 3]) for i in (0, 3, 6))
+    ss, tt = np.meshgrid(np.arange(w) / w, np.arange(h) / h)
+    expected = o + ss[..., np.newaxis] * u + tt[..., np.newaxis] * v
+
+    grid = make_atlas_sample_grid(anchoring, out_width=w, out_height=h)
+
+    np.testing.assert_array_equal(grid, expected)
+
+
 # ---------------------------------------------------------------------------
 # plane_tilt_deg
 # ---------------------------------------------------------------------------

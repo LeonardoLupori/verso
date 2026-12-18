@@ -7,6 +7,7 @@ vector-format spec.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -26,8 +27,12 @@ def is_valid_plane(anchoring: Sequence[float] | None) -> bool:
     """
     if anchoring is None or len(anchoring) != 9:
         return False
-    _o, u, v = anchoring_to_vectors(list(anchoring))
-    return bool(np.linalg.norm(np.cross(u, v)) > 0.0)
+    ux, uy, uz, vx, vy, vz = (float(value) for value in anchoring[3:9])
+    # u × v, in plain arithmetic: this runs once per section on every refresh.
+    cx = uy * vz - uz * vy
+    cy = uz * vx - ux * vz
+    cz = ux * vy - uy * vx
+    return math.sqrt(cx * cx + cy * cy + cz * cz) > 0.0
 
 
 def anchoring_to_vectors(
@@ -204,6 +209,11 @@ def make_atlas_sample_grid(
     o, u, v = anchoring_to_vectors(anchoring)
     s = np.arange(out_width, dtype=np.float64) / out_width
     t = np.arange(out_height, dtype=np.float64) / out_height
-    ss, tt = np.meshgrid(s, t)  # (H, W) each
-    grid = o + ss[..., np.newaxis] * u + tt[..., np.newaxis] * v  # (H, W, 3)
+    # A row term plus a column term per axis: the same sums as ``o + s*u + t*v``
+    # on a full meshgrid, without its (H, W, 3) temporaries.
+    grid = np.empty((out_height, out_width, 3), dtype=np.float64)
+    for axis in range(3):
+        row_term = o[axis] + s * u[axis]  # (W,)
+        column_term = t * v[axis]  # (H,)
+        grid[:, :, axis] = row_term[np.newaxis, :] + column_term[:, np.newaxis]
     return grid

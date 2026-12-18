@@ -188,6 +188,19 @@ def test_point_warps_pass_points_outside_the_convex_hull_through(warp):
     np.testing.assert_array_equal(warp(pts, _CP_SRC, _CP_DST, 48, 32), pts)
 
 
+@pytest.mark.parametrize("warp", [warp_points_atlas_to_section, warp_points_section_to_atlas])
+def test_point_warps_map_a_point_the_same_with_or_without_outside_points(warp):
+    # All points inside the hull take a shortcut in the evaluator; it must give
+    # exactly what the general path gives when a point outside is mixed in.
+    inside = np.random.default_rng(0).uniform(0.0, 1.0, (200, 2))
+    mixed = np.vstack([inside, [[1.5, 0.5]]])
+
+    alone = warp(inside, _CP_SRC, _CP_DST, 48, 32)
+    together = warp(mixed, _CP_SRC, _CP_DST, 48, 32)
+
+    np.testing.assert_array_equal(alone, together[:-1])
+
+
 # Four anchors on a 48 x 32 frame, all moved by (4.8, -6.4) px: (0.1, -0.2) of the frame.
 _SQUARE = np.array([[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) * [48.0, 32.0]
 _MOVED = _SQUARE + np.array([4.8, -6.4])
