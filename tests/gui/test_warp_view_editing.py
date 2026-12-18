@@ -397,3 +397,30 @@ def test_a_pan_does_not_render_the_outline_again_and_a_new_sample_size_does(warp
     size[0] = (100, 80)  # a zoom changes the on-screen size of the section
     panel._refresh_outline_overlay()
     assert len(updates) == 1
+
+
+def test_the_slice_shown_before_a_drag_is_not_sampled_again_on_release(warp, monkeypatch):
+    view, _state, _section = warp
+    panel = view._panel
+    panel.set_overlay_mode("outline")
+    panel.set_atlas(small_atlas())
+    size = {False: (100, 80), True: (50, 40)}  # settled size, drag size
+    monkeypatch.setattr(panel, "_outline_sample_size", lambda _w, _h: size[panel._overlay_fast])
+    panel.update_overlay()
+    atlas = panel.atlas
+    sampled: list[tuple[int, int]] = []
+    real = atlas.slice_outline
+
+    def slice_outline(anchoring, out_w, out_h, color):
+        sampled.append((out_w, out_h))
+        return real(anchoring, out_w, out_h, color)
+
+    monkeypatch.setattr(atlas, "slice_outline", slice_outline)
+
+    panel.set_overlay_fast(True)  # a drag
+    panel.update_overlay()
+    panel.update_overlay()
+    panel.set_overlay_fast(False)  # the release
+    panel.update_overlay()
+
+    assert sampled == [(50, 40)]

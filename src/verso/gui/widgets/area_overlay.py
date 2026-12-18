@@ -19,12 +19,23 @@ from PyQt6.QtCore import QRectF
 
 
 class AreaLayer(TypedDict):
-    """One area's rendered mask (RGBA) plus the section display size + opacity."""
+    """One area's bool mask and colour plus the section display size + opacity."""
 
-    rgba: np.ndarray
+    mask: np.ndarray
+    color: tuple[int, int, int]
     w: int
     h: int
     opacity: float
+
+
+def _mask_lookup_table(color: tuple[int, int, int]) -> np.ndarray:
+    """RGBA lookup table for a mask: 0 is transparent, every other value is ``color``.
+
+    It has 256 entries, one per uint8 value, because pyqtgraph rescales a shorter table.
+    """
+    table = np.zeros((256, 4), dtype=np.uint8)
+    table[1:] = (*color, 255)
+    return table
 
 
 class AreaOverlay:
@@ -49,8 +60,12 @@ class AreaOverlay:
             self._plot.removeItem(item)
 
         for item, layer in zip(self._items, layers, strict=False):
-            # autoLevels would rescale the RGBA values to their own min/max.
-            item.setImage(layer["rgba"], autoLevels=False)
+            # The mask goes in as it is (one byte per pixel) and the lookup table
+            # colours it, so no full-frame RGBA copy is built on every brush event.
+            mask = np.ascontiguousarray(layer["mask"], dtype=bool).view(np.uint8)
+            item.setImage(
+                mask, lut=_mask_lookup_table(layer["color"]), levels=(0, 255), autoLevels=False
+            )
             # setRect stretches the mask to the section's working-resolution size,
             # so a mask stored at a slightly different scale still covers it.
             item.setRect(QRectF(0, 0, layer["w"], layer["h"]))

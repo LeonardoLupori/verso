@@ -31,7 +31,7 @@ from verso.engine.frames import (
     working_to_original,
 )
 from verso.engine.model.annotation import AreaAnnotation, PointSeries, image_match_key
-from verso.engine.preprocessing import apply_brush_stroke, apply_freehand_stroke, mask_to_rgba
+from verso.engine.preprocessing import apply_brush_stroke, apply_freehand_stroke
 from verso.gui.utils import require
 from verso.gui.widgets.canvas import ImageCanvas
 from verso.gui.widgets.channel_display import push_channel_display
@@ -238,8 +238,7 @@ class AnnotateView(QWidget):
 
     def set_channels(self, channels: list[ChannelSpec]) -> None:
         self._channels = list(channels)
-        self._display_image()
-        self._render_annotations()
+        self._display_image()  # annotations do not depend on the channel settings
 
     def refresh_display(self) -> None:
         """Re-render from cache after preprocessing/channel changes."""
@@ -361,8 +360,9 @@ class AnnotateView(QWidget):
             if mask is None or not mask.any():
                 continue
             disp = flip_array(mask, flip_h, flip_v)
-            rgba = mask_to_rgba(disp, negative=False, opacity=1.0, color=ann.color)
-            layers.append({"rgba": rgba, "w": w, "h": h, "opacity": ann.opacity})
+            layers.append(
+                {"mask": disp, "color": ann.color, "w": w, "h": h, "opacity": ann.opacity}
+            )
         return layers
 
     def _series_buckets(self, series: PointSeries) -> dict[str, tuple[np.ndarray, np.ndarray]]:

@@ -112,6 +112,11 @@ class SectionCanvasPanel(QWidget):
         # the atlas every frame.
         self._slice_cache: np.ndarray | None = None
         self._slice_cache_key: tuple | None = None
+        # The slice shown before the current one. A drag samples the outline at
+        # the cheaper drag size; on release the settled-size slice is found here
+        # instead of being sampled again.
+        self._previous_slice: np.ndarray | None = None
+        self._previous_slice_key: tuple | None = None
         # While True the outline is sampled at the cheaper drag cap (see
         # set_overlay_fast) so per-frame re-warping stays responsive.
         self._overlay_fast: bool = False
@@ -224,8 +229,7 @@ class SectionCanvasPanel(QWidget):
     def load_section(self, section: Section | None) -> None:
         self._section = section
         self._raw_image = None
-        self._slice_cache = None
-        self._slice_cache_key = None
+        self._forget_slices()
         self.canvas.clear()
 
         if section is None:
@@ -355,6 +359,20 @@ class SectionCanvasPanel(QWidget):
             axis=require(self._interpolation_axis), aspect_ratio=w / h
         )
 
+    def _remember_slice(self, key: tuple, rgba: np.ndarray) -> None:
+        """Make ``rgba`` the current cached slice and keep the one it replaces."""
+        self._previous_slice = self._slice_cache
+        self._previous_slice_key = self._slice_cache_key
+        self._slice_cache = rgba
+        self._slice_cache_key = key
+
+    def _forget_slices(self) -> None:
+        """Empty the slice cache."""
+        self._slice_cache = None
+        self._slice_cache_key = None
+        self._previous_slice = None
+        self._previous_slice_key = None
+
     def update_overlay(self) -> None:
         anchoring = self.plane()
         if anchoring is None:
@@ -390,6 +408,9 @@ class SectionCanvasPanel(QWidget):
         )
         if slice_key == self._slice_cache_key and self._slice_cache is not None:
             rgba = self._slice_cache
+        elif slice_key == self._previous_slice_key and self._previous_slice is not None:
+            rgba = self._previous_slice
+            self._remember_slice(slice_key, rgba)
         else:
             try:
                 if self._overlay_mode == "outline":
@@ -399,13 +420,11 @@ class SectionCanvasPanel(QWidget):
                 else:
                     rgba = atlas.slice_annotation(anchoring, out_w, out_h)
             except Exception:
-                self._slice_cache = None
-                self._slice_cache_key = None
+                self._forget_slices()
                 self.canvas.set_overlay(None)
                 self.overlay_updated.emit(list(anchoring), w_bg, h_bg)
                 return
-            self._slice_cache = rgba
-            self._slice_cache_key = slice_key
+            self._remember_slice(slice_key, rgba)
 
         if self.overlay_post_processor is not None:
             # The post-processor (warp) must not mutate the cached slice; the
