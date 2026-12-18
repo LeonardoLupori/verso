@@ -467,7 +467,7 @@ def write_section_pngs(
         else:
             plane = img[:, :, 0] if img.ndim == 3 else img
             rgb = np.stack([plane, plane, plane], axis=-1)
-        Image.fromarray(rgb).save(str(png_path))
+        Image.fromarray(rgb).save(str(png_path), compress_level=constants.EXPORT_PNG_COMPRESS_LEVEL)
 
 
 # ---------------------------------------------------------------------------

@@ -27,6 +27,10 @@ ANNOTATIONS_DIRNAME = "annotations"
 #: Export outputs (warped images, stacks, quantification tables).
 EXPORTS_DIRNAME = "exports"
 
+#: zlib level of the PNGs an export writes. Level 1 encodes about twice as fast
+#: as PIL's default 6, for files 10 to 20 % larger and the same pixels.
+EXPORT_PNG_COMPRESS_LEVEL = 1
+
 # --- Working resolution -------------------------------------------------------
 
 #: Working-copy scale used when no image dimensions could be read; a new project

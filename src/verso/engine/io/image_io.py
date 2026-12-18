@@ -446,6 +446,25 @@ def _canonical_thumbnail(section) -> Path:
     return thumb_dir / thumbnail_filename(section.original_path, section.scene_index)
 
 
+def read_working_copy(section) -> np.ndarray | None:
+    """Return the section's working copy if it is on disk, without creating it.
+
+    Args:
+        section: A :class:`~verso.engine.model.project.Section` instance.
+
+    Returns:
+        uint8 ``(H, W, C)`` array, or ``None`` when the file is missing or unreadable.
+    """
+    canonical = _canonical_thumbnail(section)
+    if not canonical.exists():
+        return None
+    try:
+        return _load_working_copy(canonical)
+    except Exception:
+        _log.warning("Cached thumbnail %s unreadable", canonical, exc_info=True)
+        return None
+
+
 def ensure_working_copy(
     section,
     working_scale: float,
@@ -474,13 +493,10 @@ def ensure_working_copy(
     canonical = _canonical_thumbnail(section)
 
     # 1. Canonical OME-TIFF already on disk.
-    if canonical.exists():
-        try:
-            img = _load_working_copy(canonical)
-            section.thumbnail_path = str(canonical)
-            return img
-        except Exception:
-            _log.warning("Cached thumbnail %s unreadable; regenerating", canonical, exc_info=True)
+    img = read_working_copy(section)
+    if img is not None:
+        section.thumbnail_path = str(canonical)
+        return img
 
     # 2. No cached thumbnail — generate from original image.
     orig = Path(section.original_path)

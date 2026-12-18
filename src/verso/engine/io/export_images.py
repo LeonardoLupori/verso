@@ -26,6 +26,7 @@ import numpy as np
 from verso.engine.anchoring import anchoring_to_vectors, make_atlas_sample_grid
 from verso.engine.atlas import AtlasVolume
 from verso.engine.cancel import CancelCallback, Cancelled
+from verso.engine.constants import EXPORT_PNG_COMPRESS_LEVEL
 from verso.engine.export_rules import (
     ExportRules,
     ExportRun,
@@ -39,6 +40,7 @@ from verso.engine.io.image_io import (
     _resize_multichannel,
     _stretch_per_channel,
     load_full_res_raw,
+    read_working_copy,
 )
 from verso.engine.model.project import Project, Section
 from verso.engine.preprocessing import apply_flip, composite_channels
@@ -92,15 +94,19 @@ def _target_dims(orig_w: int, orig_h: int, long_side: int) -> tuple[int, int]:
 def render_section_rgb(section: Section, project: Project, long_side: int) -> np.ndarray:
     """Composite the section's channels into a single RGB image at *long_side*.
 
-    Loads the full-resolution original, applies the section's flip flags, then
+    Starts from the working copy, which already is the stretched and resized
+    original, when it is at least as large as the output; otherwise from the
+    full-resolution original. Applies the section's flip flags, then
     composites visible channels using the project's :class:`ChannelSpec` list
     so the output matches what the user sees in the GUI.
 
     Returns:
         uint8 ``(H, W, 3)`` array with longest side equal to *long_side*.
     """
-    raw = load_full_res_raw(section.original_path, section.scene_index)
-    img = _stretch_per_channel(raw)  # uint8 (H, W, C), percentile-stretched per channel
+    img = read_working_copy(section)
+    if img is None or max(img.shape[:2]) < long_side:
+        raw = load_full_res_raw(section.original_path, section.scene_index)
+        img = _stretch_per_channel(raw)  # uint8 (H, W, C), percentile-stretched per channel
     img = apply_flip(img, section.preprocessing)
 
     orig_h, orig_w = img.shape[:2]
@@ -358,10 +364,10 @@ def _save_png(image: np.ndarray, path: Path) -> None:
     from PIL import Image
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    if image.ndim == 3 and image.shape[2] == 4:
-        Image.fromarray(image, mode="RGBA").save(str(path), format="PNG")
-    else:
-        Image.fromarray(image, mode="RGB").save(str(path), format="PNG")
+    mode = "RGBA" if image.ndim == 3 and image.shape[2] == 4 else "RGB"
+    Image.fromarray(image, mode=mode).save(
+        str(path), format="PNG", compress_level=EXPORT_PNG_COMPRESS_LEVEL
+    )
 
 
 def _output_long_side(section: Section, scale: float) -> int:

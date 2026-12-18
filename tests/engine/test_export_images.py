@@ -21,6 +21,7 @@ from verso.engine.io.export_images import (
     export_images_with_overlay,
     render_overlay_rgba,
 )
+from verso.engine.io.image_io import ensure_working_copy
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.project import AtlasRef, ChannelSpec, Project, Section
 from verso.engine.registration import VersoRegistration
@@ -492,3 +493,40 @@ def test_export_section_names_each_scene(monkeypatch, tmp_path, burn):
             "005_slide07_overlay.png",
         ]
     assert sorted(p.name for p in tmp_path.iterdir()) == names
+
+
+# --- render_section_rgb: which image it starts from -----------------------------
+
+
+def _write_textured_section(tmp_path, working_scale: float) -> tuple[Section, Project]:
+    """A 400 x 300 smooth-textured original and its working copy on disk."""
+    yy, xx = np.mgrid[0:300, 0:400]
+    image = (100 + 80 * np.sin(xx / 25.0) * np.cos(yy / 20.0)).astype(np.uint8)
+    path = tmp_path / "img.tif"
+    tifffile.imwrite(str(path), image)
+    section = make_section(
+        original_path=str(path), thumbnail_path=str(tmp_path / "thumbnails" / "x"), plane=_PLANE
+    )
+    project = make_project(section, channels=[ChannelSpec(name="c")], working_scale=working_scale)
+    ensure_working_copy(section, working_scale)
+    return section, project
+
+
+def test_render_section_starts_from_a_large_enough_working_copy(tmp_path, monkeypatch):
+    section, project = _write_textured_section(tmp_path, working_scale=0.5)  # 200 px
+    from_original = export_images.render_section_rgb(section, project, 400)  # larger: original
+
+    def no_original(*_args):
+        raise AssertionError("the original must not be read")
+
+    monkeypatch.setattr(export_images, "load_full_res_raw", no_original)
+    from_working = export_images.render_section_rgb(section, project, 100)
+
+    monkeypatch.undo()
+    (tmp_path / "thumbnails").rename(tmp_path / "away")  # no working copy: original
+    reference = export_images.render_section_rgb(section, project, 100)
+    assert from_original.shape == (300, 400, 3)
+    assert from_working.shape == reference.shape == (75, 100, 3)
+    difference = np.abs(from_working.astype(int) - reference.astype(int))
+    assert difference.mean() < 1.0  # resampled twice instead of once
+    assert not (tmp_path / "thumbnails").exists()  # an export never creates it
