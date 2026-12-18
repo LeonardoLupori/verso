@@ -82,3 +82,23 @@ def test_canvas_shows_the_handle_in_align_mode_centred_on_the_overlay(qtbot):
     canvas.set_overlay(np.zeros((40, 50, 4), dtype=np.uint8), 50, 40)
     canvas.set_interaction_mode("warp")
     assert not handle.isVisible()  # other modes never show it
+
+
+def test_navigator_redraws_only_when_the_plane_changes(qtbot, monkeypatch):
+    panel = NavigatorPanel()
+    qtbot.addWidget(panel)
+    panel.set_interpolation_axis(1)
+    panel.set_atlas(small_atlas())
+    plane = _default_anchoring(1)
+    panel.set_anchoring(plane)
+    refreshes: list[None] = []
+    monkeypatch.setattr(panel, "_refresh_images", lambda: refreshes.append(None))
+
+    panel.set_anchoring(list(plane))  # e.g. an overlay update that only re-warped
+    assert refreshes == []
+
+    moved = list(plane)
+    moved[1] += 5.0
+    panel.set_anchoring(moved)
+    panel.set_anchoring(None)
+    assert len(refreshes) == 2

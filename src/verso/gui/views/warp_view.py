@@ -70,7 +70,9 @@ class WarpView(BaseCanvasView):
         # Real-time warp throttle: fires update_overlay at ~30fps during CP drag
         self._warp_timer = QTimer(self)
         self._warp_timer.setInterval(33)
-        self._warp_timer.timeout.connect(self._panel.update_overlay)
+        self._warp_timer.timeout.connect(self._on_warp_tick)
+        # Set by a drag move, cleared by the tick that re-warps for it.
+        self._cp_moved = False
 
         # Dirty flag and the undo stack live in the base (BaseCanvasView) keyed
         # by (section.id, "warp").
@@ -363,8 +365,16 @@ class WarpView(BaseCanvasView):
             return
         self._move_dragged_cp_to(x, y)
         self._cp_hovered = self._cp_dragging
+        self._cp_moved = True
         if not self._warp_timer.isActive():
             self._warp_timer.start()
+
+    def _on_warp_tick(self) -> None:
+        """Re-warp the overlay if the dragged point moved since the last tick."""
+        if not self._cp_moved:
+            return  # the point is held still: nothing new to draw
+        self._cp_moved = False
+        self._panel.update_overlay()
 
     def _on_canvas_drag_ended(self, x: float, y: float) -> None:
         self._warp_timer.stop()
@@ -451,5 +461,6 @@ class WarpView(BaseCanvasView):
         """Clear transient control-point hover / drag state."""
         self._cp_hovered = -1
         self._cp_dragging = -1
+        self._cp_moved = False
         self._cp_drag_start_px = None
         self._cp_drag_start_dst = None

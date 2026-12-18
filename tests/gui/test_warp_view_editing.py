@@ -13,7 +13,7 @@ import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 
-from fakes import CORONAL_25UM, make_project, make_section
+from fakes import CORONAL_25UM, make_project, make_section, small_atlas
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
 from verso.engine.model.project import Section
 from verso.gui.state import AppState
@@ -354,3 +354,46 @@ def test_reset_wipes_saved_and_unsaved_points(warp):
     assert not state.is_dirty("s0", "warp")
     assert not view.has_persisted_state()
     assert section.alignment.is_registered  # the plane under the warp is kept
+
+
+# ---------------------------------------------------------------------------
+# No work when nothing changed
+# ---------------------------------------------------------------------------
+
+
+def test_a_point_held_still_is_not_rewarped_on_every_tick(warp, monkeypatch):
+    view, _state, _section = warp
+    panel = view._panel
+    panel.canvas_clicked.emit(30.0, 20.0)
+    updates: list[None] = []
+    monkeypatch.setattr(panel, "update_overlay", lambda: updates.append(None))
+
+    panel.canvas_drag_started.emit(30.0, 20.0)
+    panel.canvas_dragged.emit(40.0, 25.0)
+    for _ in range(3):  # the mouse rests while the 33 ms timer keeps firing
+        view._warp_timer.timeout.emit()
+    assert len(updates) == 1
+
+    panel.canvas_dragged.emit(45.0, 25.0)
+    view._warp_timer.timeout.emit()
+    assert len(updates) == 2
+    panel.canvas_drag_ended.emit(45.0, 25.0)
+
+
+def test_a_pan_does_not_render_the_outline_again_and_a_new_sample_size_does(warp, monkeypatch):
+    view, _state, _section = warp
+    panel = view._panel
+    panel.set_overlay_mode("outline")
+    panel.set_atlas(small_atlas())  # renders the outline once, at the size it reports
+    size = [(50, 40)]
+    monkeypatch.setattr(panel, "_outline_sample_size", lambda _w, _h: size[0])
+    panel.update_overlay()
+    updates: list[None] = []
+    monkeypatch.setattr(panel, "update_overlay", lambda: updates.append(None))
+
+    panel._refresh_outline_overlay()  # what a settled pan triggers
+    assert updates == []
+
+    size[0] = (100, 80)  # a zoom changes the on-screen size of the section
+    panel._refresh_outline_overlay()
+    assert len(updates) == 1
