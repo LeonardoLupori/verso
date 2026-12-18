@@ -4,7 +4,7 @@ Both :class:`~verso.gui.views.prep_view.PrepView` and
 :class:`~verso.gui.widgets.section_canvas_panel.SectionCanvasPanel` render the
 same multi-channel section image onto an :class:`~verso.gui.widgets.canvas.ImageCanvas`
 before layering their own (mask vs. atlas) overlay on top.  That raw-image path —
-2D→3D promotion, flip handling, the GPU-upload cache guard, and the per-channel
+2D→3D promotion, flip handling, the plane cache guard, and the per-channel
 LUT/visibility loop — is identical, so it lives here once instead of being copied
 into each host.
 """
@@ -33,10 +33,10 @@ def push_channel_display(
 ) -> tuple | None:
     """Render ``raw_image``'s channels onto ``canvas`` and return the plane key.
 
-    The raw uint8 planes are only re-uploaded to the GPU when the section, flip
-    state, or channel count changes — tracked by the returned cache key
-    ``(planes_version, flip_h, flip_v, n)``.  Brightness/colour/visibility edits
-    take the cheap path (a per-channel LUT swap) and never re-upload textures.
+    The raw uint8 planes are only flipped and handed to the canvas again when the
+    section, flip state, or channel count changes — tracked by the returned cache
+    key ``(planes_version, flip_h, flip_v, n)``.  Brightness/colour/visibility
+    edits take the cheap path (a per-channel LUT swap) and never touch the planes.
 
     Args:
         canvas: the target image canvas.
@@ -44,7 +44,7 @@ def push_channel_display(
         section: the section whose ``preprocessing`` flips are applied, or None.
         channels: per-channel display specs (colour / scale / visibility).
         planes_version: bumped by the caller on every raw-image (re)load; part of
-            the cache key so a reused ``raw_image`` object can't skip an upload.
+            the cache key so a reused ``raw_image`` object can't skip an update.
         prev_planes_key: the key returned by the previous call, or None.
 
     Returns:
@@ -60,14 +60,13 @@ def push_channel_display(
         img = img[..., np.newaxis]
     flip_h = bool(section and section.preprocessing.flip_horizontal)
     flip_v = bool(section and section.preprocessing.flip_vertical)
-    img = flip_array(img, flip_h, flip_v)
     n = min(img.shape[2], len(channels))
 
-    # Re-push raw planes only when section / flip / channel count changes; this is
-    # the only path that touches the GPU texture.
+    # Flip and re-push the raw planes only when section / flip / channel count
+    # changes; this is the only path that copies pixels.
     planes_key = (planes_version, flip_h, flip_v, n)
     if planes_key != prev_planes_key:
-        canvas.set_channel_planes([np.ascontiguousarray(img[:, :, i]) for i in range(n)])
+        canvas.set_channel_planes([flip_array(img[:, :, i], flip_h, flip_v) for i in range(n)])
 
     # Apply per-channel LUT + visibility — what the brightness slider drives, and
     # the cheap path (a ~1 KB table swap per tick).
