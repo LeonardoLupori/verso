@@ -28,6 +28,7 @@ import logging
 import shutil
 from collections import Counter
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from verso.engine.cancel import CancelCallback, check_cancelled
@@ -46,6 +47,11 @@ from verso.engine.model.project import ChannelSpec, Project, Section, thumbnail_
 from verso.engine.sections import ImageNameConflictError, natural_name_key, unique_new_images
 
 _log = logging.getLogger(__name__)
+
+# Working copies made side by side. Each one holds its full-resolution original
+# in memory (about 2 GB for a 20000 x 15000, 3-channel, 16-bit image), so this
+# stays low on purpose.
+_WORKING_COPY_WORKERS = 2
 
 #: Suffix of the project file written inside the project folder.
 PROJECT_FILE_SUFFIX = "_verso.json"
@@ -205,27 +211,38 @@ def generate_working_copies(
     Args:
         sections: Sections to generate copies for.
         scale: The project's ``working_scale``.
-        on_progress: Called as ``(done, total, image_name)`` before each section.
-        should_cancel: Polled before each section; returning True stops.
+        on_progress: Called as ``(done, total, image_name)`` before each section,
+            on the calling thread.
+        should_cancel: Polled before each section, on the calling thread;
+            returning True stops.
 
     Returns:
         ``image_key`` of each section whose copy could not be made (e.g. the
         original is missing or unreadable).
     """
-    failed: list[str] = []
-    total = len(sections)
-    for done, section in enumerate(sections):
-        if should_cancel is not None and should_cancel():
-            break
-        if on_progress is not None:
-            on_progress(done, total, Path(section.original_path).name)
+
+    def make_copy(section: Section) -> bool:
         try:
-            ok = ensure_working_copy(section, scale) is not None
+            return ensure_working_copy(section, scale) is not None
         except Exception:
             _log.warning("Working copy failed for %s", section.original_path, exc_info=True)
-            ok = False
-        if not ok:
-            failed.append(section.image_key)
+            return False
+
+    failed: list[str] = []
+    total = len(sections)
+    # Decoding, stretching and resizing release the GIL, so sections run side by
+    # side. The callbacks stay on the calling thread, in section order.
+    with ThreadPoolExecutor(max_workers=_WORKING_COPY_WORKERS) as pool:
+        copies = [pool.submit(make_copy, section) for section in sections]
+        for done, (section, copy) in enumerate(zip(sections, copies, strict=True)):
+            if should_cancel is not None and should_cancel():
+                for pending in copies:
+                    pending.cancel()  # the copies already running still finish
+                break
+            if on_progress is not None:
+                on_progress(done, total, Path(section.original_path).name)
+            if not copy.result():
+                failed.append(section.image_key)
     return failed
 
 
