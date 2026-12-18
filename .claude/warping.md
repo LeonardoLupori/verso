@@ -13,7 +13,7 @@ This matches VisuAlign's `sample(x, y)` approach. Not TPS or RBF.
 ### Warping scenario
 
 - Background: histological section at working resolution (~1000–4000 px) — **static**, never recomputed during interaction.
-- Overlay: atlas image with transparency, sampled at **display resolution** (so its outline stays ~1 screen pixel wide — see [Overlay sampling resolution](#overlay-sampling-resolution--line-thickness)) and **warped in real time** on every control-point drag. Capped at `_OUTLINE_MAX_SIDE = 1280` px settled, `_OUTLINE_DRAG_MAX_SIDE = 820` px while actively dragging.
+- Overlay: atlas image with transparency, sampled at **display resolution** (so its outline stays ~1 screen pixel wide — see [Overlay sampling resolution](#overlay-sampling-resolution--line-thickness)) and **warped in real time** on every control-point drag. Capped at `_OUTLINE_MAX_SIDE = 1280` px settled, `_OUTLINE_DRAG_MAX_SIDE = 640` px while actively dragging.
 - Control points: 20–30 user-placed markers.
 
 ### How it works
@@ -123,20 +123,22 @@ working size the same way (see [Triangulation space](#triangulation-space--aspec
 
 Per-drag-event cost is dominated by `build_backward_remap` and scales with
 the warped overlay's pixel count, so the drag cap (`_OUTLINE_DRAG_MAX_SIDE
-= 820` px) keeps it interactive. Measured (30 control points):
+= 640` px) keeps it interactive. Measured in December 2026 (30 control points,
+4:3 overlay, 4 cores):
 
-| Step | 820 px (drag) | 1280 px (settled) |
+| Step | 640 px (drag) | 1280 px (settled) |
 |---|---|---|
-| Rebuild Delaunay (30 pts) | < 1 ms | < 1 ms |
-| `find_simplex` (per-pixel) | ~ 10 ms | ~ 25 ms |
-| Build dense remap (affine apply) | ~ 35 ms | ~ 85 ms |
-| `cv2.remap` | ~ 2 ms | ~ 22 ms |
-| **`warp_overlay` total** | **~ 47 ms (~21 fps)** | **~ 113 ms** |
+| `build_backward_remap` (Delaunay, `find_simplex`, affine apply) | ~ 23 ms | ~ 86 ms |
+| **`warp_overlay` total** | **~ 23 ms** | **~ 84 ms** |
+
+A whole drag frame (warp, redrawing the control points, painting) takes about
+40 ms at the drag cap, so the overlay follows the mouse at about 25 updates
+per second. At the earlier 820 px cap it was about 14.
 
 Two things keep a CP drag responsive on top of this:
 
 - **The atlas slice is cached.** `slice_outline` (the affine atlas slice,
-  ~44 ms at 820 px / ~124 ms at 1280 px) does *not* change while only the
+  ~15 ms at 640 px / ~54 ms at 1280 px) does *not* change while only the
   control points move, so `SectionCanvasPanel` caches it (keyed on mode /
   plane / colour / sample size) and re-warps the cached slice each frame.
   Only `warp_overlay` runs per tick — the table above.

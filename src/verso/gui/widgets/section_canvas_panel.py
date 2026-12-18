@@ -54,9 +54,10 @@ _FILLED_MAX_SIDE = 512
 _OUTLINE_MAX_SIDE = 1280
 # While a control point is actively being dragged the outline is re-warped every
 # frame, so it is sampled at a lower cap to keep the drag responsive; it snaps
-# back to the full _OUTLINE_MAX_SIDE the moment the drag ends. Still well above
-# the old fixed 512, so the line stays thin during the drag.
-_OUTLINE_DRAG_MAX_SIDE = 820
+# back to the full _OUTLINE_MAX_SIDE the moment the drag ends. The warp time
+# grows with the pixel count: 640 px gives about 25 overlay updates per second
+# where 820 px gave about 14.
+_OUTLINE_DRAG_MAX_SIDE = 640
 # Debounce (ms) for re-rendering the outline after a zoom/pan settles, so a
 # continuous wheel-zoom doesn't re-run the sampler on every step.
 _OUTLINE_REFRESH_MS = 70

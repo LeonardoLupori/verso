@@ -82,7 +82,7 @@ Control points and masks are defined in working-resolution space. The ratio `Pro
 Key points:
 - Only the atlas overlay is warped per drag event, not the background
 - The outline overlay is sampled at **display resolution** so its lines stay ~1 screen pixel wide (VisuAlign parity), capped at `_OUTLINE_MAX_SIDE` (`_OUTLINE_DRAG_MAX_SIDE` while dragging)
-- The atlas slice is cached and only re-warped during a CP drag; `build_backward_remap` uses a per-triangle affine — together ~47 ms/tick (~21 fps) at the 820 px drag cap
+- The atlas slice is cached and only re-warped during a CP drag; `build_backward_remap` uses a per-triangle affine — `warp_overlay` takes ~23 ms at the 640 px drag cap, and a whole drag frame (warp, redraw, paint) ~40 ms (~25 fps)
 - Four invisible corner anchors (src=dst) ensure full overlay coverage (convex hull constraint)
 
 ### QuickNII/VisuAlign compatibility
