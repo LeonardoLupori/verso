@@ -49,7 +49,8 @@ class AreaOverlay:
             self._plot.removeItem(item)
 
         for item, layer in zip(self._items, layers, strict=False):
-            item.setImage(layer["rgba"])
+            # autoLevels would rescale the RGBA values to their own min/max.
+            item.setImage(layer["rgba"], autoLevels=False)
             # setRect stretches the mask to the section's working-resolution size,
             # so a mask stored at a slightly different scale still covers it.
             item.setRect(QRectF(0, 0, layer["w"], layer["h"]))

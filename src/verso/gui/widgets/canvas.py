@@ -539,7 +539,8 @@ class ImageCanvas(QWidget):
             self._overlay_present = False
             self._update_handle_visibility()
             return
-        self.overlay_item.setImage(image)
+        # autoLevels would rescale the RGBA values to their own min/max.
+        self.overlay_item.setImage(image, autoLevels=False)
         if display_w is not None and display_h is not None:
             self.overlay_item.setRect(QRectF(0, 0, display_w, display_h))
             self._align_handle.set_center(display_w / 2.0, display_h / 2.0)
