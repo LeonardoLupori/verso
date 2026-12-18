@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from fakes import CORONAL_25UM, make_project, make_section
+from fakes import CORONAL_25UM, make_project, make_section, small_atlas
 from verso.engine.model.project import Section
 from verso.gui.state import AppState
 from verso.gui.views.align_view import AlignView
@@ -111,6 +111,28 @@ def test_a_whole_drag_is_one_undo_step(align):
 
     view.undo()
 
+    assert section.alignment.current_anchoring == CORONAL_25UM
+    assert not state.is_dirty("s0", "align")
+
+
+def test_a_navigator_drag_is_one_undo_step_and_a_click_is_its_own(align):
+    view, state, section = align
+    view._navigator.set_atlas(small_atlas())
+    view._navigator.set_anchoring(list(CORONAL_25UM))
+    sagittal = view._navigator._sag
+    sagittal._on_canvas_pressed(50.0, 40.0)
+    for x in (60.0, 70.0, 80.0):  # the move events of one drag
+        sagittal._on_canvas_moved(x, 40.0)
+    sagittal._on_canvas_released()
+    dragged = list(section.alignment.current_anchoring)
+    assert dragged != CORONAL_25UM
+
+    sagittal._translate_step(0, 5.0)  # an arrow button
+    assert section.alignment.current_anchoring != dragged
+
+    view.undo()
+    assert section.alignment.current_anchoring == dragged
+    view.undo()
     assert section.alignment.current_anchoring == CORONAL_25UM
     assert not state.is_dirty("s0", "align")
 

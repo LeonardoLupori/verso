@@ -90,6 +90,7 @@ class AlignView(BaseCanvasView):
 
         self._navigator = NavigatorPanel()
         self._navigator.anchoring_changed.connect(self._on_navigator_changed)
+        self._navigator.drag_ended.connect(self._end_pan_run)
         self._navigator.scale_requested.connect(self._scale_overlay)
         body.addWidget(self._navigator)
 
@@ -181,8 +182,12 @@ class AlignView(BaseCanvasView):
         section = self._panel.section
         if section is None:
             return
-        self._end_pan_run()
-        self._push_undo()
+        if self._navigator.is_dragging:
+            # Every mouse move of the drag arrives here: one undo step for all.
+            self._continue_drag_run()
+        else:
+            self._end_pan_run()
+            self._push_undo()
         self._apply_edit(new_anchoring)
 
     def _apply_edit(self, anchoring: list[float]) -> None:
