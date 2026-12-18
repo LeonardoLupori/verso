@@ -165,6 +165,7 @@ class _SliceView(QWidget):
     """
 
     anchoring_changed = pyqtSignal(list)
+    drag_ended = pyqtSignal()  # the mouse button was released
 
     # Drag-clockwise → plane-rotates-clockwise in each view. The plane is rotated
     # about the view's own atlas axis (index == self._axis); positive θ moves the
@@ -544,6 +545,12 @@ class _SliceView(QWidget):
         self._drag_start = None
         self._drag_start_anchoring = None
         self._drag_last_angle = None
+        self.drag_ended.emit()
+
+    @property
+    def is_dragging(self) -> bool:
+        """True between a mouse press on the slice and its release."""
+        return self._drag_mode is not None
 
     def _handle_translate(self, cx: float, cy: float) -> None:
         """Absolute placement: move cut-plane center to the cursor's atlas position."""
@@ -599,6 +606,7 @@ class NavigatorPanel(QWidget):
     """Scrollable vertical stack of three orthogonal atlas slice views."""
 
     anchoring_changed = pyqtSignal(list)
+    drag_ended = pyqtSignal()  # the mouse button was released
     scale_requested = pyqtSignal(float, float)  # scale_u, scale_v
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -665,6 +673,7 @@ class NavigatorPanel(QWidget):
         view_titles = ["Sagittal", "Coronal", "Horizontal"]
         for view, title in zip((self._sag, self._cor, self._hor), view_titles, strict=False):
             view.anchoring_changed.connect(self._on_anchoring_changed)
+            view.drag_ended.connect(self.drag_ended)
             grp = QGroupBox(title)
             grp.setStyleSheet(_VIEW_GROUP_QSS)
             # Only take as much height as the canvas + buttons need; slack goes
@@ -812,6 +821,11 @@ class NavigatorPanel(QWidget):
             view.set_image(self._atlas.get_orthogonal_slice(ax, idx_for[ax]))
             view.set_buttons_enabled(True)
             view.set_cut(self._anchoring)
+
+    @property
+    def is_dragging(self) -> bool:
+        """True while the mouse is held down on one of the slice views."""
+        return any(view.is_dragging for view in (self._sag, self._cor, self._hor))
 
     def _on_anchoring_changed(self, new_anchoring: list[float]) -> None:
         self._anchoring = new_anchoring
