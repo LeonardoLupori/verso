@@ -139,6 +139,7 @@ def test_missing_pngs_are_written_on_yes(qtbot, tmp_path: Path, answer):
     controller = _controller(qtbot, "allen_mouse_25um")
 
     controller._maybe_create_pngs(str(tmp_path / "p-quicknii.json"))
+    qtbot.waitUntil(lambda: controller._job is None)
 
     ((title, text),) = asked
     assert title == "PNG images required"
@@ -146,7 +147,9 @@ def test_missing_pngs_are_written_on_yes(qtbot, tmp_path: Path, answer):
     with Image.open(tmp_path / _PNG) as png:
         assert png.size == (40, 30)
     # The progress dialog of the copy is gone once it has finished.
-    assert not any(d.isVisible() for d in controller._window.findChildren(QProgressDialog))
+    qtbot.waitUntil(
+        lambda: not any(d.isVisible() for d in controller._window.findChildren(QProgressDialog))
+    )
 
 
 def test_no_png_is_written_on_no(qtbot, tmp_path: Path, answer):
@@ -164,8 +167,10 @@ def test_existing_pngs_are_offered_for_replacement_since_they_may_be_stale(
     stale.parent.mkdir()
     stale.write_bytes(b"stale")
     asked = answer(QMessageBox.StandardButton.Yes)
+    controller = _controller(qtbot, "allen_mouse_25um")
 
-    _controller(qtbot, "allen_mouse_25um")._maybe_create_pngs(str(tmp_path / "p-quicknii.json"))
+    controller._maybe_create_pngs(str(tmp_path / "p-quicknii.json"))
+    qtbot.waitUntil(lambda: controller._job is None)
 
     ((title, _text),) = asked
     assert title == "Update PNG images"
