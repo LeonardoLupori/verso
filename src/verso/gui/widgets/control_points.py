@@ -128,31 +128,25 @@ class ControlPointOverlay:
             self.disp_item.clear()
             self.disp_auto_item.clear()
 
+        # One brush per colour and one pen per state, shared by all points:
+        # pyqtgraph then draws each distinct symbol once instead of once per point.
+        manual_brush = pg.mkBrush(r, g, b, 255)
+        auto_brush = pg.mkBrush(ar, ag, ab, 255)
+        plain_pen = pg.mkPen(255, 255, 255, 240, width=1.0)
+        hovered_pen = pg.mkPen(255, 255, 255, 255, width=1.5)
+
         spots = []
         for i, (s, t) in enumerate(dst_pts):
-            px, py = s * display_w, t * display_h
-            is_auto = _is_auto(i)
-            br, bg, bb = (ar, ag, ab) if is_auto else (r, g, b)
-            if i == hovered_idx:
-                spots.append(
-                    {
-                        "pos": (px, py),
-                        "size": hov_size,
-                        "symbol": symbol,
-                        "brush": pg.mkBrush(br, bg, bb, 255),
-                        "pen": pg.mkPen(255, 255, 255, 255, width=1.5),
-                    }
-                )
-            else:
-                spots.append(
-                    {
-                        "pos": (px, py),
-                        "size": cp_size,
-                        "symbol": symbol,
-                        "brush": pg.mkBrush(br, bg, bb, 255),
-                        "pen": pg.mkPen(255, 255, 255, 240, width=1.0),
-                    }
-                )
+            hovered = i == hovered_idx
+            spots.append(
+                {
+                    "pos": (s * display_w, t * display_h),
+                    "size": hov_size if hovered else cp_size,
+                    "symbol": symbol,
+                    "brush": auto_brush if _is_auto(i) else manual_brush,
+                    "pen": hovered_pen if hovered else plain_pen,
+                }
+            )
         self.cp_item.setData(spots)
 
     def clear(self) -> None:
