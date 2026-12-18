@@ -151,8 +151,9 @@ def test_mask_to_rgba_positive_and_negative_polarity() -> None:
 
 def test_apply_freehand_stroke_fills_the_pixels_whose_centres_are_inside() -> None:
     mask = np.zeros((10, 10), dtype=bool)
-    # (x, y) in continuous coordinates: wide and short, edges on pixel borders.
-    polygon = np.array([[1, 2], [8, 2], [8, 4], [1, 4]])
+    # (x, y) in continuous coordinates: wide and short, edges between a pixel
+    # border and the next pixel centre.
+    polygon = np.array([[1.2, 2.2], [7.8, 2.2], [7.8, 3.8], [1.2, 3.8]])
 
     added = apply_freehand_stroke(mask, polygon, add=True)
     erased = apply_freehand_stroke(added, polygon, add=False)
