@@ -70,7 +70,7 @@ class AnnotateView(QWidget):
         self._section: Section | None = None
         self._raw_image: np.ndarray | None = None
         self._channels: list[ChannelSpec] = []
-        # (planes_version, flip_h, flip_v, n) GPU-upload cache key — see
+        # (planes_version, flip_h, flip_v, n) plane cache key — see
         # push_channel_display. planes_version is bumped on every raw (re)load.
         self._channel_planes_key: tuple | None = None
         self._planes_version: int = 0
@@ -281,7 +281,7 @@ class AnnotateView(QWidget):
         """Re-render only the area overlays (used mid-stroke while brushing).
 
         Point layers cannot change during an area stroke, so skipping them avoids
-        re-pushing a potentially huge scatter to the GPU on every brush tick.
+        rebuilding a potentially huge scatter on every brush tick.
         """
         ctx = self._render_context()
         if ctx is None:

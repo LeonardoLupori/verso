@@ -193,7 +193,7 @@ placement. The two overlay families size that sample differently
 (`SectionCanvasPanel`):
 
 - **Filled** (annotation / reference): sampled at a fixed
-  `_FILLED_MAX_SIDE = 512` cap and GPU-stretched. Fill quality is
+  `_FILLED_MAX_SIDE = 512` cap and stretched by the painter. Fill quality is
   resolution-independent, so a small map is plenty.
 - **Outline**: sampled at the **on-screen size** of the section
   (`ImageCanvas.image_to_screen_scale()` → image px per screen px), so the
