@@ -790,6 +790,10 @@ class NavigatorPanel(QWidget):
         self._refresh_images()
 
     def set_anchoring(self, anchoring: list[float] | None) -> None:
+        # Every overlay update reports its plane here, also when only the warp
+        # changed or the plane came from this navigator: nothing to redraw then.
+        if anchoring is not None and anchoring == self._anchoring:
+            return
         self._anchoring = anchoring
         self._refresh_images()
 

@@ -323,8 +323,19 @@ class SectionCanvasPanel(QWidget):
             self._outline_refresh_timer.start()
 
     def _refresh_outline_overlay(self) -> None:
-        if self._overlay_mode == "outline":
-            self.update_overlay()
+        if self._overlay_mode != "outline" or self._raw_image is None:
+            return
+        # A pan, or a zoom past the size cap, leaves the sample size as it is:
+        # the outline on screen is already the right one.
+        h_bg, w_bg = self._raw_image.shape[:2]
+        key = self._slice_cache_key  # (mode, plane, colour, out_w, out_h, atlas)
+        if (
+            key is not None
+            and key[0] == "outline"
+            and self._outline_sample_size(w_bg, h_bg) == (key[3], key[4])
+        ):
+            return
+        self.update_overlay()
 
     def plane(self) -> list[float] | None:
         """The plane the overlay shows, or None when there is nothing to show.
