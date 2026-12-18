@@ -84,7 +84,7 @@ class PrepView(BaseCanvasView):
         # colour / visibility changes never invalidate this key.  planes_version
         # is bumped on every raw-image (re)load; it replaces id(raw_image),
         # which CPython reuses across freed objects and could collide with the
-        # previous key, skipping the GPU texture update.
+        # previous key, skipping the plane update.
         self._channel_planes_key: tuple | None = None
         self._planes_version: int = 0
         self._stroke_points: list[tuple[float, float]] = []

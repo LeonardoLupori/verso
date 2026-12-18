@@ -44,7 +44,7 @@ _REGION_BAR_IDLE_QSS = (
 )
 
 # Filled overlays (annotation / reference) are sampled at a fixed cap and then
-# GPU-stretched to fill the section — fill quality is independent of the sample
+# stretched by the painter to fill the section — fill quality is independent of the sample
 # resolution, so a small map is plenty and keeps the sampler cheap.
 _FILLED_MAX_SIDE = 512
 # The outline overlay is instead sampled at the on-screen size so its boundary
@@ -99,7 +99,7 @@ class SectionCanvasPanel(QWidget):
         # flip / channel-count changes; brightness/colour edits don't touch it.
         # planes_version is bumped on every raw-image (re)load; it replaces
         # id(raw_image), which CPython reuses across freed objects and could
-        # collide with the previous key, skipping the GPU texture update.
+        # collide with the previous key, skipping the plane update.
         self._channel_planes_key: tuple | None = None
         self._planes_version: int = 0
         self._overlay_mode: str = "annotation"  # "annotation" | "outline" | "reference"

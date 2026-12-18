@@ -5,7 +5,7 @@
 - **PyQt6** with **QDockWidget** panels (locked, no undocking):
   `panel.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)`
 - Central widget: `QStackedWidget` with one entry per view.
-- **pyqtgraph** for image display, with the OpenGL viewport for fast composition.
+- **pyqtgraph** for image display, painted by Qt on the CPU (no OpenGL viewport).
 - Surrounding panels are resizable via splitters.
 
 ## Application views
@@ -19,7 +19,7 @@ Four views are wired into the central stack and switched via the top toolbar:
 
 `AlignView` and `WarpView` share one `SectionCanvasPanel` instance that is
 re-parented into whichever view is active. The shared panel preserves zoom,
-pan, and the channel GPU texture across mode switches.
+pan, and the channel planes across mode switches.
 
 The Prep view has its own `ImageCanvas` (independent of the shared panel).
 
@@ -294,8 +294,8 @@ pg.setConfigOption('imageAxisOrder', 'row-major')  # match NumPy
 ```
 
 The shared `SectionCanvasPanel.canvas` stacks one `ImageItem` per channel
-plus overlay `ImageItem`s (mask, atlas outline / fill). The OpenGL viewport
-is opt-in inside `widgets/canvas.py`.
+plus overlay `ImageItem`s (mask, atlas outline / fill). There is no OpenGL
+viewport: Qt's raster painter scales and blends the items.
 
 ## Panel layout sketch
 

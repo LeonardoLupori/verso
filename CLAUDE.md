@@ -55,7 +55,7 @@ Long GUI operations (DeepSlice, batch masks, automatic control points, quantific
 
 - **Python 3.12**, managed by uv
 - **PyQt6** — GUI framework
-- **pyqtgraph** — image canvas (QGraphicsView + OpenGL viewport)
+- **pyqtgraph** — image canvas (QGraphicsView, painted by Qt on the CPU; no OpenGL viewport)
 - **numpy** — array computation
 - **scipy** — Delaunay triangulation (`scipy.spatial.Delaunay`)
 - **opencv-python (cv2)** — image warping (`cv2.remap`)
@@ -103,7 +103,7 @@ Key points:
 
 ### pyqtgraph display
 
-- Use `ImageItem` for numpy arrays (GPU-accelerated via OpenGL viewport)
+- Use `ImageItem` for numpy arrays: a uint8 plane plus a lookup table, with auto-downsample off (it re-averages the whole plane on every update)
 - Stack two `ImageItem`s: background section (static) + atlas overlay (updated on warp)
 - `pg.setConfigOption('imageAxisOrder', 'row-major')` to match NumPy convention
 - Built-in histogram widget for contrast adjustment
