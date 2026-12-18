@@ -14,8 +14,8 @@ from PIL import Image
 from fakes import make_section
 from verso.engine.io.image_io import (
     WORKING_SCALE,
-    _stretch_uint8,
     _save_ome_tiff,
+    _stretch_uint8,
     compute_working_scale,
     ensure_working_copy,
     enumerate_scenes,

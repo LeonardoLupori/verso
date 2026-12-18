@@ -37,33 +37,6 @@ def upsample_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return np.asarray(im) > 0
 
 
-def full_res_labels(reg: VersoRegistration, atlas: AtlasVolume, section: Section) -> np.ndarray:
-    """Full-resolution ``(H, W)`` atlas region-ID map for ``section``.
-
-    Delegates to :meth:`VersoRegistration.image_to_atlas` (which already applies
-    anchoring, Delaunay warp, and preprocessing flips, and streams in row-tiles).
-    The pre-built ``atlas`` is injected into ``reg`` so it isn't reconstructed.
-    """
-    reg._atlas_volume = atlas  # reuse the already-loaded atlas (avoids re-download)
-    labels = reg.image_to_atlas(section.id, kind="annotation", space="full")
-    return np.asarray(labels, dtype=np.int32)
-
-
-def full_res_hemispheres(
-    reg: VersoRegistration, atlas: AtlasVolume, section: Section
-) -> np.ndarray:
-    """Full-resolution ``(H, W)`` per-pixel hemisphere map for ``section``.
-
-    Samples brainglobe's ``hemispheres`` volume through the identical warp used by
-    :func:`full_res_labels` (via ``image_to_atlas(kind="hemisphere")``), so the
-    returned map is pixel-matched 1:1 with the region-label map. Values are the
-    atlas hemisphere codes (``1``/``2`` in-brain, ``0`` out-of-atlas).
-    """
-    reg._atlas_volume = atlas  # reuse the already-loaded atlas (avoids re-download)
-    hemi = reg.image_to_atlas(section.id, kind="hemisphere", space="full")
-    return np.asarray(hemi, dtype=np.uint8)
-
-
 def slice_scope(section: Section, shape: tuple[int, int]) -> np.ndarray:
     """Boolean scope mask for a section at full-resolution ``shape`` ``(H, W)``.
 
@@ -100,7 +73,13 @@ def region_map(
     out-of-atlas) when ``split_hemispheres`` is True, else ``None``. It is sampled
     through the same warp as ``labels`` so the two are pixel-matched.
     """
-    labels = full_res_labels(reg, atlas, section)
+    reg._atlas_volume = atlas  # reuse the already-loaded atlas (avoids re-download)
+    snap = reg._snapshots[reg._resolve_slice(section.id)]
+    if not snap.aligned:
+        raise ValueError(f"Section {snap.id!r} has no saved alignment; cannot map pixels.")
+    # One pass: the warp is the costly part and is the same for both maps.
+    kinds = ("annotation", "hemisphere") if split_hemispheres else ("annotation",)
+    maps, _in_bounds = reg._atlas_maps(snap, kinds, "full")
+    labels = maps["annotation"]
     scope = slice_scope(section, labels.shape)
-    hemi = full_res_hemispheres(reg, atlas, section) if split_hemispheres else None
-    return labels, scope, hemi
+    return labels, scope, maps.get("hemisphere")

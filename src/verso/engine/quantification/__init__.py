@@ -289,7 +289,9 @@ def _pixel_unit(
         scope = scope_fn(section, slice_sc)
         raw = load_full_res_raw(_resolve_original(section, project_dir), section.scene_index)
         labels, scope, hemi = match_to_raw(labels, scope, raw.shape[:2], hemi)
-        acc.add(labels, scope, raw[..., idxs], hemi)
+        # Indexing with a list copies the whole image; the leading channels need no copy.
+        channels = raw if idxs == list(range(len(idxs))) else raw[..., idxs]
+        acc.add(labels, scope, channels, hemi)
 
     totals = acc.totals_as_lists()
     regions = intensity_rows(acc.counts, totals, atlas, names)

@@ -32,6 +32,9 @@ This module is pure Python — no PyQt/pyqtgraph — per the engine/GUI split.
 
 from __future__ import annotations
 
+import os
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,7 +62,11 @@ _KINDS = ("annotation", "template", "boundary", "hemisphere")
 # onto a section's own pixel grid, so full-resolution images (which can be
 # tens of thousands of pixels per side) don't require an all-at-once
 # (H*W, 2)-shaped buffer for the warp lookup.
-_IMAGE_TO_ATLAS_CHUNK_PIXELS = 2_000_000
+_IMAGE_TO_ATLAS_CHUNK_PIXELS = 500_000
+
+# Row chunks mapped at the same time. Each one holds about 100 MB of
+# temporary arrays at the chunk size above, so the count is kept small.
+_IMAGE_TO_ATLAS_WORKERS = min(4, os.cpu_count() or 1)
 
 
 @dataclass(frozen=True)
@@ -419,13 +426,38 @@ class VersoRegistration:
         if not snap.aligned:
             raise ValueError(f"Section {snap.id!r} has no saved alignment; cannot map pixels.")
 
+        sampled = "annotation" if kind == "boundary" else kind
+        maps, in_bounds = self._atlas_maps(snap, (sampled,), space)
+        result = boundary_mask(maps[sampled], in_bounds) if kind == "boundary" else maps[sampled]
+
+        if return_valid:
+            return result, in_bounds
+        return result
+
+    def _atlas_maps(
+        self, snap: _SectionSnapshot, kinds: Sequence[str], space: str
+    ) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        """Sample several atlas volumes on a section's pixel grid in one pass.
+
+        The warp and the pixel -> voxel mapping are the costly part and are the
+        same for every volume, so they are computed once per row chunk and each
+        requested volume is read from that one voxel grid. The chunks are
+        independent and run on a thread pool (numpy and scipy release the GIL).
+
+        Args:
+            snap: The aligned section.
+            kinds: Any of ``"annotation"``, ``"template"``, ``"hemisphere"``.
+            space: ``"full"`` or ``"working"``.
+
+        Returns:
+            ``(maps, in_bounds)``: one ``(H, W)`` array per kind (as described in
+            :meth:`image_to_atlas`) and the ``(H, W)`` bool mask of pixels whose
+            voxel lies inside the atlas volume.
+        """
         out_w, out_h = (snap.full_w, snap.full_h) if space == "full" else (snap.work_w, snap.work_h)
         atlas = self._get_atlas_volume()
-
-        needs_labels = kind in ("annotation", "boundary")
-        labels = np.zeros((out_h, out_w), dtype=np.int32) if needs_labels else None
-        gray = np.zeros((out_h, out_w), dtype=np.uint8) if kind == "template" else None
-        hemi = np.zeros((out_h, out_w), dtype=np.uint8) if kind == "hemisphere" else None
+        dtypes = {"annotation": np.int32, "template": np.uint8, "hemisphere": np.uint8}
+        maps = {kind: np.zeros((out_h, out_w), dtype=dtypes[kind]) for kind in kinds}
         in_bounds = np.zeros((out_h, out_w), dtype=bool)
 
         # Pixel index -> normalized plane coord uses the ``i / N`` (pixel
@@ -443,7 +475,9 @@ class VersoRegistration:
         # the first column/row landing on s = 1.0, outside the atlas.
         cols = np.arange(out_w, dtype=np.float64)
         rows_per_chunk = max(1, _IMAGE_TO_ATLAS_CHUNK_PIXELS // out_w)
-        for r0 in range(0, out_h, rows_per_chunk):
+
+        def fill_rows(r0: int) -> None:
+            """Fill rows ``r0`` to ``r0 + rows_per_chunk`` of every map."""
             r1 = min(out_h, r0 + rows_per_chunk)
             cc, rr = np.meshgrid(cols, np.arange(r0, r1, dtype=np.float64))  # (rows, out_w)
             idx = flip_pixel_indices(
@@ -453,34 +487,24 @@ class VersoRegistration:
             uv = warp_points_section_to_atlas(
                 st, snap.src_px, snap.dst_px, snap.work_w, snap.work_h
             )
-
             voxel = self._st_to_voxel(snap, uv).reshape(r1 - r0, out_w, 3)
 
-            if kind == "template":
-                chunk_gray, chunk_inside = atlas.sample_reference_at(voxel)
-                gray[r0:r1] = chunk_gray
-            elif kind == "hemisphere":
-                chunk_hemi, chunk_inside = atlas.sample_hemispheres_at(voxel)
-                hemi[r0:r1] = chunk_hemi
-            else:
-                chunk_labels, chunk_inside = atlas.sample_labels_at(voxel)
-                chunk_labels = chunk_labels.copy()
-                chunk_labels[~chunk_inside] = 0
-                labels[r0:r1] = chunk_labels
-            in_bounds[r0:r1] = chunk_inside
+            for kind in kinds:
+                if kind == "template":
+                    chunk, inside = atlas.sample_reference_at(voxel)
+                elif kind == "hemisphere":
+                    chunk, inside = atlas.sample_hemispheres_at(voxel)
+                else:
+                    chunk, inside = atlas.sample_labels_at(voxel)
+                    chunk = chunk.copy()
+                    chunk[~inside] = 0
+                maps[kind][r0:r1] = chunk
+            in_bounds[r0:r1] = inside
 
-        if kind == "boundary":
-            result = boundary_mask(labels, in_bounds)
-        elif kind == "template":
-            result = gray
-        elif kind == "hemisphere":
-            result = hemi
-        else:
-            result = labels
-
-        if return_valid:
-            return result, in_bounds
-        return result
+        with ThreadPoolExecutor(max_workers=_IMAGE_TO_ATLAS_WORKERS) as pool:
+            # list() waits for every chunk and re-raises an error from any of them.
+            list(pool.map(fill_rows, range(0, out_h, rows_per_chunk)))
+        return maps, in_bounds
 
     # -- coordinate plumbing -------------------------------------------------
 
