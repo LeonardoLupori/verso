@@ -155,6 +155,16 @@ def _piecewise_affine(
     simplices = tri.find_simplex(query_scaled)
     valid = simplices >= 0
 
+    if valid.all():
+        # Every query is inside the hull (always so for the overlay remap, thanks
+        # to the corner anchors): the same sums without the boolean masks.
+        qx = query_scaled[:, 0]
+        qy = query_scaled[:, 1]
+        out = np.empty((len(query), 2), dtype=np.float64)
+        out[:, 0] = a00[simplices] * qx + a01[simplices] * qy + b0[simplices]
+        out[:, 1] = a10[simplices] * qx + a11[simplices] * qy + b1[simplices]
+        return out
+
     out = np.array(query, dtype=np.float64, copy=True)
     t = simplices[valid]
     qx = query_scaled[valid, 0]
