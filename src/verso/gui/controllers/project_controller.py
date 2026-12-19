@@ -46,6 +46,7 @@ class ProjectController:
     def __init__(self, window: MainWindow) -> None:
         self._window = window
         self._save_as_job: BackgroundJob[FunctionWorker] | None = None
+        self._add_images_job: BackgroundJob[FunctionWorker] | None = None
         self._state = window._state
 
     # ------------------------------------------------------------------
@@ -559,7 +560,7 @@ class ProjectController:
         the project's existing scale so all working-resolution geometry stays valid.
         """
         from verso.engine.sections import ImageNameConflictError, make_added_sections
-        from verso.gui.dialogs.new_project import _IMAGE_FILTER, generate_thumbnails
+        from verso.gui.dialogs.new_project import _IMAGE_FILTER
 
         if self._state.project is None:
             QMessageBox.information(self._window, "No project", "Open or create a project first.")
@@ -607,17 +608,44 @@ class ProjectController:
 
         self._warn_channel_mismatch(new_sections, project)
 
-        project.sections.extend(new_sections)  # at the end: the selection stays valid
-        for section in new_sections:
-            self._state.saved_steps.record(section, "align", "warp")
-        generate_thumbnails(new_sections, project.working_scale, self._window, title="Add images")
-        # Registration needs each image's size; project creation records it, and
-        # Add images here (#75).
+        from verso.engine.cancel import Cancelled
         from verso.engine.io.project_metadata import fill_section_dimensions
+        from verso.engine.project_setup import generate_working_copies
 
-        fill_section_dimensions(new_sections, project_path.parent, project.working_scale)
-        self.on_sections_reordered()
-        self._state.show_status(f"Added {len(new_sections)} image(s) to the project")
+        scale = project.working_scale
+
+        def prepare(on_progress, should_cancel) -> None:
+            """Make the thumbnails of the new sections, which are not in the project yet."""
+            generate_working_copies(
+                new_sections, scale, on_progress=on_progress, should_cancel=should_cancel
+            )
+            if should_cancel():
+                raise Cancelled
+            # Registration needs each image's size; project creation records it, and
+            # Add images here (#75).
+            fill_section_dimensions(new_sections, project_path.parent, scale)
+
+        def add(_result: None) -> None:
+            project.sections.extend(new_sections)  # at the end: the selection stays valid
+            for section in new_sections:
+                self._state.saved_steps.record(section, "align", "warp")
+            self.on_sections_reordered()
+            self._state.show_status(f"Added {len(new_sections)} image(s) to the project")
+
+        # Cancel adds no image; the thumbnails already made stay on disk, as cache.
+        self._add_images_job = BackgroundJob(
+            self._window,
+            FunctionWorker(prepare),
+            title="Add images",
+            message="Generating thumbnails…",
+            min_width=320,
+            cancellable=True,
+        )
+        self._add_images_job.start(
+            on_done=add,
+            on_finished=lambda: setattr(self, "_add_images_job", None),
+            on_error=lambda exc: QMessageBox.warning(self._window, "Cannot add images", str(exc)),
+        )
 
     def _warn_channel_mismatch(self, new_sections: list, project) -> None:
         """Warn (do not block) if added images differ in channel count."""

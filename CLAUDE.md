@@ -49,7 +49,7 @@ Original images are never modified. All preprocessing (flip, masks, contrast) is
 
 ### Background jobs
 
-Long GUI operations (DeepSlice, batch masks, automatic control points, quantification, the image and stack exports, project creation, Save project as) run in a `BackgroundJob` (`gui/jobs.py`) behind a modal progress dialog. **Workers never modify the project**: they return results, and the job's `on_done` applies them on the UI thread. A cancelled job skips `on_done`, so it keeps nothing. Engine functions a job calls take `should_cancel` and raise `Cancelled` (`engine/cancel.py`). See [.claude/ui-design.md](.claude/ui-design.md#menu-bar) for the dialog's behaviour.
+Long GUI operations (DeepSlice, batch masks, automatic control points, quantification, the image and stack exports, Add images, project creation, Save project as) run in a `BackgroundJob` (`gui/jobs.py`) behind a modal progress dialog. **Workers never modify the project**: they return results, and the job's `on_done` applies them on the UI thread. A cancelled job skips `on_done`, so it keeps nothing. Engine functions a job calls take `should_cancel` and raise `Cancelled` (`engine/cancel.py`). See [.claude/ui-design.md](.claude/ui-design.md#menu-bar) for the dialog's behaviour.
 
 ## Technology stack
 
