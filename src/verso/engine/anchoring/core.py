@@ -26,8 +26,14 @@ def is_valid_plane(anchoring: Sequence[float] | None) -> bool:
     """
     if anchoring is None or len(anchoring) != 9:
         return False
-    _o, u, v = anchoring_to_vectors(list(anchoring))
-    return bool(np.linalg.norm(np.cross(u, v)) > 0.0)
+    # Plain float arithmetic: np.cross / np.linalg.norm cost ~100 µs on 3-vectors,
+    # and the GUI asks this for every section on every Align drag tick. A NaN
+    # makes the sum NaN, so it is rejected as before.
+    ux, uy, uz, vx, vy, vz = (float(c) for c in anchoring[3:9])
+    cx = uy * vz - uz * vy
+    cy = uz * vx - ux * vz
+    cz = ux * vy - uy * vx
+    return cx * cx + cy * cy + cz * cz > 0.0
 
 
 def anchoring_to_vectors(
