@@ -189,6 +189,49 @@ def test_undoing_the_later_edit_leaves_the_proposal_hand_edited(qtbot):
     assert state.is_dirty("s0", "align")
 
 
+# ---------------------------------------------------------------------------
+# A drag renders at most once per frame, and always ends on its last plane
+# ---------------------------------------------------------------------------
+
+
+def test_a_drag_renders_its_first_move_at_once_and_holds_back_the_rest(align):
+    view, _state, section = align
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+
+    for _ in range(5):  # move events arriving faster than a frame
+        view._panel.overlay_panned.emit(1.0, 0.0)
+
+    assert len(emitted) == 1  # only the first move was rendered
+    assert section.alignment.current_anchoring[0] == pytest.approx(-4.56 * 5)  # every move kept
+    assert emitted[0] != section.alignment.current_anchoring  # the plane moved on
+
+
+def test_a_drag_catches_up_with_its_latest_plane_after_a_frame(align, qtbot):
+    view, _state, section = align
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+
+    for _ in range(3):
+        view._panel.overlay_rotated.emit(2.0)
+
+    qtbot.waitUntil(lambda: emitted[-1] == section.alignment.current_anchoring, timeout=1000)
+    assert len(emitted) == 2  # the first move, then one render for the other two
+
+
+def test_the_end_of_a_drag_reports_a_move_still_held_back(align):
+    view, _state, section = align
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+    view._panel.overlay_scaled.emit(1.1, 1.0)
+    view._panel.overlay_scaled.emit(1.1, 1.0)  # held back
+
+    view._end_pan_run()  # the idle timer ends the drag
+
+    assert emitted[-1] == section.alignment.current_anchoring
+    assert len(emitted) == 2
+
+
 def test_the_navigator_follows_the_plane_only_while_align_is_shown(align):
     view, _state, _section = align
     navigator = view._navigator

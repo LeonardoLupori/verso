@@ -82,6 +82,9 @@ Implemented in `src/verso/gui/views/align_view.py`.
 - Left rail: `NavigatorPanel` with translate / rotate / tilt buttons next to
   each axis label, driven by the atlas dimensions.
 - Space + mouse drag pans the overlay; navigator scale buttons stretch.
+- A canvas drag (pan, rotate ring, stretch grips) moves the plane on every
+  mouse move but renders it, and refreshes the window, at most every 33 ms
+  (`_DRAG_RENDER_MS`), so the overlay keeps up with the cursor.
 - A project with no saved alignment proposes planes spread along the slicing
   axis, the first and last section `SERIES_END_MARGIN` (10 %) of the axis
   inside the volume, so every proposal shows atlas tissue to drag.

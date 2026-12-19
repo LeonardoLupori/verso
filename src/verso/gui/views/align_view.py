@@ -40,6 +40,8 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 
 # Maximum in-plane spin (degrees) from axis-aligned allowed via the align handle.
 _MAX_INPLANE_DEG = 45.0
+# At most one render of a drag per this many ms (Warp drags use the same 33 ms).
+_DRAG_RENDER_MS = 33
 
 
 class AlignView(BaseCanvasView):
@@ -68,6 +70,14 @@ class AlignView(BaseCanvasView):
         self._pan_coalesce_timer.setSingleShot(True)
         self._pan_coalesce_timer.setInterval(300)
         self._pan_coalesce_timer.timeout.connect(self._end_pan_run)
+        # A drag moves the plane on every mouse-move event, but renders it (and
+        # tells the window) at most once per _DRAG_RENDER_MS: the first move
+        # renders at once, later ones only mark a render as pending.
+        self._drag_render_pending = False
+        self._drag_render_timer = QTimer(self)
+        self._drag_render_timer.setSingleShot(True)
+        self._drag_render_timer.setInterval(_DRAG_RENDER_MS)
+        self._drag_render_timer.timeout.connect(self._on_drag_render_timer)
 
         self._build_ui()
         self._wire_panel()
@@ -190,16 +200,46 @@ class AlignView(BaseCanvasView):
         self._push_undo()
         self._apply_edit(new_anchoring)
 
-    def _apply_edit(self, anchoring: list[float]) -> None:
-        """Move the plane to ``anchoring`` as an unsaved hand edit."""
+    def _apply_edit(self, anchoring: list[float], *, throttle: bool = False) -> None:
+        """Move the plane to ``anchoring`` as an unsaved hand edit.
+
+        Args:
+            anchoring: The new plane.
+            throttle: True for the move events of a canvas drag. The plane
+                moves at once, but it is rendered (and ``anchoring_changed``
+                emitted) at most once per ``_DRAG_RENDER_MS``, always with the
+                latest plane; the end of the drag renders any move still pending.
+        """
         alignment = require(self._panel.section).alignment
         alignment.current_anchoring = anchoring
         if not alignment.is_registered:
             alignment.source = "manual"  # no longer an automatic proposal
         self._sync_position_from_anchoring(anchoring)
-        self._panel.update_overlay()
         self._set_dirty(True)
-        self.anchoring_changed.emit(anchoring)
+        if throttle and self._drag_render_timer.isActive():
+            self._drag_render_pending = True
+            return
+        self._render_edit()
+        if throttle:
+            self._drag_render_timer.start()
+
+    def _render_edit(self) -> None:
+        """Show the current section's plane and tell the window it moved."""
+        self._drag_render_pending = False
+        self._panel.update_overlay()
+        self._announce_plane()
+
+    def _announce_plane(self) -> None:
+        """Emit ``anchoring_changed`` with the current section's plane, if it has one."""
+        section = self._panel.section
+        if section is not None and section.alignment.has_current_anchoring:
+            self.anchoring_changed.emit(list(section.alignment.current_anchoring))
+
+    def _on_drag_render_timer(self) -> None:
+        """Render the moves made since the last render, and keep throttling."""
+        if self._drag_render_pending and self._active:
+            self._render_edit()
+            self._drag_render_timer.start()
 
     def _continue_drag_run(self) -> None:
         """Start, or keep alive, the canvas drag that makes one undo step.
@@ -245,7 +285,7 @@ class AlignView(BaseCanvasView):
         v = np.array(anchoring[6:9])
         new_o = o - (dx / w_bg) * u - (dy / h_bg) * v
         new_anchoring = new_o.tolist() + anchoring[3:]
-        self._apply_edit(new_anchoring)
+        self._apply_edit(new_anchoring, throttle=True)
 
     # ------------------------------------------------------------------
     # Overlay rotate (handle ring drag)
@@ -274,7 +314,7 @@ class AlignView(BaseCanvasView):
         self._continue_drag_run()
 
         new_anchoring = rotate_anchoring(anchoring, angle_rad)
-        self._apply_edit(new_anchoring)
+        self._apply_edit(new_anchoring, throttle=True)
 
     # ------------------------------------------------------------------
     # Overlay stretch (handle grip drag)
@@ -292,7 +332,7 @@ class AlignView(BaseCanvasView):
         from verso.engine.anchoring import scale_anchoring
 
         new_anchoring = scale_anchoring(anchoring, scale_s, scale_t)
-        self._apply_edit(new_anchoring)
+        self._apply_edit(new_anchoring, throttle=True)
 
     # ------------------------------------------------------------------
     # Affine controls
@@ -397,10 +437,17 @@ class AlignView(BaseCanvasView):
     def _end_pan_run(self) -> None:
         """Close the current pan gesture so the next drag starts a fresh undo step."""
         was_active = self._pan_run_active
+        pending = self._drag_render_pending
         self._pan_run_active = False
         self._pan_coalesce_timer.stop()
+        self._drag_render_timer.stop()
+        self._drag_render_pending = False
         if was_active:
             # Restore full display resolution now that the gesture has settled.
             self._panel.set_overlay_fast(False)
             if self._active:
                 self._panel.update_overlay()
+        # Moves the throttle has not passed on yet: the overlay above shows
+        # them, the window still has to hear of them.
+        if pending and self._active:
+            self._announce_plane()
