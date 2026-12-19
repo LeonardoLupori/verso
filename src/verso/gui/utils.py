@@ -50,10 +50,11 @@ def colored_svg_pixmap(name: str, color: str, size: int) -> QPixmap:
     return QPixmap.fromImage(image)
 
 
-def ndarray_to_pixmap(image: np.ndarray) -> QPixmap:
-    """Convert a uint8 HxWx3 (or HxW) numpy array to a QPixmap.
+def ndarray_to_qimage(image: np.ndarray) -> QImage:
+    """Convert a uint8 HxW, HxWx3 or HxWx4 numpy array to a QImage that owns its pixels.
 
-    The array must be uint8 and C-contiguous.
+    Unlike a ``QPixmap``, a ``QImage`` may be made on a worker thread.
+    Returns a null image for any other channel count.
     """
     if not image.flags["C_CONTIGUOUS"]:
         image = np.ascontiguousarray(image)
@@ -67,10 +68,20 @@ def ndarray_to_pixmap(image: np.ndarray) -> QPixmap:
     elif image.shape[2] == 4:
         qimg = QImage(image.data, w, h, 4 * w, QImage.Format.Format_RGBA8888)
     else:
-        return QPixmap()
+        return QImage()
 
-    # .copy() detaches from the numpy buffer so the pixmap survives array GC
-    return QPixmap.fromImage(qimg.copy())
+    # .copy() detaches from the numpy buffer so the image survives array GC
+    return qimg.copy()
+
+
+def ndarray_to_pixmap(image: np.ndarray) -> QPixmap:
+    """Convert a uint8 HxWx3 (or HxW) numpy array to a QPixmap.
+
+    The array must be uint8. Call it on the GUI thread only: Qt does not allow
+    a ``QPixmap`` anywhere else (use :func:`ndarray_to_qimage` there).
+    """
+    qimg = ndarray_to_qimage(image)
+    return QPixmap() if qimg.isNull() else QPixmap.fromImage(qimg)
 
 
 def warn_errors(parent: QWidget, title: str, errors: list[str], lead: str) -> None:

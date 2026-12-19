@@ -1,17 +1,20 @@
-"""The filmstrip marks exactly one tile as selected."""
+"""The filmstrip marks one tile as selected and loads tiles off the GUI thread."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from PyQt6.QtCore import QThread
+from PyQt6.QtGui import QImage
 
 from fakes import make_section
+from verso.engine.io import image_io
 from verso.gui.widgets import filmstrip
-from verso.gui.widgets.filmstrip import Filmstrip, _ThumbButton
+from verso.gui.widgets.filmstrip import Filmstrip, _ThumbButton, _ThumbnailLoader
 
 
 class _NeverStartedThread(QThread):
-    """Stands in for the thumbnail loader's thread: these tests load no tiles."""
+    """Stands in for the thumbnail loader's thread: these tests drive it by hand."""
 
     def start(self, *_args) -> None:
         pass
@@ -70,3 +73,22 @@ def test_changing_section_restyles_only_the_two_tiles_that_change(qtbot, monkeyp
     strip.set_current(20)
 
     assert sorted(restyled) == [10, 20]
+
+
+def test_the_loader_hands_over_images_not_pixmaps(qtbot, monkeypatch):
+    """Qt allows a QPixmap only on the GUI thread; the loader runs on a worker."""
+    tile = np.zeros((6, 8, 3), dtype=np.uint8)
+    tile[0, 0] = 255
+    monkeypatch.setattr(image_io, "load_filmstrip_thumbnail", lambda _s, _scale: tile)
+    strip = _strip(qtbot, 2)
+    loader = _ThumbnailLoader([make_section("a", 0), make_section("b", 1)], 1.0)
+    received: list[tuple[int, object]] = []
+    loader.thumbnail_ready.connect(lambda i, image: received.append((i, image)))
+
+    loader.run()
+
+    assert [i for i, _ in received] == [0, 1]
+    assert all(isinstance(image, QImage) for _, image in received)
+    strip._on_thumbnail_ready(*received[1])
+    pixmap = strip._buttons[1].thumbnail()
+    assert pixmap is not None and (pixmap.width(), pixmap.height()) == (8, 6)
