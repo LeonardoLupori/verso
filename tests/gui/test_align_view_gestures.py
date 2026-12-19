@@ -187,3 +187,20 @@ def test_undoing_the_later_edit_leaves_the_proposal_hand_edited(qtbot):
     assert section.alignment.current_anchoring == first
     assert section.alignment.source == "manual"
     assert state.is_dirty("s0", "align")
+
+
+def test_the_navigator_follows_the_plane_only_while_align_is_shown(align):
+    view, _state, _section = align
+    navigator = view._navigator
+    shown = list(CORONAL_25UM)
+    view._panel.overlay_updated.emit(shown, _W, _H)
+    assert navigator._anchoring == shown
+    moved = [v + 1.0 for v in shown]
+
+    view.deactivate()  # e.g. the Warp view now owns the shared panel
+    view._panel.overlay_updated.emit(moved, _W, _H)
+    assert navigator._anchoring == shown  # hidden: not re-rendered
+
+    view.activate()  # shown again: it follows the plane
+    view._panel.overlay_updated.emit(moved, _W, _H)
+    assert navigator._anchoring == moved

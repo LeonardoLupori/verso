@@ -171,6 +171,11 @@ class AlignView(BaseCanvasView):
             self._navigator.set_anchoring(None)
 
     def _on_overlay_updated(self, anchoring, _display_w, _display_h) -> None:
+        # The navigator is hidden while another view owns the shared panel, so
+        # don't render its slices on every Warp drag tick. Entering Align
+        # updates the overlay, which brings the navigator up to date.
+        if not self._active:
+            return
         self._navigator.set_anchoring(anchoring)
 
     # ------------------------------------------------------------------
