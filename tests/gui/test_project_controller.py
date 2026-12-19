@@ -101,6 +101,13 @@ class _Harness:
         for picker in ("open_file", "open_files", "save_file"):
             monkeypatch.setattr(file_dialogs, picker, lambda *_a, **_k: self.picked)
 
+        self._qtbot = qtbot
+
+    def add_images(self) -> None:
+        """Run Add images and wait for its background job to end."""
+        self.controller.add_images()
+        self._qtbot.waitUntil(lambda: self.controller._add_images_job is None)
+
     def ids(self) -> list[str]:
         return [s.id for s in self.project.sections]
 
@@ -240,7 +247,7 @@ def test_added_images_join_the_end_of_the_series_with_their_thumbnails(harness, 
     Path(already_there).touch()
     harness.picked = [str(new_image), already_there]
 
-    harness.controller.add_images()
+    harness.add_images()
 
     added = harness.project.sections[-1]
     assert len(harness.project.sections) == 4 == len(harness.saved_ids())
@@ -274,7 +281,7 @@ def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness,
     tifffile.imwrite(new_image, np.full((20, 30), 7, np.uint8))
     harness.picked = [str(new_image)]
 
-    harness.controller.add_images()
+    harness.add_images()
 
     added = harness.project.sections[-1]
     assert added.id == last.id and added is not last
@@ -284,6 +291,33 @@ def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness,
     cells, injection = load_annotations(harness.dir)
     assert [p.image for p in cells.points] == ["b"]
     assert injection.masks == {}
+
+
+def test_cancelling_add_images_adds_none_of_them(harness, tmp_path, qtbot, monkeypatch):
+    import threading
+
+    from verso.engine import project_setup
+
+    new_image = tmp_path / "brain_s010.tif"
+    tifffile.imwrite(new_image, np.full((20, 30), 7, np.uint8))
+    harness.picked = [str(new_image)]
+    started, cancelled = threading.Event(), threading.Event()
+
+    def slow_copies(_sections, _scale, *, on_progress, should_cancel):
+        started.set()
+        cancelled.wait(5)  # the thumbnails are being made when Cancel is pressed
+
+    monkeypatch.setattr(project_setup, "generate_working_copies", slow_copies)
+
+    harness.controller.add_images()
+    qtbot.waitUntil(started.is_set)
+    assert harness.ids() == ["s1", "s2", "s3"]  # not in the project while the job runs
+    harness.controller._add_images_job.cancel()  # what the Cancel button does
+    cancelled.set()
+    qtbot.waitUntil(lambda: harness.controller._add_images_job is None)
+
+    assert harness.ids() == harness.saved_ids() == ["s1", "s2", "s3"]
+    assert harness.structure_changes == [] and harness.statuses == []
 
 
 def test_adding_images_with_a_name_conflict_adds_none_of_them(harness, tmp_path):
@@ -296,7 +330,7 @@ def test_adding_images_with_a_name_conflict_adds_none_of_them(harness, tmp_path)
         tifffile.imwrite(image, np.zeros((8, 8), dtype=np.uint8))
     harness.picked = [str(fine), str(clash)]
 
-    harness.controller.add_images()
+    harness.add_images()
 
     assert harness.boxes == ["No images were added"]
     assert harness.ids() == harness.saved_ids() == ["s1", "s2", "s3"]
@@ -306,9 +340,9 @@ def test_adding_images_needs_a_saved_project(harness):
     harness.picked = ["never-read.tif"]
     harness.state._project_path = None
 
-    harness.controller.add_images()
+    harness.add_images()
     harness.state._project = None
-    harness.controller.add_images()
+    harness.add_images()
 
     assert harness.boxes == ["Save project first", "No project"]
     assert harness.ids() == ["s1", "s2", "s3"]
@@ -317,7 +351,7 @@ def test_adding_images_needs_a_saved_project(harness):
 def test_a_cancelled_file_picker_adds_nothing(harness):
     harness.picked = []
 
-    harness.controller.add_images()
+    harness.add_images()
 
     assert harness.ids() == ["s1", "s2", "s3"]
     assert harness.boxes == [] and harness.structure_changes == []

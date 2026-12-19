@@ -20,7 +20,6 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
-    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -31,7 +30,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QProgressDialog,
     QPushButton,
     QStyle,
     QStyledItemDelegate,
@@ -46,12 +44,11 @@ from verso.engine import constants
 from verso.engine.cancel import CancelCallback
 from verso.engine.io.image_io import SUPPORTED_IMAGE_EXTENSIONS, enumerate_scenes
 from verso.engine.io.project_metadata import AtlasUnavailableError
-from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project, Section
+from verso.engine.model.project import SLICING_ORIENTATION_TO_AXIS, Project
 from verso.engine.project_setup import (
     ProgressCallback,
     create_project,
     folder_is_free,
-    generate_working_copies,
     project_paths,
     seed_slice_indices,
 )
@@ -337,54 +334,6 @@ class ProjectCreationDialog(ProjectPlaceDialog):
         self._job = None
         if self._project is not None:
             self.accept()
-
-
-class ThumbnailProgress:
-    """Modal, skippable progress dialog for :func:`generate_working_copies`.
-
-    Pass :meth:`tick` as ``on_progress`` and :meth:`skipped` as
-    ``should_cancel``; call :meth:`close` when the engine call returns.
-    """
-
-    def __init__(self, total: int, parent: QWidget | None, title: str) -> None:
-        self._dialog = QProgressDialog("Generating thumbnails…", "Skip", 0, total, parent)
-        self._dialog.setWindowTitle(title)
-        self._dialog.setMinimumWidth(300)
-        self._dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        self._dialog.setMinimumDuration(0)
-        self._dialog.setValue(0)
-
-    def tick(self, done: int, total: int, name: str) -> None:
-        self._dialog.setLabelText(f"Generating thumbnails… ({done + 1}/{total})\n{name}")
-        self._dialog.setValue(done)
-        QApplication.processEvents()
-
-    def skipped(self) -> bool:
-        return self._dialog.wasCanceled()
-
-    def close(self) -> None:
-        self._dialog.setValue(self._dialog.maximum())
-        self._dialog.close()
-
-
-def generate_thumbnails(
-    sections: list[Section],
-    scale: float,
-    parent: QWidget | None = None,
-    title: str = "VERSO",
-) -> None:
-    """Generate working-resolution thumbnails behind a skippable progress dialog.
-
-    Runs :func:`~verso.engine.project_setup.generate_working_copies`; failed or
-    skipped thumbnails are generated lazily on first view. Used by Add images.
-    """
-    progress = ThumbnailProgress(len(sections), parent, title)
-    try:
-        generate_working_copies(
-            sections, scale, on_progress=progress.tick, should_cancel=progress.skipped
-        )
-    finally:
-        progress.close()
 
 
 class NewProjectDialog(ProjectCreationDialog):

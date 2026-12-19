@@ -265,7 +265,7 @@ saved, writes `project.json` and refreshes the views.
 
 **Background jobs** (DeepSlice, batch masks, automatic control points,
 quantification, the image and stack exports, the QuickNII/VisuAlign PNG
-copies, project creation) run behind a modal progress dialog
+copies, Add images, project creation) run behind a modal progress dialog
 (`JobProgressDialog`) that blocks the whole window until the job ends, so
 nothing can change the project under a running job. Its **Cancel** button,
 Esc and the close button stop the job: the dialog says "Stopping…" until
