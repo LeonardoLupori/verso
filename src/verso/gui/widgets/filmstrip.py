@@ -146,6 +146,8 @@ class _ThumbButton(QLabel):
         return self._oriented
 
     def set_selected(self, selected: bool) -> None:
+        if selected == self._selected:
+            return  # restyling a tile costs a style-sheet parse
         self._selected = selected
         self._apply_border()
 
@@ -193,6 +195,7 @@ class Filmstrip(QWidget):
         super().__init__(parent)
         self._buttons: list[_ThumbButton] = []
         self._current: int = 0
+        self._selected_index: int | None = None  # the one tile drawn as selected
         self._status_shape: str = "dot"  # marker shape applied to every tile
         self._loader_thread: QThread | None = None
         self._loader: _ThumbnailLoader | None = None
@@ -248,6 +251,7 @@ class Filmstrip(QWidget):
             self._row.removeWidget(btn)
             btn.deleteLater()
         self._buttons.clear()
+        self._selected_index = None
 
         if not sections:
             self._highlight(self._current)
@@ -359,8 +363,15 @@ class Filmstrip(QWidget):
             self._buttons[index].set_status_color(color)
 
     def _highlight(self, index: int) -> None:
-        for i, btn in enumerate(self._buttons):
-            btn.set_selected(i == index)
+        """Draw tile ``index`` as selected; only it and the previous one change."""
+        previous = self._selected_index
+        if previous is not None and previous != index and previous < len(self._buttons):
+            self._buttons[previous].set_selected(False)
+        if 0 <= index < len(self._buttons):
+            self._buttons[index].set_selected(True)
+            self._selected_index = index
+        else:
+            self._selected_index = None
 
     def _on_thumb_clicked(self, index: int) -> None:
         self.set_current(index)
