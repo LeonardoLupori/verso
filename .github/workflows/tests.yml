@@ -6,9 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+# The quick check on every push: Linux only, no slow tests, no coverage. The
+# "Full tests" workflow (full-tests.yml) runs everything on Linux, Windows and
+# macOS, once a week and when started by hand.
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen  # the GUI tests run without a display
 
     steps:
       - uses: actions/checkout@v4
@@ -16,11 +21,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Set up Python
-        run: uv python install 3.12
-
+      # --locked fails when uv.lock does not match pyproject.toml, instead of
+      # quietly resolving again. uv installs the Python named in .python-version.
       - name: Install dependencies
-        run: uv sync --group dev
+        run: uv sync --locked
 
       # Qt needs a handful of system libraries to load even the headless
       # "offscreen" platform plugin on a bare Ubuntu runner.
@@ -36,13 +40,8 @@ jobs:
       - name: Format check
         run: uv run ruff format --check src/ tests/
 
-      - name: Engine tests
-        run: uv run pytest -p no:pytest-qt tests/engine/
-
-      - name: GUI tests (headless)
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: uv run pytest tests/gui/
+      - name: Tests
+        run: uv run pytest
 
   # The MATLAB mirror of registration.py (matlab/+verso). tParity checks it
   # against matlab/tests/fixtures/parity.json, which the Python suite

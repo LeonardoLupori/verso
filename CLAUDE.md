@@ -29,7 +29,7 @@ This is the single most important architectural rule. **Every computation lives 
 user scripts ──→ verso.engine ←── verso.gui
 ```
 
-- `engine/` is pure Python. It must **never** import from PyQt6, pyqtgraph, or `verso.gui`.
+- `engine/` is pure Python. It must **never** import from PyQt6, pyqtgraph, or `verso.gui` (ruff's banned-api rule, TID251 in `pyproject.toml`, refuses such an import anywhere outside `gui/`, `__main__.py` and `tests/gui/`).
 - `gui/` consumes engine functions. All GUI code lives here.
 - `engine/__init__.py` is the public API surface — it re-exports key functions so users can write `from verso.engine import VersoRegistration`.
 
@@ -128,6 +128,9 @@ Key points:
   make_section`) instead of a per-file helper
 - Every engine function gets a unit test before moving on
 - A test that takes tens of seconds is marked `@pytest.mark.slow`; those are skipped by default
+- CI: every push runs lint and `uv run pytest` on Linux (`.github/workflows/tests.yml`, with the
+  MATLAB tests). The **Full tests** workflow (`full-tests.yml`) runs `uv run pytest -m "" --cov`
+  on Linux, Windows and macOS once a week and when started by hand (Actions ▸ Full tests ▸ Run workflow)
 
 ### Git
 

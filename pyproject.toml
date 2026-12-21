@@ -87,3 +87,15 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["verso", "fakes"]
+
+# The engine never imports the GUI toolkit or the GUI (see CLAUDE.md): only the
+# files listed under per-file-ignores below may.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"PyQt6".msg = "Only verso.gui may import PyQt6; the engine must run without a GUI."
+"pyqtgraph".msg = "Only verso.gui may import pyqtgraph; the engine must run without a GUI."
+"verso.gui".msg = "The engine must not import verso.gui."
+
+[tool.ruff.lint.per-file-ignores]
+"src/verso/gui/**" = ["TID251"]
+"src/verso/__main__.py" = ["TID251"]
+"tests/gui/**" = ["TID251"]
