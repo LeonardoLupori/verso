@@ -106,8 +106,9 @@ def test_remembering_a_folder_keeps_unrelated_settings(tmp_path):
         lambda path: path.write_text("{not json at all", encoding="utf-8"),
         lambda path: path.write_text("[1, 2, 3]", encoding="utf-8"),
         lambda path: path.mkdir(),  # reading a directory fails with an OSError
+        lambda path: path.write_text('{"a": 1}', encoding="utf-16"),
     ],
-    ids=["corrupt", "not_an_object", "unreadable"],
+    ids=["corrupt", "not_an_object", "unreadable", "not_utf8"],
 )
 def test_a_bad_file_reads_as_empty_instead_of_raising(spoil):
     spoil(settings_path())
@@ -122,3 +123,14 @@ def test_a_failed_write_is_swallowed_and_cleans_up(_isolate_settings):
 
     assert [p.name for p in _isolate_settings.iterdir()] == [SETTINGS_FILENAME]
     assert settings_path().is_dir()
+
+
+def test_a_config_dir_that_cannot_be_created_is_not_an_error(tmp_path, monkeypatch):
+    blocker = tmp_path / "a_file"
+    blocker.write_text("")
+    monkeypatch.setenv("VERSO_CONFIG_DIR", str(blocker))  # a file is in the way
+
+    assert load_settings() == {}
+    save_settings({"a": 1})
+    assert get_last_project_dir() is None
+    assert blocker.read_text() == ""

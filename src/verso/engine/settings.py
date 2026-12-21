@@ -70,16 +70,17 @@ def settings_path() -> Path:
 def load_settings() -> dict[str, Any]:
     """Return the stored settings, or ``{}`` if there are none to read.
 
-    Never raises: a missing file, an unreadable one, invalid JSON, or a JSON
-    document that is not an object all come back as an empty dict.
+    Never raises: a missing file, an unreadable one, text that is not UTF-8,
+    invalid JSON, a JSON document that is not an object, or a config directory
+    that cannot be created all come back as an empty dict.
     """
-    path = settings_path()
-    if not path.exists():
-        return {}
     try:
+        path = settings_path()
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        _log.warning("Ignoring unreadable settings file %s", path, exc_info=True)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):  # ValueError: not UTF-8, or not JSON
+        _log.warning("Ignoring unreadable settings file", exc_info=True)
         return {}
     if not isinstance(data, dict):
         _log.warning("Ignoring settings file %s: expected a JSON object", path)
@@ -96,7 +97,11 @@ def save_settings(settings: dict[str, Any]) -> None:
     Args:
         settings: The complete settings mapping to store.
     """
-    path = settings_path()
+    try:
+        path = settings_path()
+    except OSError:
+        _log.warning("Could not create the settings directory", exc_info=True)
+        return
     tmp = path.with_suffix(".json.tmp")
     try:
         tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
