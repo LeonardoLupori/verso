@@ -63,14 +63,11 @@ class AlignView(BaseCanvasView):
         self._panel = panel
         self._interpolation_axis = 1
         # Dirty flag and the undo stack live in the base (BaseCanvasView) keyed
-        # by (section.id, "align").  A continuous run of
-        # pan events is coalesced into a single undo step via the idle timer.
+        # by (section.id, "align").  The move events of one drag, on the canvas
+        # or in the navigator, are one undo step: a run, from the first move to
+        # the release of the mouse.
         self._active = False
         self._pan_run_active = False
-        self._pan_coalesce_timer = QTimer(self)
-        self._pan_coalesce_timer.setSingleShot(True)
-        self._pan_coalesce_timer.setInterval(300)
-        self._pan_coalesce_timer.timeout.connect(self._end_pan_run)
         # In a drag the plane moves on every mouse-move event, which arrive faster
         # than a render takes, so it is rendered at most once per _DRAG_RENDER_MS,
         # always with the latest plane. The timer running means "not shown yet".
@@ -120,6 +117,7 @@ class AlignView(BaseCanvasView):
 
     def _wire_panel(self) -> None:
         self._panel.overlay_panned.connect(self._on_overlay_panned)
+        self._panel.canvas_drag_ended.connect(lambda _x, _y: self._end_pan_run())
         self._panel.overlay_rotated.connect(self._on_overlay_rotated)
         self._panel.overlay_scaled.connect(self._on_overlay_scaled)
         self._panel.overlay_updated.connect(self._on_overlay_updated)
@@ -233,10 +231,8 @@ class AlignView(BaseCanvasView):
     def _continue_drag_run(self) -> None:
         """Start, or keep alive, the canvas drag that makes one undo step.
 
-        The snapshot is taken once, when the run starts. This view is not told
-        when a canvas drag is released, so the idle timer ends its run once the
-        mouse rests (see :meth:`_end_pan_run`); a navigator drag ends with its
-        release, however long the mouse rests in between.
+        The snapshot is taken once, when the run starts; the release of the
+        mouse ends the run (see :meth:`_end_pan_run`).
         """
         if not self._pan_run_active:
             self._push_undo()
@@ -247,10 +243,6 @@ class AlignView(BaseCanvasView):
             # A drag re-renders the outline every move event; sample it cheaper
             # for the duration of the gesture (restored in _end_pan_run).
             self._panel.set_overlay_fast(True)
-        if self._navigator.is_dragging:
-            self._pan_coalesce_timer.stop()
-        else:
-            self._pan_coalesce_timer.start()
 
     def _sync_position_from_anchoring(self, anchoring: list[float]) -> None:
         section = self._panel.section
@@ -432,7 +424,6 @@ class AlignView(BaseCanvasView):
         """Close the current pan gesture so the next drag starts a fresh undo step."""
         was_active = self._pan_run_active
         self._pan_run_active = False
-        self._pan_coalesce_timer.stop()
         self._render_timer.stop()
         if was_active:
             # Restore full display resolution now that the gesture has settled,

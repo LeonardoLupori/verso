@@ -104,14 +104,23 @@ def test_a_stretch_scales_the_plane_about_its_centre(align, gesture):
     assert state.is_dirty("s0", "align")
 
 
-def test_a_whole_drag_is_one_undo_step(align):
+def test_a_whole_drag_is_one_undo_step_and_the_next_drag_is_another(align, qtbot):
     view, state, section = align
-    for _ in range(3):  # the move events of one drag
+    for step in range(3):  # the move events of one drag
         view._panel.overlay_panned.emit(5.0, 0.0)
-    assert section.alignment.current_anchoring != CORONAL_25UM
+        if step == 1:
+            qtbot.wait(350)  # the mouse rests with the button down: still the same drag
+    view._panel.canvas_drag_ended.emit(0.0, 0.0)  # the release
+    first_drag = list(section.alignment.current_anchoring)
+    assert first_drag != CORONAL_25UM
+    assert not view._panel._overlay_fast
+
+    view._panel.overlay_panned.emit(5.0, 0.0)
+    view._panel.canvas_drag_ended.emit(0.0, 0.0)
 
     view.undo()
-
+    assert section.alignment.current_anchoring == first_drag
+    view.undo()
     assert section.alignment.current_anchoring == CORONAL_25UM
     assert not state.is_dirty("s0", "align")
 
@@ -124,8 +133,8 @@ def test_a_navigator_drag_is_one_undo_step_and_a_click_is_its_own(align, qtbot):
     sagittal._on_canvas_pressed(50.0, 40.0)
     for x in (60.0, 70.0, 80.0):  # the move events of one drag
         sagittal._on_canvas_moved(x, 40.0)
-        if x == 70.0:  # the mouse rests, longer than the idle time of a canvas drag
-            qtbot.wait(view._pan_coalesce_timer.interval() + 50)
+        if x == 70.0:  # the mouse rests with the button down
+            qtbot.wait(350)
     sagittal._on_canvas_released()
     dragged = list(section.alignment.current_anchoring)
     assert dragged != CORONAL_25UM
@@ -260,7 +269,7 @@ def test_the_end_of_a_drag_reports_a_move_still_held_back(align):
     view._panel.overlay_scaled.emit(1.1, 1.0)
     view._panel.overlay_scaled.emit(1.1, 1.0)
 
-    view._end_pan_run()  # the idle timer ends the drag
+    view._panel.canvas_drag_ended.emit(0.0, 0.0)  # the release ends the drag
 
     assert emitted == [section.alignment.current_anchoring]
 
@@ -344,5 +353,5 @@ def test_leaving_the_view_ends_the_drag_and_shows_its_last_move(align, qtbot):
     assert not view._panel._overlay_fast
     renders: list[int] = []
     view._panel.overlay_updated.connect(lambda *_a: renders.append(1))
-    qtbot.wait(400)  # past the frame and the idle timer
+    qtbot.wait(100)  # past the frame
     assert renders == []

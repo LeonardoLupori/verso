@@ -112,6 +112,10 @@ class _OverlayViewBox(pg.ViewBox):
         else:
             super().mouseClickEvent(ev)
 
+    def _emit_drag_ended(self, ev) -> None:
+        pos = self.mapSceneToView(ev.scenePos())
+        self.canvas_drag_ended.emit(pos.x(), pos.y())
+
     def mouseDragEvent(self, ev, axis=None) -> None:
         if self._interaction_mode == "align" and ev.button() == Qt.MouseButton.LeftButton:
             # Spacebar turns the drag into a plain view pan ("padding"); without
@@ -123,6 +127,7 @@ class _OverlayViewBox(pg.ViewBox):
                     self.space_pan_changed.emit(True)
                 elif ev.isFinish():
                     self.space_pan_changed.emit(False)
+                    self._emit_drag_ended(ev)
                 super().mouseDragEvent(ev, axis)
                 return
             # Classify the gesture by the handle zone it started in, then defer
@@ -147,6 +152,8 @@ class _OverlayViewBox(pg.ViewBox):
             else:
                 # Default: drag anywhere else translates the atlas overlay.
                 self.overlay_panned.emit(p2.x() - p1.x(), p2.y() - p1.y())
+            if ev.isFinish():
+                self._emit_drag_ended(ev)
         elif (
             self._interaction_mode in ("warp", "prep", "annotate")
             and not SpaceState.held

@@ -73,3 +73,31 @@ def test_a_click_with_a_small_slip_is_a_click_and_a_longer_move_is_a_drag(qtbot)
         pytest.approx([45.0, 30.0], abs=tolerance),
         pytest.approx([45.0, 30.0], abs=tolerance),
     ]
+
+
+def test_an_align_drag_reports_its_release(qtbot):
+    """Align ends the undo step of a drag on ``canvas_drag_ended``."""
+    canvas = ImageCanvas()
+    qtbot.addWidget(canvas)
+    canvas.set_interaction_mode("align")
+    canvas.set_channel_planes([np.zeros((_H, _W), dtype=np.uint8)])
+    canvas.resize(400, 300)
+    canvas.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    canvas.show()
+    qtbot.wait(50)
+    viewport = canvas.view.viewport()
+    seen: list[str] = []
+    canvas._vb.overlay_panned.connect(lambda *_a: seen.append("panned"))
+    canvas.canvas_drag_ended.connect(lambda *_a: seen.append("ended"))
+    left = Qt.MouseButton.LeftButton
+
+    press = _screen_position(canvas, 15.0, 10.0)
+    end = _screen_position(canvas, 45.0, 30.0)
+    qtbot.mousePress(viewport, left, pos=press)
+    _move(qtbot, viewport, _screen_position(canvas, 30.0, 25.0))
+    _move(qtbot, viewport, end)
+    qtbot.mouseRelease(viewport, left, pos=end)
+
+    assert seen[-1] == "ended"
+    assert seen.count("ended") == 1
+    assert "panned" in seen
