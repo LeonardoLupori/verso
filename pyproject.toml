@@ -87,6 +87,3 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["verso", "fakes"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["T20"]  # prints in tests are fine
