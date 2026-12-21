@@ -140,6 +140,23 @@ def test_a_navigator_drag_is_one_undo_step_and_a_click_is_its_own(align, qtbot):
     assert not state.is_dirty("s0", "align")
 
 
+def test_a_navigator_drag_ends_when_the_navigator_is_hidden(align):
+    """A hidden widget gets no mouse release; the drag must not stay open."""
+    view, _state, _section = align
+    view._navigator.set_atlas(small_atlas())
+    view._navigator.set_anchoring(list(CORONAL_25UM))
+    view.show()
+    sagittal = view._navigator._sag
+    sagittal._on_canvas_pressed(50.0, 40.0)
+    sagittal._on_canvas_moved(60.0, 40.0)
+    assert view._navigator.is_dragging and view._pan_run_active
+
+    view.hide()
+
+    assert not view._navigator.is_dragging
+    assert not view._pan_run_active
+
+
 @pytest.mark.usefixtures("blank_images")
 def test_gestures_do_nothing_to_a_section_without_a_plane(qtbot):
     section = make_section("s0", work=(_W, _H))

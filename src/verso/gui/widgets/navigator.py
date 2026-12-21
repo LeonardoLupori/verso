@@ -547,6 +547,12 @@ class _SliceView(QWidget):
         self._drag_last_angle = None
         self.drag_ended.emit()
 
+    def hideEvent(self, event) -> None:
+        # A hidden widget is not sent the mouse release: end the drag here.
+        if self.is_dragging:
+            self._on_canvas_released()
+        super().hideEvent(event)
+
     @property
     def is_dragging(self) -> bool:
         """True between a mouse press on the slice and its release."""

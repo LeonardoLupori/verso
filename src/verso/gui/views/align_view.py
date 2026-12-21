@@ -233,10 +233,10 @@ class AlignView(BaseCanvasView):
     def _continue_drag_run(self) -> None:
         """Start, or keep alive, the canvas drag that makes one undo step.
 
-        The snapshot is taken once, when the run starts. A canvas drag has no
-        release signal, so the idle timer ends its run once the mouse rests
-        (see :meth:`_end_pan_run`); a navigator drag ends with its release,
-        however long the mouse rests in between.
+        The snapshot is taken once, when the run starts. This view is not told
+        when a canvas drag is released, so the idle timer ends its run once the
+        mouse rests (see :meth:`_end_pan_run`); a navigator drag ends with its
+        release, however long the mouse rests in between.
         """
         if not self._pan_run_active:
             self._push_undo()
