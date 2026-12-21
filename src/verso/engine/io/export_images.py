@@ -492,6 +492,6 @@ def export_images_with_overlay(
     except Cancelled:
         shutil.rmtree(out_dir, ignore_errors=True)  # a cancelled export keeps nothing
         raise
-    write_export_info(out_dir, plan)
+    write_export_info(out_dir, plan, errors)
     files = [path for paths in written for path in paths]
     return ExportRun(plan, out_dir, files, errors)

@@ -404,8 +404,15 @@ def make_export_dir(base_dir: str | Path, kind: str) -> Path:
         return out
 
 
-def write_export_info(out_dir: Path, plan: ExportPlan) -> Path:
-    """Write ``export_info.json``: the rules used and what happened to each section."""
+def write_export_info(out_dir: Path, plan: ExportPlan, errors: list[str] | None = None) -> Path:
+    """Write ``export_info.json``: the rules used and what happened to each section.
+
+    Args:
+        out_dir: The export's output folder.
+        plan: The plan the export ran.
+        errors: One line per section that failed during the run (as in
+            ``ExportRun.errors``), written under ``"failed"``.
+    """
     from verso import __version__
 
     info: dict = {
@@ -413,6 +420,7 @@ def write_export_info(out_dir: Path, plan: ExportPlan) -> Path:
         "created": datetime.now().isoformat(timespec="seconds"),
         "steps_used": sorted(plan.uses),
         "exported": [section.image_key for section in plan.sections],
+        "failed": list(errors or []),
     }
     for rule in RULES:
         info[rule.setting] = {

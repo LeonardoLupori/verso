@@ -19,7 +19,7 @@ my_experiment/
         quantification_<YYYYMMDD-HHMMSS>/   # one folder per Export ▸ Quantify run
             intensity.csv / area.csv / dots.csv / dots_regions.csv   # pooled tables
             <image-slug>/  # only when "Separate output per slice" is on: same files per section
-            export_info.json   # rules used, sections exported / skipped / with a fallback
+            export_info.json   # rules used, sections exported / skipped / with a fallback / failed
         images_with_overlay_<YYYYMMDD-HHMMSS>/   # PNGs + export_info.json
         aligned_stack_<YYYYMMDD-HHMMSS>/         # aligned_stack.ome.tif + export_info.json
 ```
@@ -27,8 +27,13 @@ my_experiment/
 Every export folder (quantification, images with overlay, aligned stack) is
 created by `make_export_dir` and gets an `export_info.json` written by
 `write_export_info` (`engine/export_rules.py`): the VERSO version, the steps the
-export used, the sections exported, and for each rule its setting and the
-sections it applied to. QuickNII/VisuAlign exports are single files and have none.
+export used, the sections exported, the sections that failed during the run
+(`"failed"`, one line each, as in `ExportRun.errors`), and for each rule its setting
+and the sections it applied to. QuickNII/VisuAlign exports are single files and have
+none. The aligned stack writes its pages one at a time and keeps one page per
+planned section (per slice index when merging): a page whose sections all failed
+is left blank in the background colour, so page N is still entry N of `"exported"`
+(without merge).
 
 **Subfolders are created lazily.** Project creation makes only the folder and the
 JSON; each subfolder appears when something first writes into it — `thumbnails/`

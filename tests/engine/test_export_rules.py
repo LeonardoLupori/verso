@@ -259,6 +259,7 @@ def test_export_info_records_rules_and_what_happened(tmp_path):
     info = json.loads(write_export_info(out_dir, plan).read_text())
 
     assert info["exported"] == ["a.tif"]
+    assert info["failed"] == []
     assert info["steps_used"] == ["alignment", "control_points"]
     assert info["no_alignment"] == {"rule": "skip", "sections": ["guess.tif"]}
     assert info["no_control_points"] == {"rule": "stop", "sections": []}

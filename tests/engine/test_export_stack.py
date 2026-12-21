@@ -4,7 +4,8 @@ The export inverts the registration to resample each section onto a clean,
 axis-aligned atlas plane. These tests cover the geometric inverse
 (``build_canonical_remap``), the section resampler (``export_section_aligned``,
 including the flip and slice-mask handling), and the merge/background
-post-processing (``finalize_aligned_pages``), plus the OME-TIFF writer.
+post-processing (``finalize_aligned_pages``), plus the driver that streams the
+pages into one OME-TIFF (``export_aligned_stack``).
 
 The real :class:`AtlasVolume` needs a brainglobe download, so we build a bare
 instance with ``object.__new__`` and a tiny fake annotation — the canonical-plane
@@ -30,7 +31,6 @@ from verso.engine.io.export_stack import (
     export_aligned_stack,
     export_section_aligned,
     finalize_aligned_pages,
-    write_aligned_stack,
 )
 from verso.engine.model.alignment import Alignment, ControlPoint
 from verso.engine.model.project import Section
@@ -317,43 +317,22 @@ def test_finalize_merge_unions_masks_then_whitens_gaps():
     assert (page[:, 5:, 0] == 80).all()
 
 
-# --- write_aligned_stack -----------------------------------------------------
-
-
-def test_write_aligned_stack_shape_and_metadata(tmp_path):
-    # Page k holds k in its first channel and 10 + k in its second.
-    pages = [
-        np.dstack([np.full((6, 10), k), np.full((6, 10), 10 + k)]).astype(np.uint8)
-        for k in range(3)
-    ]
-    out = tmp_path / "stack.ome.tif"
-    write_aligned_stack(pages, ["dapi", "gfp"], out)
-
-    with tifffile.TiffFile(str(out)) as tif:
-        assert tif.series[0].axes == "ZCYX"
-        data = tif.asarray()
-        ome = tif.ome_metadata
-    assert data.shape == (3, 2, 6, 10)
-    assert data[:, :, 0, 0].tolist() == [[0, 10], [1, 11], [2, 12]]
-    assert 0 < ome.index('Name="dapi"') < ome.index('Name="gfp"')
-
-
-def test_write_aligned_stack_rejects_empty(tmp_path):
-    with pytest.raises(ValueError, match="nothing to write"):
-        write_aligned_stack([], ["c0"], tmp_path / "stack.ome.tif")
-    assert list(tmp_path.iterdir()) == []
-
-
 # --- export_aligned_stack (driver) -------------------------------------------
 
 
-def _stack_project(rules: ExportRules) -> SimpleNamespace:
+def _stack_project(rules: ExportRules, channel_names: tuple[str, ...] = ("c0",)) -> SimpleNamespace:
     return SimpleNamespace(
         working_scale=0.2,
         interpolation_axis_index=1,
-        channels=[SimpleNamespace(name="c0")],
+        channels=[SimpleNamespace(name=name) for name in channel_names],
         export_rules=rules,
     )
+
+
+def _named_section(atlas: AtlasVolume, sid: str, slice_index: int) -> Section:
+    section = _canonical_section(atlas, slice_index=slice_index)
+    section.id, section.original_path = sid, f"{sid}.tif"
+    return section
 
 
 def test_export_aligned_stack_follows_the_rules_and_writes(monkeypatch, tmp_path):
@@ -440,9 +419,110 @@ def test_export_aligned_stack_reports_unreadable_sections(monkeypatch, tmp_path)
         [_canonical_section(atlas)], _stack_project(_NO_WARP), atlas, ExportStackOptions(), tmp_path
     )
 
+    # Every section failed: no folder, no stack.
     assert run.errors == ["img.tif: no readable working image"]
     assert run.out_dir is None and run.written == []
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_stack_has_one_page_per_section_and_the_channel_names(monkeypatch, tmp_path):
+    atlas = _fake_atlas()
+    # Section k holds k in its first channel and 10 + k in its second.
+    images = {
+        f"s{k}": np.dstack([np.full((12, 20), k), np.full((12, 20), 10 + k)]).astype(np.uint8)
+        for k in range(1, 4)
+    }
+    monkeypatch.setattr(
+        export_stack, "ensure_working_copy", lambda section, *_a: images[section.id].copy()
+    )
+    sections = [_named_section(atlas, f"s{k}", k) for k in range(1, 4)]
+
+    run = export_aligned_stack(
+        sections,
+        _stack_project(_NO_WARP, ("dapi", "gfp")),
+        atlas,
+        ExportStackOptions(scale=1.0),
+        tmp_path,
+    )
+
+    with tifffile.TiffFile(str(run.written[0])) as tif:
+        assert tif.series[0].axes == "ZCYX"
+        data = tif.asarray()
+        ome = tif.ome_metadata
+    assert data.shape == (3, 2, _DV, _LR)
+    assert data[:, :, 0, 0].tolist() == [[1, 11], [2, 12], [3, 13]]
+    assert 0 < ome.index('Name="dapi"') < ome.index('Name="gfp"')
+
+
+def test_a_failed_section_leaves_a_blank_page_and_is_listed(monkeypatch, tmp_path):
+    atlas = _fake_atlas()
+    images = {
+        "good": np.full((12, 20, 2), 100, dtype=np.uint8),
+        "one_channel": np.full((12, 20, 1), 100, dtype=np.uint8),
+    }  # "unreadable" has no working image
+    monkeypatch.setattr(
+        export_stack, "ensure_working_copy", lambda section, *_a: images.get(section.id)
+    )
+    sections = [
+        _named_section(atlas, "unreadable", 1),
+        _named_section(atlas, "good", 2),
+        _named_section(atlas, "one_channel", 3),
+    ]
+
+    run = export_aligned_stack(
+        sections,
+        _stack_project(_NO_WARP, ("dapi", "gfp")),
+        atlas,
+        ExportStackOptions(scale=1.0),
+        tmp_path,
+    )
+
+    # The page count stays the planned one, so page N is still section N.
+    data = tifffile.imread(str(run.written[0]))
+    assert data.shape == (3, 2, _DV, _LR)
+    assert (data[0] == 0).all() and (data[1] == 100).all() and (data[2] == 0).all()
+    assert run.errors == [
+        "unreadable.tif: no readable working image",
+        "one_channel.tif: 1 channel(s), but the stack has 2",
+    ]
+    info = json.loads((run.out_dir / "export_info.json").read_text())
+    assert info["exported"] == ["unreadable.tif", "good.tif", "one_channel.tif"]
+    assert info["failed"] == run.errors
+
+
+def test_a_merged_page_keeps_the_sections_that_did_not_fail(monkeypatch, tmp_path):
+    atlas = _fake_atlas()
+    images = {
+        "a": np.full((12, 20, 1), 50, dtype=np.uint8),
+        "b": np.full((12, 20, 1), 80, dtype=np.uint8),
+    }  # "c" has no working image
+    monkeypatch.setattr(
+        export_stack, "ensure_working_copy", lambda section, *_a: images.get(section.id)
+    )
+    sections = [
+        _named_section(atlas, "a", 1),
+        _named_section(atlas, "b", 2),
+        _named_section(atlas, "c", 1),
+    ]
+    progress: list[tuple[int, int, str]] = []
+
+    run = export_aligned_stack(
+        sections,
+        _stack_project(_NO_WARP, channel_names=()),  # no channel list: named from the pages
+        atlas,
+        ExportStackOptions(scale=1.0, merge_by_slice_index=True),
+        tmp_path,
+        on_progress=lambda *args: progress.append(args),
+    )
+
+    with tifffile.TiffFile(str(run.written[0])) as tif:
+        data = tif.series[0].asarray()
+        assert 'Name="Ch 0"' in tif.ome_metadata
+    assert data.shape == (2, _DV, _LR)  # slice index 1 (a with c), then slice index 2 (b)
+    assert (data[0] == 50).all() and (data[1] == 80).all()
+    assert run.errors == ["c.tif: no readable working image"]
+    # Progress counts sections over the whole run, in page order.
+    assert progress == [(0, 3, "a.tif"), (1, 3, "c.tif"), (2, 3, "b.tif")]
 
 
 def test_a_cancelled_stack_export_writes_nothing(monkeypatch, tmp_path):
@@ -459,8 +539,8 @@ def test_a_cancelled_stack_export_writes_nothing(monkeypatch, tmp_path):
             ExportStackOptions(),
             tmp_path,
             on_progress=lambda _done, _total, name: seen.append(name),
-            should_cancel=lambda: len(seen) == 1,  # after the first section
+            should_cancel=lambda: len(seen) == 1,  # after the first page is written
         )
 
     assert seen == ["img.tif"]
-    assert list(tmp_path.iterdir()) == []
+    assert list(tmp_path.iterdir()) == []  # the output folder was removed
