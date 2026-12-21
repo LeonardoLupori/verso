@@ -439,7 +439,7 @@ def test_save_and_load_ome_tiff_preserves_channels(tmp_path: Path):
 
 
 def test_working_copy_is_generated_from_the_original(tmp_path: Path):
-    """Stretched per channel, scaled, cached as an OME-TIFF, and the path recorded."""
+    """Stretched per channel, scaled, cached as an OME-TIFF; the section is not changed."""
     data = np.zeros((2, 20, 40), dtype=np.uint16)
     data[0, :, 20:] = 3000  # channel 0: dark left half, bright right half
     data[1] = 500  # channel 1: constant
@@ -460,8 +460,27 @@ def test_working_copy_is_generated_from_the_original(tmp_path: Path):
     assert (full[:, :, 1] == 0).all()
     canonical = thumbs / "brain-thumb.ome.tif"
     assert section.thumbnail_path == str(canonical)
+    assert [p.name for p in thumbs.iterdir()] == ["brain-thumb.ome.tif"]  # no temporary file
     assert probe_channels(canonical) == ["Ch 0", "Ch 1"]
     assert image_dimensions(canonical) == (40, 20)
+
+
+def test_a_failed_working_copy_write_leaves_no_file_behind(tmp_path: Path, monkeypatch):
+    """The copy goes to a temporary file that replaces the target only when whole (#132)."""
+    original = _two_channel_tiff(tmp_path / "raw" / "brain.tif")
+    thumbs = tmp_path / "thumbnails"
+    section = make_section(
+        original_path=str(original), thumbnail_path=str(thumbs / "brain-thumb.ome.tif")
+    )
+
+    def half_write(path, *args, **kwargs):
+        Path(path).write_bytes(b"II*\x00 half a file")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tifffile, "imwrite", half_write)
+
+    assert ensure_working_copy(section, 1.0) is not None  # used, just not cached
+    assert list(thumbs.iterdir()) == []
 
 
 def test_working_copy_is_scaled_by_the_working_scale(tmp_path: Path):
@@ -478,7 +497,7 @@ def test_working_copy_is_scaled_by_the_working_scale(tmp_path: Path):
 
 
 def test_working_copy_reuses_the_cached_file(tmp_path: Path):
-    """The canonical file wins: the original is not read (here it does not exist)."""
+    """The cached file wins: the original is not read (here it does not exist)."""
     thumbs = tmp_path / "thumbnails"
     thumbs.mkdir()
     cached = np.empty((16, 24, 2), dtype=np.uint8)
@@ -486,14 +505,13 @@ def test_working_copy_reuses_the_cached_file(tmp_path: Path):
     _save_ome_tiff(cached, thumbs / "brain-thumb.ome.tif", channel_names=["a", "b"])
     section = make_section(
         original_path=str(tmp_path / "gone" / "brain.tif"),
-        thumbnail_path=str(thumbs / "stale-name.ome.tif"),
+        thumbnail_path=str(thumbs / "brain-thumb.ome.tif"),
     )
 
     out = ensure_working_copy(section, 0.5)
 
     assert out.shape == (16, 24, 2)  # not rescaled
     assert (out == (11, 22)).all()
-    assert section.thumbnail_path == str(thumbs / "brain-thumb.ome.tif")
 
 
 @pytest.mark.parametrize(
@@ -532,8 +550,8 @@ def test_working_copy_without_a_thumbnail_path_goes_next_to_the_original(tmp_pat
     section = make_section(original_path=str(original), thumbnail_path="", scene_index=0)
 
     assert ensure_working_copy(section, 1.0) is not None
-    assert section.thumbnail_path == str(tmp_path / "raw" / "thumbnails" / "brain-thumb.ome.tif")
-    assert Path(section.thumbnail_path).exists()
+    assert (tmp_path / "raw" / "thumbnails" / "brain-thumb.ome.tif").exists()
+    assert section.thumbnail_path == ""  # the section is not changed (#132)
 
 
 def test_working_copy_of_a_missing_original_is_none(tmp_path: Path):

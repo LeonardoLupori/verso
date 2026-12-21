@@ -365,7 +365,8 @@ def copy_project_files(
         for dirname in _COPIED_DIRNAMES
         if (source_folder / dirname).is_dir()
         for path in sorted((source_folder / dirname).rglob("*"))
-        if path.is_file()
+        # A .tmp file is a working copy still being written (_save_ome_tiff).
+        if path.is_file() and path.suffix != ".tmp"
     ]
     created_folder = not folder.exists()
     folder.mkdir(parents=True, exist_ok=True)

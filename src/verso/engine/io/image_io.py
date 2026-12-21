@@ -24,7 +24,9 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import os
 import re
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -398,19 +400,16 @@ def resize_by_scale(image: np.ndarray, scale: float) -> tuple[np.ndarray, float]
 
 
 def _canonical_thumbnail(section) -> Path:
-    """Return the canonical OME-TIFF thumbnail path for *section*.
+    """Return the OME-TIFF working-copy path for *section*.
 
-    Uses the parent directory of the existing ``thumbnail_path`` when it has a
-    real parent (i.e. is not a bare filename resolving to CWD). Falls back to
+    That is ``section.thumbnail_path``, which every project sets. Without one,
     a ``thumbnails/`` subfolder next to the original image: a project that
     ``load_quicknii`` / ``load_visualign`` / ``load_deepslice`` returns has no
     thumbnail paths, and a script may export it without saving it first.
     """
-    existing = Path(section.thumbnail_path) if section.thumbnail_path else None
-    if existing and existing.parent != Path("."):
-        thumb_dir = existing.parent
-    else:
-        thumb_dir = Path(section.original_path).parent / THUMBNAILS_DIRNAME
+    if section.thumbnail_path:
+        return Path(section.thumbnail_path)
+    thumb_dir = Path(section.original_path).parent / THUMBNAILS_DIRNAME
     return thumb_dir / thumbnail_filename(section.original_path, section.scene_index)
 
 
@@ -439,12 +438,11 @@ def ensure_working_copy(
 ) -> np.ndarray | None:
     """Return the working-resolution multichannel array for a section.
 
-    1. The canonical OME-TIFF ``{thumbnails_dir}/{stem}-thumb.ome.tif`` is used
-       if it exists and reads.
+    1. The OME-TIFF ``{thumbnails_dir}/{stem}-thumb.ome.tif`` is used if it
+       exists and reads.
     2. Otherwise the original image is loaded, downscaled and saved there.
 
-    ``section.thumbnail_path`` is updated to the canonical path after any
-    successful load.
+    The section is not changed, so this can run on any thread.
 
     Args:
         section: A :class:`~verso.engine.model.project.Section` instance.
@@ -458,12 +456,9 @@ def ensure_working_copy(
     Returns:
         uint8 ``(H, W, C)`` array, or ``None`` if no source image is available.
     """
-    canonical = _canonical_thumbnail(section)
-
-    # 1. Canonical OME-TIFF already on disk.
+    # 1. Working copy already on disk.
     img = read_working_copy(section)
     if img is not None:
-        section.thumbnail_path = str(canonical)
         return img
 
     # 2. No cached thumbnail — generate from original image.
@@ -508,11 +503,12 @@ def ensure_working_copy(
     if len(channel_names) != img.shape[2]:
         channel_names = _default_channel_names(img.shape[2])
 
+    canonical = _canonical_thumbnail(section)
     try:
-        canonical.parent.mkdir(parents=True, exist_ok=True)
         _save_ome_tiff(img, canonical, channel_names=channel_names)
-        section.thumbnail_path = str(canonical)
     except OSError:
+        # Also on Windows when another reader holds the file open: the copy is
+        # used now and made again next time.
         _log.warning("Could not cache working copy to %s", canonical, exc_info=True)
 
     return img
@@ -535,7 +531,10 @@ def _default_channel_names(n: int) -> list[str]:
 def _save_ome_tiff(image: np.ndarray, path: Path, channel_names: list[str]) -> None:
     """Write an ``(H, W, C)`` uint8 array as a multichannel OME-TIFF.
 
-    Channel names are stored in the OME XML metadata.
+    Channel names are stored in the OME XML metadata. The file is written to a
+    temporary file next to ``path`` that then replaces it, so a reader on
+    another thread sees either no file or a whole one. The temporary name is
+    unique, because two threads can make the same working copy at once.
     """
     import tifffile
 
@@ -544,12 +543,19 @@ def _save_ome_tiff(image: np.ndarray, path: Path, channel_names: list[str]) -> N
     else:
         data = np.transpose(image, (2, 0, 1))  # (H, W, C) → (C, H, W)
 
-    tifffile.imwrite(
-        str(path),
-        data,
-        photometric="minisblack",
-        metadata={"axes": "CYX", "Channel": {"Name": list(channel_names)}},
-    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tifffile.imwrite(
+            str(tmp),
+            data,
+            photometric="minisblack",
+            ome=True,  # tifffile writes OME by itself only for a name ending in .ome.tif
+            metadata={"axes": "CYX", "Channel": {"Name": list(channel_names)}},
+        )
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def probe_channels(path: str | Path, scene_index: int = 0) -> list[str]:

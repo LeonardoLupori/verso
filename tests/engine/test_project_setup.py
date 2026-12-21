@@ -361,6 +361,8 @@ def _files(folder: Path) -> list[str]:
 
 def test_copy_project_files_copies_what_the_project_owns_but_not_its_exports(tmp_path: Path):
     source = _source_project(tmp_path)
+    # A working copy still being written (#132) is not copied.
+    (source / "thumbnails" / "s2-thumb.ome.tif.0123abcd.tmp").write_text("half")
     progress: list[tuple[int, int, str]] = []
 
     folder, project_file = copy_project_files(
@@ -377,7 +379,7 @@ def test_copy_project_files_copies_what_the_project_owns_but_not_its_exports(tmp
     ]
     assert (folder / "masks" / "s1-slice-mask.png").read_text() == "masks/s1-slice-mask.png"
     assert [(done, total) for done, total, _name in progress] == [(0, 3), (1, 3), (2, 3)]
-    assert len(_files(source)) == 5  # the source is left as it was
+    assert len(_files(source)) == 6  # the source is left as it was
 
 
 def test_copy_project_files_refuses_a_non_empty_folder(tmp_path: Path):
