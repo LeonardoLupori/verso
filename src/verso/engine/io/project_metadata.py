@@ -135,7 +135,7 @@ def import_project_styling(target: Project, source: Project) -> None:
     """Copy color and styling settings from *source* into *target* in place.
 
     Imports:
-      - Per-channel ``color``, ``scale``, ``visible``, matched by position
+      - Per-channel ``color``, ``scale``, ``gamma``, ``visible``, matched by position
         (index). Channel ``name`` is preserved on the target. Channels past
         the end of either list are left untouched.
       - Control-point style: ``cp_size``, ``cp_shape``, ``cp_color``.
@@ -150,6 +150,7 @@ def import_project_styling(target: Project, source: Project) -> None:
         tgt = target.channels[i]
         tgt.color = src.color
         tgt.scale = src.scale
+        tgt.gamma = src.gamma
         tgt.visible = src.visible
 
     target.cp_size = source.cp_size

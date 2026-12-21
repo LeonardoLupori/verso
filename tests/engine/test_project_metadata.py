@@ -121,12 +121,10 @@ def test_import_project_styling_copies_channel_display_and_control_point_style()
 
     import_project_styling(target, source)
 
-    # (gamma is not asserted: the function's docstring does not list it, and it
-    # is not copied today.)
-    assert [(c.name, c.color, c.scale, c.visible) for c in target.channels] == [
-        ("DAPI", (10, 20, 30), 0.4, False),
-        ("GFP", (40, 50, 60), 0.7, True),
-        ("RFP", (7, 8, 9), 0.9, True),
+    assert [(c.name, c.color, c.scale, c.gamma, c.visible) for c in target.channels] == [
+        ("DAPI", (10, 20, 30), 0.4, 2.5, False),
+        ("GFP", (40, 50, 60), 0.7, 1.0, True),
+        ("RFP", (7, 8, 9), 0.9, 1.0, True),
     ]
     assert (target.cp_size, target.cp_shape, target.cp_color) == (17, "Cross", "#123456")
     assert (target.name, target.working_scale) == ("target", 0.2)  # nothing else is copied
