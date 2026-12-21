@@ -260,10 +260,9 @@ Reported by reviewers; all re-checked by hand on 30 Nov 2026 and confirmed (✓)
   (branch `engine-create-project`):** both call `engine/project_setup.py`
   (`create_project`, `create_project_from_quint`).
 - ~~Channel seeding appears three times~~ (**solved:** `project_setup.seed_channels`).
-  There are still three progress-dialog setups: `JobProgressDialog` (every
-  background job, and the QuickNII PNG copies), the export controller's
-  cancellable `_make_progress`, and `ThumbnailProgress`, which since #66 only
-  Add images uses (New Project and Import run in a `BackgroundJob`).
+  ~~There are still three progress-dialog setups.~~ **Solved (#169):** every
+  long operation, the exports and Add images included, runs in a
+  `BackgroundJob` behind `JobProgressDialog`.
 
 ## 4. Hardcoded values
 

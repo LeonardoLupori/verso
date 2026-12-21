@@ -116,7 +116,7 @@ def test_a_whole_drag_is_one_undo_step(align):
     assert not state.is_dirty("s0", "align")
 
 
-def test_a_navigator_drag_is_one_undo_step_and_a_click_is_its_own(align):
+def test_a_navigator_drag_is_one_undo_step_and_a_click_is_its_own(align, qtbot):
     view, state, section = align
     view._navigator.set_atlas(small_atlas())
     view._navigator.set_anchoring(list(CORONAL_25UM))
@@ -124,6 +124,8 @@ def test_a_navigator_drag_is_one_undo_step_and_a_click_is_its_own(align):
     sagittal._on_canvas_pressed(50.0, 40.0)
     for x in (60.0, 70.0, 80.0):  # the move events of one drag
         sagittal._on_canvas_moved(x, 40.0)
+        if x == 70.0:  # the mouse rests, longer than the idle time of a canvas drag
+            qtbot.wait(view._pan_coalesce_timer.interval() + 50)
     sagittal._on_canvas_released()
     dragged = list(section.alignment.current_anchoring)
     assert dragged != CORONAL_25UM

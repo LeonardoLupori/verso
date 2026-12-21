@@ -44,8 +44,8 @@ both the New Project and Import QUINT dialogs call `engine/project_setup.py`
 (`create_project` / `create_project_from_quint`), which runs
 `generate_working_copies`, and the
 `fill_section_dimensions` pass that follows regenerates any thumbnail still
-missing because it needs `resolution_thumbnail_wh` (so Add images' Skip only
-forgoes the progress dialog, not the work). Missing thumbnails
+missing because it needs `resolution_thumbnail_wh`. Add images runs the same
+generation as a background job, and its Cancel adds no image. Missing thumbnails
 are never fatal regardless — every consumer goes through `ensure_working_copy`,
 which regenerates from the original on demand.
 
