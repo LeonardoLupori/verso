@@ -418,7 +418,9 @@ order) breaking ties for duplicates.
   runs and the **token position with the widest range / most distinct values /
   most monotonic order** is chosen, falling back to `1..N` by natural-sorted
   name when no fully-covered numeric field exists. The New Project dialog shows
-  the guesses in an editable `File | Slice index` preview table.
+  the guesses in an editable `File | Slice index` preview table. Adding or
+  removing images there guesses again from all the names, but an index the
+  user typed is kept; only *Auto-number from names* replaces it.
 - Editable after import via the overview `#` column (double-click; rows re-sort
   on commit). Drag-to-reorder is intentionally not implemented.
 
