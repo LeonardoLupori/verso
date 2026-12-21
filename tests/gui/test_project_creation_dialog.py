@@ -13,7 +13,7 @@ from fakes import make_project
 from verso.engine.io.project_metadata import AtlasUnavailableError
 from verso.engine.model.project import AtlasRef
 from verso.gui.dialogs import new_project
-from verso.gui.dialogs.new_project import NewProjectDialog
+from verso.gui.dialogs.new_project import _IDX_COL, NewProjectDialog
 
 
 def _dialog(qtbot, tmp_path: Path) -> NewProjectDialog:
@@ -125,3 +125,15 @@ def test_failed_creation_explains_why_and_keeps_the_dialog_open(qtbot, tmp_path,
     assert QApplication.activeModalWidget() is None  # the job dialog is gone
     assert seen == []
     assert dlg.result_project() is None
+
+
+def test_a_slice_index_that_int_cannot_parse_is_rejected(qtbot, tmp_path):
+    """A superscript two is a digit for ``str.isdigit`` but not for ``int``."""
+    dlg = _dialog(qtbot, tmp_path)
+    item = dlg._file_table.item(0, _IDX_COL)
+    before = item.text()
+
+    item.setText("1²")
+
+    assert item.text() == before
+    assert dlg._current_entries()[0][3] == int(before)

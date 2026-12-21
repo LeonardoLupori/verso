@@ -742,7 +742,7 @@ class OverviewView(QWidget):
             return
 
         text = item.text().strip()
-        if not text.isdigit():
+        if not text.isdecimal():
             # Reject non-integer input — restore the previous value.
             self._suppress_edits = True
             item.setText(str(section.slice_index))

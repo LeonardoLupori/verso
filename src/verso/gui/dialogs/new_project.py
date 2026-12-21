@@ -537,7 +537,7 @@ class NewProjectDialog(ProjectCreationDialog):
             return
         text = item.text().strip()
         self._file_table.blockSignals(True)
-        if text.isdigit():
+        if text.isdecimal():
             item.setData(Qt.ItemDataRole.UserRole, int(text))
             item.setText(text)
         else:
