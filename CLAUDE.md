@@ -58,7 +58,7 @@ Long GUI operations (DeepSlice, batch masks, automatic control points, quantific
 - **pyqtgraph** — image canvas (QGraphicsView, painted by Qt on the CPU; no OpenGL viewport)
 - **numpy** — array computation
 - **scipy** — Delaunay triangulation (`scipy.spatial.Delaunay`)
-- **opencv-python (cv2)** — image warping (`cv2.remap`)
+- **opencv-python-headless (cv2)** — image warping (`cv2.remap`)
 - **tifffile** — TIFF/OME-TIFF I/O
 - **scikit-image** — general image operations
 - **brainglobe-atlasapi** — atlas volumes and metadata
