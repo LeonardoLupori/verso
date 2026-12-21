@@ -22,15 +22,14 @@ from pathlib import Path
 
 from verso.engine.drafts import slice_mask_path_for
 from verso.engine.io.annotation_io import delete_annotation_entries
-from verso.engine.io.image_io import enumerate_scenes
+from verso.engine.io.image_io import enumerate_scenes, natural_key
 from verso.engine.model.alignment import Alignment, AlignmentStatus, WarpState
 from verso.engine.model.project import Section, image_file_stem, thumbnail_filename
 
 
 def natural_name_key(path: str) -> list[object]:
     """Order filenames with embedded numbers numerically (``s2`` before ``s10``)."""
-    stem = Path(path).stem
-    return [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", stem)]
+    return natural_key(Path(path).stem)
 
 
 def _norm(path: str | Path) -> str:

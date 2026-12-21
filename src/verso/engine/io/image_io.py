@@ -64,9 +64,10 @@ SUPPORTED_IMAGE_EXTENSIONS = (
 _MAX_PLAUSIBLE_CHANNELS = 8
 
 
-def _natural_key(stem: str) -> list[object]:
+def natural_key(stem: str) -> list[object]:
     """Sort key that orders embedded numbers numerically (``s2`` before ``s10``)."""
-    return [int(chunk) if chunk.isdigit() else chunk for chunk in re.split(r"(\d+)", stem)]
+    # isdecimal, not isdigit: a superscript two is a digit that int() refuses.
+    return [int(chunk) if chunk.isdecimal() else chunk for chunk in re.split(r"(\d+)", stem)]
 
 
 def guess_slice_indices(paths: Sequence[str | Path]) -> list[int]:
@@ -96,7 +97,7 @@ def guess_slice_indices(paths: Sequence[str | Path]) -> list[int]:
     per_file = [[int(tok) for tok in re.findall(r"\d+", stem)] for stem in stems]
     max_tokens = max((len(nums) for nums in per_file), default=0)
 
-    name_order = sorted(range(n), key=lambda i: _natural_key(stems[i]))
+    name_order = sorted(range(n), key=lambda i: natural_key(stems[i]))
 
     best: tuple[int, int, float, int] | None = None
     for j in range(max_tokens):

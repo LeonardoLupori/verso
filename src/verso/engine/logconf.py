@@ -60,7 +60,7 @@ def _resolve_level(level: int | str | None) -> int:
         return level
     name = level.strip().upper()
     # Numeric strings round-trip the env var for levels with no registered name.
-    if name.isdigit():
+    if name.isdecimal():
         return int(name)
     return logging.getLevelNamesMapping().get(name, logging.INFO)
 

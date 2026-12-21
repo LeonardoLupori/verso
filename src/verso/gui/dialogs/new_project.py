@@ -541,8 +541,7 @@ class NewProjectDialog(ProjectCreationDialog):
             item.setData(Qt.ItemDataRole.UserRole, int(text))
             item.setText(text)
         else:
-            prev = item.data(Qt.ItemDataRole.UserRole)
-            item.setText(str(prev if prev is not None else 1))
+            item.setText(str(item.data(Qt.ItemDataRole.UserRole)))
         self._file_table.blockSignals(False)
 
     def _update_count(self) -> None:

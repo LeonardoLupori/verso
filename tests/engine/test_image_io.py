@@ -95,6 +95,11 @@ def test_guess_slice_indices_picks_most_discriminating_field():
     assert guess_slice_indices(paths) == [12, 45, 7]
 
 
+def test_guess_slice_indices_accepts_a_superscript_digit_in_a_name():
+    """``²`` is a digit for ``str.isdigit`` but not for ``int``; it stays text."""
+    assert guess_slice_indices(["a/s1².tif", "a/s2.tif"]) == [1, 2]
+
+
 def test_guess_slice_indices_preserves_gaps_and_duplicates():
     paths = [
         "img_001.tif",
