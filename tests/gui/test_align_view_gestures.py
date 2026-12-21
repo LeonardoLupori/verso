@@ -50,8 +50,9 @@ def test_a_pan_shifts_the_plane_by_the_dragged_fraction_of_the_image(align):
     assert section.alignment.current_anchoring == pytest.approx(
         [-45.6, 264.0, -32.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
     )
-    assert emitted == [section.alignment.current_anchoring]
     assert state.is_dirty("s0", "align")
+    view._end_pan_run()  # the drag ends: the move is reported
+    assert emitted == [section.alignment.current_anchoring]
     assert section.alignment.stored_anchoring == CORONAL_25UM  # a draft until saved
 
 
@@ -209,3 +210,120 @@ def test_undoing_the_later_edit_leaves_the_proposal_hand_edited(qtbot):
     assert section.alignment.current_anchoring == first
     assert section.alignment.source == "manual"
     assert state.is_dirty("s0", "align")
+
+
+# ---------------------------------------------------------------------------
+# A drag renders at most once per frame, and always ends on its last plane
+# ---------------------------------------------------------------------------
+
+
+def test_a_drag_keeps_every_move_and_renders_the_latest_plane_once_per_frame(align, qtbot):
+    view, _state, section = align
+    view._panel.set_interpolation_axis(1)
+    view._panel.set_atlas(small_atlas())  # the navigator and Save need one
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+
+    for _ in range(5):  # move events arriving faster than a frame
+        view._panel.overlay_panned.emit(1.0, 0.0)
+
+    assert section.alignment.current_anchoring[0] == pytest.approx(-4.56 * 5)  # every move kept
+    assert emitted == []  # none rendered yet
+    qtbot.waitUntil(lambda: bool(emitted), timeout=1000)
+    assert emitted == [section.alignment.current_anchoring]
+    assert view._navigator._anchoring == section.alignment.current_anchoring
+
+
+def test_the_end_of_a_drag_reports_a_move_still_held_back(align):
+    view, _state, section = align
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+    view._panel.overlay_scaled.emit(1.1, 1.0)
+    view._panel.overlay_scaled.emit(1.1, 1.0)
+
+    view._end_pan_run()  # the idle timer ends the drag
+
+    assert emitted == [section.alignment.current_anchoring]
+
+
+def test_undo_with_a_move_held_back_returns_to_the_plane_before_the_drag(align, qtbot):
+    view, state, section = align
+    view._panel.set_interpolation_axis(1)
+    view._panel.set_atlas(small_atlas())  # the navigator and Save need one
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+    for _ in range(3):
+        view._panel.overlay_panned.emit(5.0, 0.0)
+
+    view.undo()
+    qtbot.wait(100)  # no render of the drag arrives later
+
+    assert section.alignment.current_anchoring == CORONAL_25UM
+    assert emitted[-1] == CORONAL_25UM
+    assert view._navigator._anchoring == CORONAL_25UM
+    assert not state.is_dirty("s0", "align")
+
+
+@pytest.mark.parametrize("has_plane", [True, False])
+def test_a_section_switch_with_a_move_held_back_leaves_the_new_section_alone(
+    qtbot, blank_images, has_plane
+):
+    first = make_section("s0", plane=CORONAL_25UM, work=(_W, _H))
+    second = make_section("s1", 1, plane=CORONAL_25UM if has_plane else None, work=(_W, _H))
+    state = AppState()
+    state.load_project(make_project(first, second))
+    panel = SectionCanvasPanel()
+    view = AlignView(panel, state)
+    qtbot.addWidget(view)
+    view.activate()
+    panel.set_atlas(small_atlas())
+    panel.set_interpolation_axis(1)
+    panel.load_section(first)
+    for _ in range(3):
+        panel.overlay_panned.emit(5.0, 0.0)
+    before = list(second.alignment.current_anchoring)
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+
+    panel.load_section(second)
+    qtbot.wait(100)
+
+    assert second.alignment.current_anchoring == before
+    assert not state.is_dirty("s1", "align")
+    assert all(plane == before for plane in emitted)  # never the invalid or the old plane
+    if not has_plane:
+        assert emitted == []
+
+
+@pytest.mark.parametrize("action", ["clear", "revert", "close"])
+def test_clear_reset_and_close_with_a_move_held_back_report_no_invalid_plane(align, action):
+    view, _state, _section = align
+    for _ in range(3):
+        view._panel.overlay_panned.emit(5.0, 0.0)
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+
+    if action == "close":
+        view._panel.load_section(None)
+    else:
+        getattr(view, action)()
+
+    assert all(len(plane) == 9 and any(plane[3:]) for plane in emitted)
+    assert not view._render_timer.isActive()
+
+
+def test_leaving_the_view_ends_the_drag_and_shows_its_last_move(align, qtbot):
+    view, _state, section = align
+    emitted: list[list[float]] = []
+    view.anchoring_changed.connect(emitted.append)
+    for _ in range(3):
+        view._panel.overlay_panned.emit(5.0, 0.0)
+
+    view.deactivate()
+
+    assert emitted == [section.alignment.current_anchoring]
+    assert not view._panel._overlay_fast
+    renders: list[int] = []
+    view._panel.overlay_updated.connect(lambda *_a: renders.append(1))
+    qtbot.wait(400)  # past the frame and the idle timer
+    assert renders == []
