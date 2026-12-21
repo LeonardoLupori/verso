@@ -378,6 +378,9 @@ class NewProjectDialog(ProjectCreationDialog):
         sections_box = QGroupBox("Section images")
         sv = QVBoxLayout(sections_box)
 
+        # Slice indices the user typed, by (path, scene_index): kept when images
+        # are added or removed, which re-runs the guess from the file names.
+        self._typed_indices: dict[tuple[str, int], int] = {}
         self._file_table = QTableWidget(0, 2)
         self._file_table.setHorizontalHeaderLabels(["File", "Slice index"])
         self._file_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -514,9 +517,20 @@ class NewProjectDialog(ProjectCreationDialog):
         self._set_seeded(current + [(p, s, display[p, s]) for p, s in new])
 
     def _set_seeded(self, entries: list[tuple[str, int, str]]) -> None:
-        """Seed slice indices for scene entries and rebuild the table."""
-        indices = seed_slice_indices([(p, s) for p, s, _ in entries])
-        self._set_entries([(p, s, d, idx) for (p, s, d), idx in zip(entries, indices, strict=True)])
+        """Seed slice indices for scene entries and rebuild the table.
+
+        An index the user typed is kept; only "Auto-number from names" drops it.
+        """
+        images = [(p, s) for p, s, _ in entries]
+        guessed = seed_slice_indices(images)
+        # Forget the typed index of an image that was removed.
+        self._typed_indices = {k: v for k, v in self._typed_indices.items() if k in images}
+        self._set_entries(
+            [
+                (p, s, d, self._typed_indices.get((p, s), guess))
+                for (p, s, d), guess in zip(entries, guessed, strict=True)
+            ]
+        )
 
     def _remove_selected(self) -> None:
         selected = {idx.row() for idx in self._file_table.selectedIndexes()}
@@ -528,8 +542,8 @@ class NewProjectDialog(ProjectCreationDialog):
 
     def _auto_number(self) -> None:
         """Re-run the filename heuristic, discarding any manual edits."""
-        entries = [(p, s, d) for p, s, d, _ in self._current_entries()]
-        self._set_seeded(entries)
+        self._typed_indices.clear()
+        self._set_seeded([(p, s, d) for p, s, d, _ in self._current_entries()])
 
     def _on_index_edited(self, item: QTableWidgetItem) -> None:
         """Validate an edited slice-index cell; revert non-integer input."""
@@ -540,6 +554,9 @@ class NewProjectDialog(ProjectCreationDialog):
         if text.isdecimal():
             item.setData(Qt.ItemDataRole.UserRole, int(text))
             item.setText(text)
+            file_item = require(self._file_table.item(item.row(), _FILE_COL))
+            path, scene_index, _ = file_item.data(Qt.ItemDataRole.UserRole)
+            self._typed_indices[path, scene_index] = int(text)
         else:
             item.setText(str(item.data(Qt.ItemDataRole.UserRole)))
         self._file_table.blockSignals(False)

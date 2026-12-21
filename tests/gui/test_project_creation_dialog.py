@@ -137,3 +137,27 @@ def test_a_slice_index_that_int_cannot_parse_is_rejected(qtbot, tmp_path):
 
     assert item.text() == before
     assert dlg._current_entries()[0][3] == int(before)
+
+
+def test_typed_slice_indices_survive_adding_and_removing_images(qtbot, tmp_path):
+    """Only "Auto-number from names" replaces an index the user typed (#133)."""
+    images = [tmp_path / f"m1_s00{n}.tif" for n in (1, 2, 3, 4)]
+    for image in images:
+        tifffile.imwrite(image, np.zeros((8, 8), dtype=np.uint8))
+    dlg = NewProjectDialog()
+    qtbot.addWidget(dlg)
+    dlg._add_paths([str(image) for image in images[:3]])
+
+    def indices() -> dict[str, int]:
+        return {Path(path).name: index for path, _scene, _name, index in dlg._current_entries()}
+
+    dlg._file_table.item(1, _IDX_COL).setText("20")
+    dlg._add_paths([str(images[3])])
+    assert indices() == {"m1_s001.tif": 1, "m1_s002.tif": 20, "m1_s003.tif": 3, "m1_s004.tif": 4}
+
+    dlg._file_table.selectRow(0)
+    dlg._remove_selected()
+    assert indices() == {"m1_s002.tif": 20, "m1_s003.tif": 3, "m1_s004.tif": 4}
+
+    dlg._auto_number()
+    assert indices() == {"m1_s002.tif": 2, "m1_s003.tif": 3, "m1_s004.tif": 4}
