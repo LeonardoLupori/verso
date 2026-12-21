@@ -36,10 +36,13 @@ if TYPE_CHECKING:
     from verso.engine.model.project import Section
     from verso.gui.state import AppState
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, Qt, QTimer, pyqtSignal
 
 # Maximum in-plane spin (degrees) from axis-aligned allowed via the align handle.
 _MAX_INPLANE_DEG = 45.0
+# A drag is rendered at most once per this many ms (60 per second), and less
+# often when one render takes longer than that.
+_DRAG_RENDER_MS = 16
 
 
 class AlignView(BaseCanvasView):
@@ -68,6 +71,15 @@ class AlignView(BaseCanvasView):
         self._pan_coalesce_timer.setSingleShot(True)
         self._pan_coalesce_timer.setInterval(300)
         self._pan_coalesce_timer.timeout.connect(self._end_pan_run)
+        # In a drag the plane moves on every mouse-move event, which arrive faster
+        # than a render takes, so it is rendered at most once per _DRAG_RENDER_MS,
+        # always with the latest plane. The timer running means "not shown yet".
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(_DRAG_RENDER_MS)
+        self._render_timer.timeout.connect(self._render_edit)
+        self._since_render = QElapsedTimer()  # since the last render started
+        self._since_render.start()
 
         self._build_ui()
         self._wire_panel()
@@ -145,7 +157,7 @@ class AlignView(BaseCanvasView):
 
     def deactivate(self) -> None:
         """Release any state set on the panel."""
-        # Currently align installs no panel-level hooks, so nothing to clear.
+        self._end_pan_run()  # no render timer left running for a hidden view
         self._active = False
 
     # ------------------------------------------------------------------
@@ -191,15 +203,32 @@ class AlignView(BaseCanvasView):
         self._apply_edit(new_anchoring)
 
     def _apply_edit(self, anchoring: list[float]) -> None:
-        """Move the plane to ``anchoring`` as an unsaved hand edit."""
+        """Move the plane to ``anchoring`` as an unsaved hand edit.
+
+        The plane moves at once. It is rendered at once too, except during a
+        drag, where the render timer limits how often (see ``_DRAG_RENDER_MS``).
+        """
         alignment = require(self._panel.section).alignment
         alignment.current_anchoring = anchoring
         if not alignment.is_registered:
             alignment.source = "manual"  # no longer an automatic proposal
         self._sync_position_from_anchoring(anchoring)
-        self._panel.update_overlay()
         self._set_dirty(True)
-        self.anchoring_changed.emit(anchoring)
+        if not self._pan_run_active:
+            self._render_edit()
+        elif not self._render_timer.isActive():
+            self._render_timer.start(max(0, _DRAG_RENDER_MS - self._since_render.elapsed()))
+
+    def _render_edit(self) -> None:
+        """Show the current section's plane and tell the window it moved."""
+        self._render_timer.stop()
+        self._since_render.start()
+        self._panel.update_overlay()
+        # The end of a drag also arrives here from a section load, Clear edits
+        # and Reset, when the panel may hold no section or one without a plane.
+        section = self._panel.section
+        if section is not None and section.alignment.has_current_anchoring:
+            self.anchoring_changed.emit(list(section.alignment.current_anchoring))
 
     def _continue_drag_run(self) -> None:
         """Start, or keep alive, the canvas drag that makes one undo step.
@@ -399,8 +428,10 @@ class AlignView(BaseCanvasView):
         was_active = self._pan_run_active
         self._pan_run_active = False
         self._pan_coalesce_timer.stop()
+        self._render_timer.stop()
         if was_active:
-            # Restore full display resolution now that the gesture has settled.
+            # Restore full display resolution now that the gesture has settled,
+            # and show a move the render timer was still holding back.
             self._panel.set_overlay_fast(False)
             if self._active:
-                self._panel.update_overlay()
+                self._render_edit()
