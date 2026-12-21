@@ -90,13 +90,18 @@ def test_a_location_starting_with_a_tilde_is_in_the_home_folder(monkeypatch, tmp
     assert folder == tmp_path / "data" / "My_brain"
 
 
-def test_an_unknown_user_after_the_tilde_is_left_as_it_is(monkeypatch, tmp_path: Path):
-    """``Path.expanduser`` would raise here; the dialog refuses such a location."""
+def test_an_unknown_user_after_the_tilde_does_not_raise(monkeypatch, tmp_path: Path):
+    """``Path.expanduser`` raises for a user it cannot find; ``project_paths`` must not.
+
+    Linux and macOS leave the text as typed (the dialog then refuses it, as not a
+    full path). Windows takes ``~name`` as the folder next to the user's own home.
+    """
     monkeypatch.chdir(tmp_path)
 
     folder, _ = project_paths("~nosuchuser_verso/data", "P")
 
-    assert folder == tmp_path / "~nosuchuser_verso" / "data" / "P"
+    assert folder.is_absolute()
+    assert folder.parts[-2:] == ("data", "P")
 
 
 def test_a_project_made_in_a_relative_location_does_not_depend_on_the_working_directory(

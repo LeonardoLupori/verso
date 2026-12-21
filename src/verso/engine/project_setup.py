@@ -106,7 +106,7 @@ def project_paths(location: str | Path, name: str) -> tuple[Path, Path]:
     directory.
     """
     slug = slugify_project_name(name)
-    # os.path.expanduser leaves an unknown "~name" as it is (Path.expanduser raises).
+    # os.path.expanduser never raises for an unknown "~name" (Path.expanduser does).
     folder = Path(os.path.expanduser(location)).absolute() / slug
     return folder, folder / f"{slug}{PROJECT_FILE_SUFFIX}"
 

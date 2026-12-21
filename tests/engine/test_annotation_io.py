@@ -420,8 +420,11 @@ def test_annotation_titles_are_those_of_one_type(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_deleting_an_image_s_entries_keeps_everything_else(tmp_path: Path):
+def test_deleting_an_image_s_entries_keeps_everything_else(tmp_path: Path, monkeypatch):
     """In every folder, also one that does not load, whatever spelling names the image."""
+    # The "not_utf8" file below must be unreadable on every system: on Windows the
+    # system's own encoding (cp1252) would read it.
+    monkeypatch.setattr("locale.getencoding", lambda: "utf-8")
     save_annotations(
         tmp_path,
         [
