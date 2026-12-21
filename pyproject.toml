@@ -18,7 +18,8 @@ dependencies = [
     "scipy>=1.13",
     "opencv-python>=4.9",
     "tifffile>=2024.1.30",
-    "scikit-image>=0.23",
+    "scikit-image>=0.26",
+    "pillow>=10.0",
     "brainglobe-atlasapi>=3.1",
     "imagecodecs>=2026.3.6",
     "itk-elastix>=0.13",
@@ -30,11 +31,6 @@ dependencies = [
 verso = "verso.__main__:main"
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.0",
-    "pytest-qt>=4.4",
-    "ruff>=0.4",
-]
 deepslice = [
     "DeepSlice==1.2.8",
 ]

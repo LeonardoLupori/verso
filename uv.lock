@@ -2920,6 +2920,7 @@ dependencies = [
     { name = "itk-elastix" },
     { name = "numpy" },
     { name = "opencv-python" },
+    { name = "pillow" },
     { name = "platformdirs" },
     { name = "pylibczirw" },
     { name = "pyqt6" },
@@ -2932,11 +2933,6 @@ dependencies = [
 [package.optional-dependencies]
 deepslice = [
     { name = "deepslice" },
-]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-qt" },
-    { name = "ruff" },
 ]
 
 [package.dev-dependencies]
@@ -2955,18 +2951,16 @@ requires-dist = [
     { name = "itk-elastix", specifier = ">=0.13" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "opencv-python", specifier = ">=4.9" },
+    { name = "pillow", specifier = ">=10.0" },
     { name = "platformdirs", specifier = ">=4.0" },
     { name = "pylibczirw", specifier = ">=6.1" },
     { name = "pyqt6", specifier = ">=6.7.0" },
     { name = "pyqtgraph", specifier = ">=0.13.7" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
-    { name = "pytest-qt", marker = "extra == 'dev'", specifier = ">=4.4" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4" },
-    { name = "scikit-image", specifier = ">=0.23" },
+    { name = "scikit-image", specifier = ">=0.26" },
     { name = "scipy", specifier = ">=1.13" },
     { name = "tifffile", specifier = ">=2024.1.30" },
 ]
-provides-extras = ["dev", "deepslice"]
+provides-extras = ["deepslice"]
 
 [package.metadata.requires-dev]
 dev = [
