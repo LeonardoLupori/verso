@@ -81,6 +81,21 @@ def test_match_is_extension_and_case_tolerant_and_reports_unmatched(tmp_path: Pa
     assert unmatched == [(1, "IMG_0002.png")]
 
 
+def test_match_ignores_files_that_are_not_images(tmp_path: Path):
+    """A sidecar file with the stem of an image is never taken for the image."""
+    json_path = _write_json(tmp_path, _visualign_json())
+    imgs = tmp_path / "imgs"
+    # JSON says IMG_0001.png; on disk the image is a TIFF, next to a CSV that sorts first.
+    _png(imgs / "IMG_0001.tif", (10, 8))
+    (imgs / "IMG_0001.csv").write_text("x,y\n")
+    (imgs / "IMG_0002.csv").write_text("x,y\n")
+
+    matched, unmatched = match_registration_images(json_path, imgs)
+
+    assert matched == {0: imgs / "IMG_0001.tif"}
+    assert unmatched == [(1, "IMG_0002.png")]
+
+
 def test_match_searches_subfolders_and_strips_thumb_suffix(tmp_path: Path):
     data = _visualign_json()
     data["slices"][0]["filename"] = "thumbnails/IMG_0001-thumb.png"

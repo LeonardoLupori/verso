@@ -35,7 +35,11 @@ import logging
 from pathlib import Path
 
 from verso.engine.constants import THUMBNAILS_DIRNAME
-from verso.engine.io.image_io import compute_working_scale, image_dimensions
+from verso.engine.io.image_io import (
+    SUPPORTED_IMAGE_EXTENSIONS,
+    compute_working_scale,
+    image_dimensions,
+)
 from verso.engine.io.quint_io import load_visualign, quint_slices, read_quint_document
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.project import AXIS_NAME_TO_INDEX, Project, thumbnail_filename
@@ -104,7 +108,7 @@ def _index_folder(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
         except OSError:
             continue
         for path in entries:
-            if not path.is_file():
+            if path.suffix.lower() not in SUPPORTED_IMAGE_EXTENSIONS or not path.is_file():
                 continue
             by_name.setdefault(path.name.lower(), path)
             by_stem.setdefault(path.stem.lower(), path)
