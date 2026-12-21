@@ -22,14 +22,11 @@ function out = barycentricMap(triPts, valuePts, query, scale)
 %       Query points outside the convex hull pass through unchanged.
     out = query;
 
-    % delaunayTriangulation drops a repeated point and numbers the remaining
-    % ones again, so its triangles would index the wrong rows of VALUEPTS.
-    % Triangulate the distinct points and translate back to the input rows
-    % (the first of the repeated ones). scipy leaves a repeated point out of
-    % every triangle and keeps the input numbering.
+    % delaunayTriangulation drops a repeated point and numbers the others
+    % again: triangulate the distinct points, then go back to input rows (#154).
     [distinctPts, inputRow] = unique(triPts .* scale, "rows", "stable");
     DT = delaunayTriangulation(distinctPts);
-    triangles = inputRow(DT.ConnectivityList);  % (T, 3) rows of TRIPTS, T >= 2
+    triangles = inputRow(DT.ConnectivityList);  % (T, 3) rows of TRIPTS
     [triId, bary] = pointLocation(DT, query .* scale);
 
     valid = ~isnan(triId);
