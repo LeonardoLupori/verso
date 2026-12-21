@@ -22,10 +22,12 @@ jobs:
         shell: bash  # the same shell on every system (Git Bash on Windows)
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
+      # setup-uv has no "v10" tag that follows new releases (none since v8), so
+      # the full version is named here and is raised by hand.
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install dependencies
         run: uv sync --locked
