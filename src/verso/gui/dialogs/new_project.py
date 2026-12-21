@@ -120,6 +120,11 @@ def show_creation_error(parent: QWidget, title: str, exc: Exception) -> None:
     QMessageBox.critical(parent, title, f"Failed to create the project.\n\nDetails: {exc}")
 
 
+def _is_full_path(location: str) -> bool:
+    """True when ``location`` is an absolute path once a leading ``~`` is expanded."""
+    return Path(os.path.expanduser(location)).is_absolute()
+
+
 class ProjectPlaceDialog(QDialog):
     """A dialog that asks where a new project folder goes: a name and a location.
 
@@ -155,7 +160,7 @@ class ProjectPlaceDialog(QDialog):
         self._location_edit.textChanged.connect(self._update_path_preview)
 
     def _browse_location(self) -> None:
-        current = self._location_edit.text().strip()
+        current = os.path.expanduser(self._location_edit.text().strip())
         directory = file_dialogs.choose_dir(
             self,
             "Choose Project Location",
@@ -172,6 +177,9 @@ class ProjectPlaceDialog(QDialog):
         if not location:
             self._path_preview.setText("")
             return
+        if not _is_full_path(location):
+            self._path_preview.setText("The location must be a full folder path.")
+            return
         folder, _ = project_paths(location, self._name_edit.text())
         self._path_preview.setText(f"Creates:  {folder}{os.sep}")
 
@@ -179,7 +187,9 @@ class ProjectPlaceDialog(QDialog):
         """Return ``(name, location)``, or None after telling the user what is wrong.
 
         A project is a folder named after the project, inside the chosen
-        location; it must not exist yet, or be empty.
+        location; it must not exist yet, or be empty. The location must be a
+        full path (a leading ``~`` is the home folder), so the project does not
+        land in whatever folder VERSO was started from.
         """
         name = self._name_edit.text().strip()
         location = self._location_edit.text().strip()
@@ -188,6 +198,14 @@ class ProjectPlaceDialog(QDialog):
             return None
         if not location:
             QMessageBox.warning(self, "Missing field", "Please choose a project location.")
+            return None
+        if not _is_full_path(location):
+            QMessageBox.warning(
+                self,
+                "Location is not a full path",
+                f"“{location}” is not a full folder path.\n\nChoose a folder with "
+                "Browse…, or type its full path.",
+            )
             return None
         folder, _ = project_paths(location, name)
         if not folder_is_free(folder):
@@ -462,8 +480,8 @@ class NewProjectDialog(ProjectCreationDialog):
             QMessageBox.warning(
                 self,
                 "Some files could not be read",
-                f"{len(failed)} file(s) were skipped because their scenes could not "
-                f"be read:\n\n{names}",
+                f"{len(failed)} file(s) were skipped because they could not be read "
+                f"as images:\n\n{names}",
             )
         return out
 

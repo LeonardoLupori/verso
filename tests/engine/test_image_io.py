@@ -148,11 +148,13 @@ def test_enumerate_scenes_single_image_is_one_scene(tmp_path: Path):
     assert (scenes[0].width, scenes[0].height) == (30, 40)
 
 
-def test_enumerate_scenes_tolerates_missing_file():
-    # Pure path handling: no scene read required for single-image formats.
-    scenes = enumerate_scenes("does/not/exist.tif")
-    assert len(scenes) == 1
-    assert (scenes[0].scene_index, scenes[0].width, scenes[0].height) == (0, 0, 0)
+@pytest.mark.parametrize("name", ["missing.tif", "not_an_image.png"])
+def test_enumerate_scenes_raises_for_a_file_that_cannot_be_read(tmp_path: Path, name: str):
+    """Callers skip and report such a file, instead of adding a 0x0 scene (#134)."""
+    (tmp_path / "not_an_image.png").write_text("just text")
+
+    with pytest.raises(OSError):  # FileNotFoundError, or Pillow's UnidentifiedImageError
+        enumerate_scenes(tmp_path / name)
 
 
 def test_a_png_above_the_pillow_pixel_limit_is_read(tmp_path: Path):

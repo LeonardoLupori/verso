@@ -135,17 +135,14 @@ def enumerate_scenes(path: str | Path) -> list[SceneInfo]:
     Container formats (CZI) may expose several scenes; every other format is
     a single scene at index 0. Each :class:`~verso.engine.io.scene_readers.SceneInfo`
     carries a display name and the scene's full-resolution ``(width, height)``.
+
+    Raises:
+        Exception: When the file is missing or cannot be read as an image, so
+            callers can report it before anything is made from it.
     """
     if scene_readers.is_container(path):
         return scene_readers.enumerate_scenes(path)
-    # Single-image formats are always one scene; dimensions are best-effort so
-    # this stays pure path handling when the file is missing or not yet on disk.
-    try:
-        w, h = image_dimensions(path)
-    except Exception:
-        _log.debug("Could not read dimensions for %s; using 0×0", path, exc_info=True)
-        w, h = 0, 0
-    return [SceneInfo(0, Path(path).stem, w, h)]
+    return [SceneInfo(0, Path(path).stem, *image_dimensions(path))]
 
 
 # ---------------------------------------------------------------------------

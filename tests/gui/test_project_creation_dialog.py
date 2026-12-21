@@ -161,3 +161,38 @@ def test_typed_slice_indices_survive_adding_and_removing_images(qtbot, tmp_path)
 
     dlg._auto_number()
     assert indices() == {"m1_s002.tif": 2, "m1_s003.tif": 3, "m1_s004.tif": 4}
+
+
+def test_files_that_cannot_be_read_are_reported_and_not_added(qtbot, tmp_path, monkeypatch):
+    """A missing or broken image is caught when it is added, not at the end (#134)."""
+    dlg = _dialog(qtbot, tmp_path)
+    broken = tmp_path / "broken.png"
+    broken.write_text("not an image")
+    boxes = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: boxes.append(args[1:3]))
+
+    dlg._add_paths([str(broken), str(tmp_path / "missing.tif")])
+
+    ((title, text),) = boxes
+    assert title == "Some files could not be read"
+    assert "broken.png" in text and "missing.tif" in text
+    assert [Path(row[0]).name for row in dlg._current_entries()] == ["a.tif"]
+
+
+def test_the_location_must_be_a_full_path(qtbot, tmp_path, monkeypatch):
+    """A relative location would land in whatever folder VERSO was started from."""
+    dlg = _dialog(qtbot, tmp_path)
+    boxes = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: boxes.append(args[1]))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
+
+    for location in ("projects", "~nosuchuser_verso/projects"):
+        dlg._location_edit.setText(location)
+        assert dlg._path_preview.text() == "The location must be a full folder path."
+        assert dlg._chosen_place() is None
+    assert boxes == ["Location is not a full path"] * 2
+
+    dlg._location_edit.setText("~/projects")
+    assert dlg._chosen_place() == ("p", "~/projects")
+    assert str(tmp_path / "projects" / "p") in dlg._path_preview.text()
