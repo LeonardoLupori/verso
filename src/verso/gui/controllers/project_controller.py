@@ -668,7 +668,8 @@ class ProjectController:
                 self._window,
                 "Channel count differs",
                 f"The project expects {expected} channel(s), but some added images "
-                f"differ:\n\n{lines}\n\nThey may not display correctly.",
+                f"differ:\n\n{lines}\n\nThey may not display correctly, and Quantify "
+                "will refuse a project whose images have different channel counts.",
             )
 
     def remove_sections(self, section_ids: list[str]) -> None:

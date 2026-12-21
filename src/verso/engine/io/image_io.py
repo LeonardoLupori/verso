@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -64,10 +65,6 @@ SUPPORTED_IMAGE_EXTENSIONS = (
     ".jpeg",
     *scene_readers.CONTAINER_EXTENSIONS,
 )
-
-# Heuristic upper bound on plausible channel count. Used to disambiguate
-# (C, H, W) vs (H, W, C) layouts: channel axes are always small.
-_MAX_PLAUSIBLE_CHANNELS = 8
 
 
 def natural_key(stem: str) -> list[object]:
@@ -154,46 +151,25 @@ def enumerate_scenes(path: str | Path) -> list[SceneInfo]:
 # ---------------------------------------------------------------------------
 
 
-def load_image(path: str | Path) -> np.ndarray:
-    """Read any supported image file as a numpy array (original dtype/shape).
-
-    TIFF files (including multi-channel OME-TIFF) are read with tifffile.
-    All other formats are read with PIL.
-    """
-    path = Path(path)
-    if path.suffix.lower() in (".tif", ".tiff"):
-        import tifffile
-
-        return tifffile.imread(str(path))
-    return np.asarray(Image.open(str(path)))
+def _is_tiff(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in (".tif", ".tiff")
 
 
 def image_dimensions(path: str | Path, scene_index: int = 0) -> tuple[int, int]:
     """Return image dimensions as ``(width, height)`` without full decoding.
 
     For container formats (CZI) the dimensions are those of the requested
-    *scene* at full resolution.
+    *scene* at full resolution. A TIFF is measured with tifffile, the library
+    that also reads its pixels, so a TIFF that tifffile cannot open raises here.
     """
     if scene_readers.is_container(path):
         return scene_readers.scene_dimensions(path, scene_index)
-    path = Path(path)
-    if path.suffix.lower() in (".tif", ".tiff"):
-        try:
-            import tifffile
+    if _is_tiff(path):
+        import tifffile
 
-            with tifffile.TiffFile(str(path)) as tif:
-                series = tif.series[0]
-                shape = series.shape
-                axes = series.axes
-            if "X" in axes and "Y" in axes:
-                return int(shape[axes.index("X")]), int(shape[axes.index("Y")])
-            if len(shape) >= 3 and shape[-1] <= 4:
-                return int(shape[-2]), int(shape[-3])
-            if len(shape) >= 2:
-                return int(shape[-1]), int(shape[-2])
-        except Exception:
-            _log.debug("tifffile dimension probe failed for %s; using PIL", path, exc_info=True)
-
+        with tifffile.TiffFile(str(path)) as tif:
+            shape, axes = tif.series[0].shape, tif.series[0].axes
+        return int(shape[axes.index("X")]), int(shape[axes.index("Y")])
     with Image.open(str(path)) as im:
         return im.size
 
@@ -282,66 +258,57 @@ def _stretch_per_channel(image: np.ndarray) -> np.ndarray:
     return out
 
 
-def _normalize_layout(image: np.ndarray) -> np.ndarray:
-    """Normalise any raw array to channels-last ``(H, W, C)`` — dtype preserved.
+def _tiff_layout(series) -> tuple[str, int | None]:
+    """Return the axes to read a TIFF series with, and the index of its alpha sample.
 
-    Layout only (no contrast stretch, no dtype change). Handles:
-      * 2-D grayscale → ``(H, W, 1)``
-      * Channels-last RGB / RGBA ``(H, W, 3 | 4)`` → drops alpha if present
-      * Channels-first ``(C, H, W)`` (typical OME-TIFF) → transposed
-      * 4-D and higher → leading axes collapsed (``image[0]``) until 3-D
+    tifffile labels every axis of a series. An axis it cannot name (``Q``, or
+    ``I`` for pages saved without a description) holds channels, however many,
+    except in an RGB file (one with an ``S`` axis), where only its first page is
+    read. A sample is alpha only when the file says so (TIFF ExtraSamples).
+
+    The probe (:func:`probe_channels`) and the reader
+    (:func:`_read_tiff_scene_native`) both use this, so the channel list always
+    matches the image.
     """
-    img = image
-    while img.ndim > 3:
-        img = img[0]
+    import tifffile
 
-    if img.ndim == 2:
-        img = img[..., np.newaxis]
-    elif img.ndim == 3:
-        s0, s1, s2 = img.shape
-        # Channels-first heuristic: first axis is small, last two are large.
-        # When this matches we treat all C planes as real channels (not RGBA).
-        max_c = _MAX_PLAUSIBLE_CHANNELS
-        was_channels_first = s0 <= max_c and s1 > max_c and s2 > max_c
-        if was_channels_first:
-            img = np.transpose(img, (1, 2, 0))
-        elif img.shape[2] == 4:
-            # Channels-last RGBA → drop alpha.
-            img = img[:, :, :3]
-
-    return img
-
-
-def to_multichannel(image: np.ndarray) -> np.ndarray:
-    """Normalise any raw array into uint8 ``(H, W, C)`` channels-last, contrast-stretched.
-
-    Layout via :func:`_normalize_layout`, then a per-channel percentile stretch to
-    uint8 for display. **Not** for quantification — use :func:`load_full_res_raw`
-    when you need the untouched pixel values.
-    """
-    return _stretch_per_channel(_normalize_layout(image))
+    axes = series.axes.upper()
+    if "S" not in axes:
+        axes = axes.replace("Q", "C").replace("I", "C")
+        return axes, None
+    page = series.keyframe
+    alpha_kinds = (tifffile.EXTRASAMPLE.ASSOCALPHA, tifffile.EXTRASAMPLE.UNASSALPHA)
+    for i, kind in enumerate(page.extrasamples):
+        if kind in alpha_kinds:
+            # Extra samples follow the colour samples.
+            return axes, page.samplesperpixel - len(page.extrasamples) + i
+    return axes, None
 
 
 def _read_tiff_scene_native(path: str | Path) -> np.ndarray:
-    """Read a (possibly multi-page) TIFF as ``(H, W, C)`` native dtype.
+    """Read the first series of a TIFF as ``(H, W, C)`` native dtype.
 
-    When the first series carries an explicit focal (``Z``) or time (``T``) axis,
-    the axis labels drive a correct flatten: ``Z`` is max-projected, ``T`` (and
-    any other non-spatial, non-channel axis) is reduced to its first element, and
-    ``C``/``S`` become the channel axis. For everything else — including the
-    common unlabelled channels-first ``(C, H, W)`` array, which tifffile reports
-    with a generic axis letter — we defer to :func:`_normalize_layout`'s
-    small-first-axis heuristic, preserving the historical behaviour.
+    The axes come from :func:`_tiff_layout`; :func:`~verso.engine.io.scene_readers.reduce_to_hwc`
+    then max-projects ``Z``, takes the first element of any other axis that is
+    not a channel (``T``), and moves the channels last.
     """
     import tifffile
 
     with tifffile.TiffFile(str(path)) as tif:
         series = tif.series[0]
-        axes = series.axes.upper()
+        axes, alpha = _tiff_layout(series)
         arr = series.asarray()
-    if ("Z" in axes or "T" in axes) and "Y" in axes and "X" in axes:
-        return scene_readers.reduce_to_hwc(arr, axes)
-    return _normalize_layout(arr)
+    if alpha is not None:
+        arr = np.delete(arr, alpha, axis=axes.index("S"))
+    return scene_readers.reduce_to_hwc(arr, axes)
+
+
+def _read_pillow_native(path: str | Path) -> np.ndarray:
+    """Read a PNG or JPEG as ``(H, W, C)`` native dtype, without its alpha band."""
+    with Image.open(str(path)) as im:
+        has_alpha = "A" in im.getbands()  # always the last band (LA, PA, RGBA)
+        arr = np.atleast_3d(np.asarray(im))
+    return arr[:, :, :-1] if has_alpha else arr
 
 
 def _read_original_native(path: str | Path, scene_index: int = 0, zoom: float = 1.0) -> np.ndarray:
@@ -349,22 +316,22 @@ def _read_original_native(path: str | Path, scene_index: int = 0, zoom: float = 
 
     Dispatches by format: container files (CZI) via
     :mod:`verso.engine.io.scene_readers` (honouring ``zoom`` for a memory-cheap
-    reduced read); multipage TIFF via the axis-aware reader; everything else via
-    PIL + layout normalisation. The returned array is already channels-last and
-    Z/T-flattened — feed it to :func:`_stretch_per_channel` for a display copy.
+    reduced read); TIFF via the axis-aware reader; everything else via Pillow.
+    The returned array is already channels-last and Z/T-flattened — feed it to
+    :func:`_stretch_per_channel` for a display copy.
     """
     if scene_readers.is_container(path):
         return scene_readers.read_scene(path, scene_index, zoom)
-    if Path(path).suffix.lower() in (".tif", ".tiff"):
+    if _is_tiff(path):
         return _read_tiff_scene_native(path)
-    return _normalize_layout(load_image(path))
+    return _read_pillow_native(path)
 
 
 def load_full_res_raw(path: str | Path, scene_index: int = 0) -> np.ndarray:
     """Load an original image as ``(H, W, C)`` in its **native dtype**, un-stretched.
 
-    Unlike :func:`ensure_working_copy` / :func:`to_multichannel` (which percentile-
-    stretch to uint8 for display), this preserves the raw pixel values so intensity
+    Unlike :func:`ensure_working_copy` (which percentile-stretches to uint8 for
+    display), this preserves the raw pixel values so intensity
     quantification is faithful. Z-stacks are max-projected and the first timepoint
     is used (uniform flattening rule). Reads the full-resolution file every call —
     callers that need it repeatedly should cache the result.
@@ -554,23 +521,10 @@ def ensure_working_copy(
 def _load_working_copy(path: Path) -> np.ndarray:
     """Read a cached working copy back as the uint8 ``(H, W, C)`` array that was saved.
 
-    The file is already the stretched copy, so it is not stretched again, and
-    its layout is read from the axes :func:`_save_ome_tiff` wrote (``CYX``)
-    instead of guessed from the shape, which goes wrong for a very small image
-    or one with many channels.
+    The file is already the stretched copy, so it is not stretched again. Its
+    layout is read from its axes like an original's (:func:`_read_tiff_scene_native`).
     """
-    import tifffile
-
-    with tifffile.TiffFile(str(path)) as tif:
-        series = tif.series[0]
-        axes = series.axes.upper()
-        arr = series.asarray()
-    if axes == "CYX":
-        img = np.moveaxis(arr, 0, -1)
-    elif axes == "YX":
-        img = arr[:, :, np.newaxis]
-    else:  # not written by _save_ome_tiff
-        img = _normalize_layout(arr)
+    img = _read_tiff_scene_native(path)
     return img if img.dtype == np.uint8 else _stretch_per_channel(img)
 
 
@@ -599,13 +553,14 @@ def _save_ome_tiff(image: np.ndarray, path: Path, channel_names: list[str]) -> N
 
 
 def probe_channels(path: str | Path, scene_index: int = 0) -> list[str]:
-    """Return channel names for a source image without fully decoding it.
+    """Return one name per channel of a source image, without decoding its pixels.
 
-    For container formats (CZI) the names come from the file's metadata and
-    are aligned to :func:`load_full_res_raw` / the working copy. For OME-TIFFs
-    with named channels in the metadata, returns those names. Otherwise returns
-    generic ``["Ch 0", "Ch 1", …]`` based on the channel count detected from the
-    array shape.
+    The count always matches :func:`load_full_res_raw`: for a TIFF it comes from
+    the same axes the reader uses (:func:`_tiff_layout`), for PNG / JPEG from
+    Pillow's bands without alpha, for container formats (CZI) from the file's
+    metadata. The names are the OME / CZI channel names when the file has one
+    per channel, otherwise ``["Ch 0", "Ch 1", …]``. A file that cannot be read
+    counts as one channel.
     """
     if scene_readers.is_container(path):
         try:
@@ -613,50 +568,26 @@ def probe_channels(path: str | Path, scene_index: int = 0) -> list[str]:
         except Exception:
             _log.debug("Channel-name probe failed for container %s", path, exc_info=True)
             return _default_channel_names(1)
-    path = Path(path)
-    if path.suffix.lower() in (".tif", ".tiff"):
-        try:
-            import tifffile
-
-            with tifffile.TiffFile(str(path)) as tif:
-                ome_meta = getattr(tif, "ome_metadata", None)
-                if ome_meta:
-                    names = _extract_ome_channel_names(ome_meta)
-                    if names:
-                        return names
-                series = tif.series[0]
-                shape = series.shape
-                axes = series.axes
-                if "C" in axes:
-                    n = int(shape[axes.index("C")])
-                    return _default_channel_names(n)
-                if "S" in axes:  # samples (RGB-style)
-                    n = int(shape[axes.index("S")])
-                    return _default_channel_names(n)
-                # Fallback: infer from shape
-                if len(shape) == 2:
-                    return _default_channel_names(1)
-                if shape[-1] <= _MAX_PLAUSIBLE_CHANNELS:
-                    return _default_channel_names(int(shape[-1]))
-                if shape[0] <= _MAX_PLAUSIBLE_CHANNELS:
-                    return _default_channel_names(int(shape[0]))
-                return _default_channel_names(1)
-        except Exception:
-            _log.debug("TIFF channel-name probe failed for %s", path, exc_info=True)
-
-    # PNG / JPG path
     try:
-        with Image.open(str(path)) as im:
-            mode = im.mode
-        if mode in ("L", "1", "I", "F"):
-            return _default_channel_names(1)
-        if mode == "RGB":
-            return _default_channel_names(3)
-        if mode == "RGBA":
-            return _default_channel_names(3)  # alpha is dropped on load
+        if not _is_tiff(path):
+            with Image.open(str(path)) as im:
+                bands = im.getbands()
+            return _default_channel_names(len(bands) - ("A" in bands))
+        import tifffile
+
+        with tifffile.TiffFile(str(path)) as tif:
+            series = tif.series[0]
+            axes, alpha = _tiff_layout(series)
+            ome_xml = tif.ome_metadata
+        n = math.prod(size for size, axis in zip(series.shape, axes, strict=True) if axis in "CS")
+        if alpha is not None:
+            n -= 1
     except Exception:
-        _log.debug("PIL channel-name probe failed for %s", path, exc_info=True)
-    return _default_channel_names(1)
+        _log.debug("Channel probe failed for %s", path, exc_info=True)
+        return _default_channel_names(1)
+    names = _extract_ome_channel_names(ome_xml) if ome_xml else []
+    # An OME file with several images lists the channels of all of them.
+    return names if len(names) == n else _default_channel_names(n)
 
 
 def _extract_ome_channel_names(ome_xml: str) -> list[str]:

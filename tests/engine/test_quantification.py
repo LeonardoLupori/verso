@@ -631,7 +631,7 @@ def test_channels_whose_names_give_one_column_name_keep_their_own_columns(tmp_pa
 def test_channel_labels_are_unique_and_keep_a_name_that_is_its_own_slug(names, labels):
     project = make_project(channels=[ChannelSpec(name=name) for name in names])
 
-    assert quantification._channel_plan(project, None, Path("unused.tif")) == (
+    assert quantification._channel_plan(project, None, [], Path("unused")) == (
         list(range(len(names))),
         labels,
     )
@@ -647,6 +647,15 @@ def test_unknown_channel_is_an_error(tmp_path):
             options=QuantifyOptions(channels=["GFP"]),
             rules=_NO_WARP_NO_MASK,
         )
+
+
+def test_an_image_with_another_channel_count_is_an_error(tmp_path):
+    """Checked before any pixel is read, naming the image (#114)."""
+    project, pdir, atlas = _known_project(tmp_path)
+    project.channels.append(ChannelSpec(name="C2"))
+    key = project.sections[0].image_key
+    with pytest.raises(QuantificationError, match=rf"{key} has 2 channel\(s\), but .* lists 3"):
+        quantify_intensity(project, project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)
 
 
 def test_unknown_aggregate_level_is_rejected():

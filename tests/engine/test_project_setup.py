@@ -60,7 +60,13 @@ def offline_atlas(monkeypatch):
 
 def _tiff(path: Path, width: int, height: int, channels: int = 3) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tifffile.imwrite(str(path), np.zeros((height, width, channels), dtype=np.uint8))
+    # Samples last, so tifffile reads the last axis as channels.
+    tifffile.imwrite(
+        str(path),
+        np.zeros((height, width, channels), dtype=np.uint8),
+        photometric="minisblack",
+        planarconfig="contig",
+    )
     return path
 
 
