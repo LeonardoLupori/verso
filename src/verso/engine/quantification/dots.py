@@ -123,7 +123,7 @@ def process_section_dots(
         hval = int(hemi[yi, xi]) if hemi is not None else None
         if hval is not None:
             row["hemisphere"] = atlas.hemisphere_label(hval)
-        if intensity_channels and raw is not None:
+        if intensity_channels:
             rr, cc = _disk_pixels(raw.shape, x, y, xi, yi, dot_diameter_px)
             for c, label in zip(intensity_channels, channel_labels, strict=True):
                 row[channel_column("mean_intensity", label)] = float(np.mean(raw[rr, cc, c]))
