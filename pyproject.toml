@@ -14,7 +14,7 @@ requires-python = ">=3.12"
 dependencies = [
     "pyqt6>=6.7.0",
     "pyqtgraph>=0.13.7",
-    "numpy>=1.26",
+    "numpy>=2.0",
     "scipy>=1.13",
     "opencv-python-headless>=5.1",
     "tifffile>=2024.1.30",
@@ -22,7 +22,7 @@ dependencies = [
     "pillow>=10.0",
     "brainglobe-atlasapi>=3.1",
     "imagecodecs>=2026.3.6",
-    "itk-elastix>=0.13",
+    "itk-elastix>=0.19",
     "pylibCZIrw>=6.1",
     "platformdirs>=4.0",
 ]
