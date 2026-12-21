@@ -28,13 +28,17 @@ Two optional post-steps:
 
 from __future__ import annotations
 
+import itertools
 import logging
-from collections.abc import Callable
+import math
+import shutil
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
+import tifffile
 
 from verso.engine.anchoring import (
     anchoring_center,
@@ -81,6 +85,21 @@ class ExportStackOptions:
     merge_by_slice_index: bool = False
 
 
+def canonical_page_size(atlas: AtlasVolume, axis: int, scale: float) -> tuple[int, int]:
+    """Width and height in pixels of a page of the aligned stack.
+
+    Args:
+        atlas: Atlas volume, used for plane dimensions only.
+        axis: Slicing axis in anchoring voxel order (0 = LR, 1 = AP, 2 = DV).
+        scale: Output resolution multiplier relative to the atlas voxel grid.
+
+    Returns:
+        ``(out_w, out_h)``, each at least 1.
+    """
+    width_vox, height_vox = atlas.axis_plane_dims(axis)
+    return max(1, round(width_vox * scale)), max(1, round(height_vox * scale))
+
+
 def build_canonical_remap(
     section: Section,
     atlas: AtlasVolume,
@@ -105,9 +124,7 @@ def build_canonical_remap(
         section are set to ``-1`` so ``BORDER_CONSTANT`` yields the border value
         and ``map_x >= 0`` recovers the coverage mask.
     """
-    width_vox, height_vox = atlas.axis_plane_dims(axis)
-    out_w = max(1, round(width_vox * scale))
-    out_h = max(1, round(height_vox * scale))
+    out_w, out_h = canonical_page_size(atlas, axis, scale)
 
     # Canonical (straight) atlas plane at this section's registered position.
     plane = section.alignment.registered_anchoring
@@ -254,44 +271,26 @@ def finalize_aligned_pages(
     return [page for page, _ in pairs]
 
 
-def write_aligned_stack(
-    pages: list[np.ndarray],
-    channel_names: list[str],
-    out_path: Path,
-) -> Path:
-    """Write aligned section pages as a multi-page OME-TIFF (axes ``ZCYX``).
-
-    Args:
-        pages: List of ``(H, W, C)`` uint8 arrays, all the same shape.
-        channel_names: Channel names for the OME metadata.
-        out_path: Destination ``.ome.tif`` path.
-
-    Returns:
-        The written path.
-    """
-    import tifffile
-
-    if not pages:
-        raise ValueError("No sections produced output — nothing to write.")
-
-    data = np.stack(pages, axis=0)  # (Z, H, W, C)
-    data = np.transpose(data, (0, 3, 1, 2))  # (Z, C, H, W)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tifffile.imwrite(
-        str(out_path),
-        data,
-        photometric="minisblack",
-        metadata={"axes": "ZCYX", "Channel": {"Name": list(channel_names)}},
-    )
-    return out_path
-
-
 def stack_uses(options: ExportStackOptions) -> frozenset[Step]:
     """The steps an aligned stack depends on: the mask only with a background colour."""
     uses = {Step.ALIGNMENT, Step.CONTROL_POINTS}
     if options.background is not None:
         uses.add(Step.MASK)
     return frozenset(uses)
+
+
+def _page_groups(sections: list[Section], merge_by_slice_index: bool) -> list[list[Section]]:
+    """The sections that make each page of the stack, in page order.
+
+    Without merge every section is a page of its own. With merge, the sections that
+    share a ``slice_index`` make one page, in order of first appearance.
+    """
+    if not merge_by_slice_index:
+        return [[section] for section in sections]
+    groups: dict[int, list[Section]] = {}
+    for section in sections:
+        groups.setdefault(section.slice_index, []).append(section)
+    return list(groups.values())
 
 
 def export_aligned_stack(
@@ -308,10 +307,14 @@ def export_aligned_stack(
     """Resample sections onto canonical atlas planes and write one OME-TIFF stack.
 
     Writes ``aligned_stack_<ts>/aligned_stack.ome.tif`` and ``export_info.json``
-    under ``exports_dir``. Sections are chosen by the export rules; a section that
-    cannot be resampled is reported in ``ExportRun.errors`` and left out. Nothing
-    is written when no section produced a page (``ExportRun.out_dir`` is then
-    ``None``), or when the run is cancelled.
+    under ``exports_dir``. Sections are chosen by the export rules. Pages are
+    made and written one at a time, so memory does not grow with the number of
+    pages. A section that cannot be resampled is reported in
+    ``ExportRun.errors`` and listed under ``"failed"`` in ``export_info.json``;
+    its page is left blank (in the background colour), so the stack keeps one
+    page per planned section (per slice index with merge). Nothing is written
+    when no section produced a page (``ExportRun.out_dir`` is then ``None``),
+    and a cancelled run removes its output folder.
 
     Args:
         sections: Sections to export, in the desired page order.
@@ -329,6 +332,11 @@ def export_aligned_stack(
         Cancelled: When ``should_cancel`` stopped the run.
     """
     plan = check_sections(sections, rules or project.export_rules, stack_uses(options))
+    groups = _page_groups(plan.sections, options.merge_by_slice_index)
+    out_w, out_h = canonical_page_size(atlas, project.interpolation_axis_index, options.scale)
+    channel_names = [c.name for c in project.channels]
+    errors: list[str] = []
+    sections_done = 0
 
     def resample(section: Section) -> tuple[int, np.ndarray, np.ndarray]:
         result = export_section_aligned(
@@ -337,20 +345,70 @@ def export_aligned_stack(
         if result is None:
             raise ValueError("no readable working image")
         page, valid = result
+        if not channel_names:  # a project without a channel list: the first page decides
+            channel_names.extend(f"Ch {i}" for i in range(page.shape[2]))
+        if page.shape[2] != len(channel_names):
+            raise ValueError(f"{page.shape[2]} channel(s), but the stack has {len(channel_names)}")
         return section.slice_index, page, valid
 
-    entries, errors = run_per_section(
-        plan.sections, resample, on_progress=on_progress, should_cancel=should_cancel
-    )
-    if not entries:
+    def make_page(group: list[Section]) -> np.ndarray | None:
+        """The finished page of one group, or None when every section of it failed."""
+        nonlocal sections_done
+        done_before = sections_done
+
+        def progress(done: int, _total: int, name: str) -> None:
+            if on_progress is not None:
+                on_progress(done_before + done, len(plan.sections), name)
+
+        entries, group_errors = run_per_section(
+            group, resample, on_progress=progress, should_cancel=should_cancel
+        )
+        sections_done += len(group)
+        errors.extend(group_errors)
+        if not entries:
+            return None
+        return finalize_aligned_pages(entries, options)[0]
+
+    pages = (make_page(group) for group in groups)
+    # Make the pages up to the first good one before writing anything: no folder
+    # is made when every section fails, and a project without a channel list
+    # takes its channel count from that page.
+    failed_before = 0
+    first_page = None
+    for page in pages:
+        if page is not None:
+            first_page = page
+            break
+        failed_before += 1
+    if first_page is None:
         return ExportRun(plan, None, errors=errors)
 
-    pages = finalize_aligned_pages(entries, options)
-    channel_names = [c.name for c in project.channels] or [
-        f"Ch {i}" for i in range(pages[0].shape[2])
-    ]
+    background = 255 if options.background == "white" else 0
+    blank = np.full((out_h, out_w, len(channel_names)), background, dtype=np.uint8)
+
+    def planes() -> Iterator[np.ndarray]:
+        """The (H, W) planes of every page, in Z then C order, as tifffile writes them."""
+        for page in itertools.chain([None] * failed_before, [first_page], pages):
+            yield from np.moveaxis(blank if page is None else page, 2, 0)
+
+    shape = (len(groups), len(channel_names), out_h, out_w)
     out_dir = make_export_dir(exports_dir, "aligned_stack")
-    out_path = write_aligned_stack(pages, channel_names, out_dir / "aligned_stack.ome.tif")
-    write_export_info(out_dir, plan)
-    _log.info("Aligned stack written: %d page(s) → %s", len(pages), out_path)
+    out_path = out_dir / "aligned_stack.ome.tif"
+    try:
+        tifffile.imwrite(
+            out_path,
+            planes(),
+            shape=shape,
+            dtype=np.uint8,
+            photometric="minisblack",
+            metadata={"axes": "ZCYX", "Channel": {"Name": channel_names}},
+            # tifffile cannot size a stream of planes, so it would not switch to
+            # BigTIFF on its own; this is the size at which imwrite switches.
+            bigtiff=math.prod(shape) > 2**32 - 2**25,
+        )
+    except Exception:
+        shutil.rmtree(out_dir, ignore_errors=True)  # a cancelled or failed export keeps nothing
+        raise
+    write_export_info(out_dir, plan, errors)
+    _log.info("Aligned stack written: %d page(s) → %s", len(groups), out_path)
     return ExportRun(plan, out_dir, [out_path], errors)

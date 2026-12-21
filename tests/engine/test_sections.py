@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
+import tifffile
 
 from fakes import make_section
 from verso.engine.io.scene_readers import SceneInfo
@@ -65,7 +67,16 @@ def test_next_section_ids_continue_from_the_largest_number(existing, count, expe
 # ---------------------------------------------------------------------------
 
 
-def test_make_added_sections_appends_after_series(tmp_path):
+def _scenes(monkeypatch, n: int = 1) -> None:
+    """Every path has ``n`` scenes of 100 x 80 pixels, without reading any file."""
+    monkeypatch.setattr(
+        "verso.engine.sections.enumerate_scenes",
+        lambda path: [SceneInfo(i, f"Scene {i}", 100, 80) for i in range(n)],
+    )
+
+
+def test_make_added_sections_appends_after_series(tmp_path, monkeypatch):
+    _scenes(monkeypatch)
     thumbs = tmp_path / "thumbnails"
     existing = [
         _section("s001", 5, "a/img_01.tif", thumbs),
@@ -88,7 +99,8 @@ def test_make_added_sections_appends_after_series(tmp_path):
     assert all(not s.alignment.is_registered and s.scene_index == 0 for s in new)
 
 
-def test_make_added_sections_skips_duplicate_original(tmp_path):
+def test_make_added_sections_skips_duplicate_original(tmp_path, monkeypatch):
+    _scenes(monkeypatch)
     thumbs = tmp_path / "thumbnails"
     existing = [_section("s001", 1, "a/img_01.tif", thumbs)]
     new, skipped = make_added_sections(existing, ["a/img_01.tif", "a/img_02.tif"], thumbs)
@@ -109,9 +121,10 @@ def test_make_added_sections_skips_duplicate_original(tmp_path):
     ids=["taken_in_the_project", "two_new_images_share_a_name"],
 )
 def test_make_added_sections_adds_nothing_when_a_name_is_taken(
-    tmp_path, in_project, added, conflict
+    tmp_path, monkeypatch, in_project, added, conflict
 ):
     """One clash refuses the whole pick, so a series is never added with a gap."""
+    _scenes(monkeypatch)
     thumbs = tmp_path / "thumbnails"
     existing = [_section(f"s{i:03d}", i, path, thumbs) for i, path in enumerate(in_project, 1)]
 
@@ -195,13 +208,19 @@ def test_the_conflict_message_lists_ten_conflicts_and_counts_the_rest():
     assert "(already added)" not in text
 
 
-def test_make_added_sections_skips_a_container_whose_scenes_cannot_be_read(tmp_path):
+def test_make_added_sections_skips_files_that_cannot_be_read(tmp_path):
+    """A broken container and a missing image are reported, not added (#134)."""
     thumbs = tmp_path / "thumbnails"
     broken = tmp_path / "broken.czi"
     broken.write_bytes(b"not a real czi")
-    new, skipped = make_added_sections([], [str(broken), "a/img_01.tif"], thumbs)
-    assert [s.original_path for s in new] == ["a/img_01.tif"]
-    assert skipped == [str(broken)]
+    missing = tmp_path / "missing.tif"
+    good = tmp_path / "img_01.tif"
+    tifffile.imwrite(good, np.zeros((8, 10), dtype=np.uint8))
+
+    new, skipped = make_added_sections([], [str(broken), str(missing), str(good)], thumbs)
+
+    assert [s.original_path for s in new] == [str(good)]
+    assert skipped == [str(broken), str(missing)]
 
 
 # ---------------------------------------------------------------------------
@@ -209,18 +228,10 @@ def test_make_added_sections_skips_a_container_whose_scenes_cannot_be_read(tmp_p
 # ---------------------------------------------------------------------------
 
 
-def _three_scenes(monkeypatch) -> None:
-    """Every path has three scenes (stands in for reading a CZI)."""
-    monkeypatch.setattr(
-        "verso.engine.sections.enumerate_scenes",
-        lambda path: [SceneInfo(i, f"Scene {i}", 100, 80) for i in range(3)],
-    )
-
-
 def test_make_added_sections_expands_container_scenes(tmp_path, monkeypatch):
     """A container path expands into one section per scene, scene-numbered."""
     thumbs = tmp_path / "thumbnails"
-    _three_scenes(monkeypatch)
+    _scenes(monkeypatch, 3)
 
     new, skipped = make_added_sections([], ["data/experiment.czi"], thumbs)
 
@@ -240,7 +251,7 @@ def test_make_added_sections_expands_container_scenes(tmp_path, monkeypatch):
 def test_make_added_sections_dedups_existing_scene(tmp_path, monkeypatch):
     """Re-adding a container skips scenes already in the project, keeps new ones."""
     thumbs = tmp_path / "thumbnails"
-    _three_scenes(monkeypatch)
+    _scenes(monkeypatch, 3)
     existing = [_section("s001", 1, "data/experiment.czi", thumbs, scene=1)]
 
     new, skipped = make_added_sections(existing, ["data/experiment.czi"], thumbs)

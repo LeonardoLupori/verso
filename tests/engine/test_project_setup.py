@@ -60,7 +60,13 @@ def offline_atlas(monkeypatch):
 
 def _tiff(path: Path, width: int, height: int, channels: int = 3) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tifffile.imwrite(str(path), np.zeros((height, width, channels), dtype=np.uint8))
+    # Samples last, so tifffile reads the last axis as channels.
+    tifffile.imwrite(
+        str(path),
+        np.zeros((height, width, channels), dtype=np.uint8),
+        photometric="minisblack",
+        planarconfig="contig",
+    )
     return path
 
 
@@ -73,6 +79,24 @@ def test_slug_and_paths():
     folder, file = project_paths("/data", "My brain")
     assert folder == Path("/data").absolute() / "My_brain"
     assert file == folder / "My_brain_verso.json"
+
+
+def test_a_location_starting_with_a_tilde_is_in_the_home_folder(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
+
+    folder, _ = project_paths("~/data", "My brain")
+
+    assert folder == tmp_path / "data" / "My_brain"
+
+
+def test_an_unknown_user_after_the_tilde_is_left_as_it_is(monkeypatch, tmp_path: Path):
+    """``Path.expanduser`` would raise here; the dialog refuses such a location."""
+    monkeypatch.chdir(tmp_path)
+
+    folder, _ = project_paths("~nosuchuser_verso/data", "P")
+
+    assert folder == tmp_path / "~nosuchuser_verso" / "data" / "P"
 
 
 def test_a_project_made_in_a_relative_location_does_not_depend_on_the_working_directory(
@@ -355,6 +379,8 @@ def _files(folder: Path) -> list[str]:
 
 def test_copy_project_files_copies_what_the_project_owns_but_not_its_exports(tmp_path: Path):
     source = _source_project(tmp_path)
+    # A working copy still being written (#132) is not copied.
+    (source / "thumbnails" / "s2-thumb.ome.tif.0123abcd.tmp").write_text("half")
     progress: list[tuple[int, int, str]] = []
 
     folder, project_file = copy_project_files(
@@ -371,7 +397,7 @@ def test_copy_project_files_copies_what_the_project_owns_but_not_its_exports(tmp
     ]
     assert (folder / "masks" / "s1-slice-mask.png").read_text() == "masks/s1-slice-mask.png"
     assert [(done, total) for done, total, _name in progress] == [(0, 3), (1, 3), (2, 3)]
-    assert len(_files(source)) == 5  # the source is left as it was
+    assert len(_files(source)) == 6  # the source is left as it was
 
 
 def test_copy_project_files_refuses_a_non_empty_folder(tmp_path: Path):

@@ -293,6 +293,23 @@ def test_an_added_section_does_not_inherit_what_a_removed_one_had_saved(harness,
     assert injection.masks == {}
 
 
+def test_an_added_image_whose_pixels_cannot_be_read_is_reported_and_left_out(harness, tmp_path):
+    good = tmp_path / "brain_s010.tif"
+    cut_short = tmp_path / "brain_s011.tif"  # its size reads, its pixels do not
+    for path in (good, cut_short):
+        tifffile.imwrite(path, np.full((200, 300), 7, np.uint8))
+    with open(cut_short, "r+b") as f:
+        f.truncate(cut_short.stat().st_size - 30000)
+    harness.picked = [str(good), str(cut_short)]
+
+    harness.add_images()
+
+    assert [s.original_path for s in harness.project.sections[3:]] == [str(good)]
+    assert len(harness.saved_ids()) == 4
+    assert "Some images skipped" in harness.boxes
+    assert harness.statuses[-1] == "Added 1 image(s) to the project"
+
+
 def test_cancelling_add_images_adds_none_of_them(harness, tmp_path, qtbot, monkeypatch):
     import threading
 

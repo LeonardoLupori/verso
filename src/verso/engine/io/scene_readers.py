@@ -121,7 +121,9 @@ def reduce_to_hwc(arr: np.ndarray, axes: str) -> np.ndarray:
     h, w = arr.shape[0], arr.shape[1]
     if arr.ndim == 2:
         return arr[:, :, np.newaxis]
-    return np.ascontiguousarray(arr.reshape(h, w, -1))
+    # A single channel axis needs no reshape: return the transposed view rather
+    # than a copy of a full-resolution image.
+    return arr if arr.ndim == 3 else arr.reshape(h, w, -1)
 
 
 # ---------------------------------------------------------------------------

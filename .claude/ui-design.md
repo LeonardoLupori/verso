@@ -265,6 +265,12 @@ styled as checkable pill buttons. Right-aligned: the current project name.
 - **File** — New Project… / Open Project… / Import ▸ (QuickNII / VisuAlign
   project…, Settings from VERSO project file…) / Save all / Save project as… /
   Revert to saved… / Quit.
+  - **New Project…** (and Import ▸ QuickNII / VisuAlign project…, and Save
+    project as…) asks for a name and a location and previews the folder it
+    will make. The location must be a full path (a leading `~` is the home
+    folder); a relative one is refused, since it would land in whatever folder
+    VERSO was started from. An image that cannot be read is reported and left
+    out when it is picked, not at the end.
   - **Revert to saved…** asks Yes / No, then drops every unsaved edit, the
     annotations' included, by reloading the project as last saved (the same
     reload as Discard all), on the same view and section. It is how to undo a
@@ -284,7 +290,8 @@ styled as checkable pill buttons. Right-aligned: the current project name.
     every slice index from the filenames again, overwriting indices typed by
     hand; unsaved edits are kept, see "Section ordering" in
     [data-model.md](data-model.md#section-ordering)).
-  - Add images to project…
+  - Add images to project… (an image whose size or pixels cannot be read is
+    reported and not added; the others are).
 - **Batch**
   - **Preprocess**: Autodetect slice masks; *Clear all slice masks*.
   - **Align**: Run DeepSlice; *Clear all alignments*.

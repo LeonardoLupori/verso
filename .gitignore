@@ -20,3 +20,5 @@ Visualign-master*
 !matlab/tests/fixtures/**/*.json
 # QuickNII/VisuAlign writer golden files — override the blanket *.json ignore.
 !tests/engine/quint_golden/*.json
+# Coverage data from `uv run pytest --cov`
+.coverage

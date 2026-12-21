@@ -333,6 +333,7 @@ def test_overlay_export_follows_rules_and_collects_errors(monkeypatch, tmp_path)
     assert [s.id for s in run.plan.skipped] == ["guess"]
     info = json.loads((run.out_dir / "export_info.json").read_text())
     assert info["no_alignment"]["sections"] == ["guess.tif"]
+    assert info["failed"] == ["broken.tif: unreadable image"]
 
 
 def test_a_cancelled_overlay_export_leaves_no_folder(monkeypatch, tmp_path):

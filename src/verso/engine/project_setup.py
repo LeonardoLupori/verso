@@ -25,6 +25,7 @@ No Qt imports here, so this stays usable from scripts and tests.
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -100,11 +101,13 @@ def project_paths(location: str | Path, name: str) -> tuple[Path, Path]:
 
     A project is a folder named after the project's slug, created inside
     ``location``; the project file ``{slug}_verso.json`` lives inside it.
-    Both are absolute, so the paths derived from them do not depend on the
-    working directory.
+    A leading ``~`` in ``location`` is the home folder. Both paths are
+    absolute, so the paths derived from them do not depend on the working
+    directory.
     """
     slug = slugify_project_name(name)
-    folder = Path(location).absolute() / slug
+    # os.path.expanduser leaves an unknown "~name" as it is (Path.expanduser raises).
+    folder = Path(os.path.expanduser(location)).absolute() / slug
     return folder, folder / f"{slug}{PROJECT_FILE_SUFFIX}"
 
 
@@ -365,7 +368,8 @@ def copy_project_files(
         for dirname in _COPIED_DIRNAMES
         if (source_folder / dirname).is_dir()
         for path in sorted((source_folder / dirname).rglob("*"))
-        if path.is_file()
+        # A .tmp file is a working copy still being written (_save_ome_tiff).
+        if path.is_file() and path.suffix != ".tmp"
     ]
     created_folder = not folder.exists()
     folder.mkdir(parents=True, exist_ok=True)

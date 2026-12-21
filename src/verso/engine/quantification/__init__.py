@@ -178,7 +178,7 @@ def _plan_sections(project: Project, project_dir: Path, rules: ExportRules | Non
 
 
 def _channel_plan(
-    project: Project, selected: list[str] | None, sample_path: Path
+    project: Project, selected: list[str] | None, sections: list[Section], project_dir: Path
 ) -> tuple[list[int], list[str]]:
     """Return ``(channel_indices, column_labels)`` for the selected channels.
 
@@ -187,13 +187,19 @@ def _channel_plan(
     the same one (``GFP`` and ``GFP+`` give ``GFP`` and ``GFP_2``), so no
     channel's columns replace another's. A number never makes a label that
     another channel has. Channels come in project order; a name
-    that several channels share selects all of them.
-    """
-    names_all = [c.name for c in project.channels]
-    if not names_all:
-        from verso.engine.io.image_io import probe_channels
+    that several channels share selects all of them. A project without a
+    channel list uses the first section's image's channels.
 
-        names_all = probe_channels(sample_path)
+    Raises:
+        QuantificationError: For an unknown channel name, or, when channels are
+            selected, for an image whose number of channels differs from the
+            channel list (checked before any pixel is read).
+    """
+    from verso.engine.io.image_io import probe_channels
+
+    names_all = [c.name for c in project.channels] or probe_channels(
+        _resolve_original(sections[0], project_dir), sections[0].scene_index
+    )
     slugs = [slugify(name, "channel") for name in names_all]
     labels: list[str] = []
     for i, slug in enumerate(slugs):
@@ -204,11 +210,21 @@ def _channel_plan(
                 label = f"{slug}_{n}"
         labels.append(label)
     if selected is None:
-        return list(range(len(names_all))), labels
-    for n in selected:
-        if n not in names_all:
-            raise QuantificationError(f"Unknown channel {n!r}; available: {names_all}")
-    idxs = [i for i, n in enumerate(names_all) if n in selected]
+        idxs = list(range(len(names_all)))
+    else:
+        for n in selected:
+            if n not in names_all:
+                raise QuantificationError(f"Unknown channel {n!r}; available: {names_all}")
+        idxs = [i for i, n in enumerate(names_all) if n in selected]
+    if idxs:
+        for section in sections:
+            path = _resolve_original(section, project_dir)
+            n_image = len(probe_channels(path, section.scene_index))
+            if n_image != len(names_all):
+                raise QuantificationError(
+                    f"{section.image_key} has {n_image} channel(s), but the project lists "
+                    f"{len(names_all)}. Every image must have the project's channels."
+                )
     return idxs, [labels[i] for i in idxs]
 
 
@@ -335,7 +351,7 @@ def _run_pixel_analysis(
     reg, proj, atl, pdir = _prepare(project, project_dir, atlas, options)
     plan = _plan_sections(proj, pdir, rules)
     sections = plan.sections
-    idxs, names = _channel_plan(proj, options.channels, _resolve_original(sections[0], pdir))
+    idxs, names = _channel_plan(proj, options.channels, sections, pdir)
     agg = _aggregator(atl, options)
     scope_fn = scope_factory(proj, pdir)
     tick = _make_ticker(on_progress, len(sections), should_cancel)
@@ -584,8 +600,7 @@ def quantify_dots(
     series = _load_annotation(pdir, annotation, kind="points")
     coords_by_image = point_coords_by_image(series.points)
 
-    sample = _resolve_original(sections[0], pdir)
-    intensity_idxs, intensity_labels = _channel_plan(proj, intensity_channels or [], sample)
+    intensity_idxs, intensity_labels = _channel_plan(proj, intensity_channels or [], sections, pdir)
     agg = _aggregator(atl, options)
     tick = _make_ticker(on_progress, len(sections), should_cancel)
 

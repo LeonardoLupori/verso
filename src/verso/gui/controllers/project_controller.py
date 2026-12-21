@@ -614,8 +614,11 @@ class ProjectController:
 
         scale = project.working_scale
 
-        def prepare(on_progress, should_cancel) -> None:
-            """Make the thumbnails of the new sections, which are not in the project yet."""
+        def prepare(on_progress, should_cancel) -> list[str]:
+            """Make the thumbnails of the new sections, which are not in the project yet.
+
+            Returns the ids of the sections whose image could not be read.
+            """
             generate_working_copies(
                 new_sections, scale, on_progress=on_progress, should_cancel=should_cancel
             )
@@ -623,14 +626,26 @@ class ProjectController:
                 raise Cancelled
             # Registration needs each image's size; project creation records it, and
             # Add images here (#75).
-            fill_section_dimensions(new_sections, project_path.parent, scale)
+            return fill_section_dimensions(new_sections, project_path.parent, scale)
 
-        def add(_result: None) -> None:
-            project.sections.extend(new_sections)  # at the end: the selection stays valid
-            for section in new_sections:
+        def add(failed: list[str]) -> None:
+            unreadable = [s for s in new_sections if s.id in failed]
+            added = [s for s in new_sections if s.id not in failed]
+            if unreadable:
+                names = "\n".join(f"  • {Path(s.original_path).name}" for s in unreadable)
+                QMessageBox.warning(
+                    self._window,
+                    "Some images skipped",
+                    f"{len(unreadable)} image(s) were not added because they could not "
+                    f"be read:\n\n{names}",
+                )
+            if not added:
+                return
+            project.sections.extend(added)  # at the end: the selection stays valid
+            for section in added:
                 self._state.saved_steps.record(section, "align", "warp")
             self.on_sections_reordered()
-            self._state.show_status(f"Added {len(new_sections)} image(s) to the project")
+            self._state.show_status(f"Added {len(added)} image(s) to the project")
 
         # Cancel adds no image; the thumbnails already made stay on disk, as cache.
         self._add_images_job = BackgroundJob(
@@ -668,7 +683,8 @@ class ProjectController:
                 self._window,
                 "Channel count differs",
                 f"The project expects {expected} channel(s), but some added images "
-                f"differ:\n\n{lines}\n\nThey may not display correctly.",
+                f"differ:\n\n{lines}\n\nThey may not display correctly, and Quantify "
+                "will refuse a project whose images have different channel counts.",
             )
 
     def remove_sections(self, section_ids: list[str]) -> None:

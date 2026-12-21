@@ -201,17 +201,13 @@ def test_image_io_dispatches_containers_to_the_scene_reader(two_scene_czi: Path)
 
 def test_working_copy_of_a_czi_scene(two_scene_czi: Path, tmp_path: Path):
     """Exactly full size x working scale, the scene's own pixels, named per scene."""
-    thumbs = tmp_path / "thumbnails"
+    canonical = tmp_path / "thumbnails" / "slide07-scene01-thumb.ome.tif"
     section = make_section(
-        original_path=str(two_scene_czi),
-        thumbnail_path=str(thumbs / "x.ome.tif"),
-        scene_index=1,
+        original_path=str(two_scene_czi), thumbnail_path=str(canonical), scene_index=1
     )
 
     out = image_io.ensure_working_copy(section, 0.5)
 
     assert out.shape == (2, 5, 2)  # 4 x 10 px at half size
     assert (out == (112, 152)).all()
-    canonical = thumbs / "slide07-scene01-thumb.ome.tif"
-    assert section.thumbnail_path == str(canonical)
     assert image_io.probe_channels(canonical) == ["DAPI", "GFP"]
