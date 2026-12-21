@@ -114,6 +114,7 @@ instead put the exported overlay's warp in the wrong place (#71).
 | `warp_overlay(overlay, src_px, dst_px, work_w, work_h)` | Compute the backward remap and apply `cv2.remap`; returns the warped overlay (same shape/dtype). Do **not** pass corner anchors — they are added internally. |
 | `find_atlas_position(s, t, src_px, dst_px, work_w, work_h)` | Given a section-space cursor `(s, t) ∈ [0, 1]`, return the matching atlas-space `(u, v)`. Used by the Warp view to display atlas region labels under the cursor. |
 | `warp_points_section_to_atlas` / `warp_points_atlas_to_section(points_norm, src_px, dst_px, work_w, work_h)` | Batch point mapping in either direction; used by `VersoRegistration`, quantification and both image exports. |
+| `folded_triangles(src_px, dst_px, work_w, work_h)` | Triangles of the warp mesh that the control points fold over; the automatic control points' fold guard uses it (see [auto-registration.md](auto-registration.md)). |
 
 `build_backward_remap(h, w, src_px, dst_px, work_w, work_h)` produces the
 `(map_x, map_y)` arrays consumed by `warp_overlay`. All of these take the
@@ -140,8 +141,12 @@ Two things keep a CP drag responsive on top of this:
 - **The atlas slice is cached.** `slice_outline` (the affine atlas slice,
   ~15 ms at 640 px / ~54 ms at 1280 px) does *not* change while only the
   control points move, so `SectionCanvasPanel` caches it (keyed on mode /
-  plane / colour / sample size) and re-warps the cached slice each frame.
-  Only `warp_overlay` runs per tick — the table above.
+  plane / colour / sample size / atlas) and re-warps the cached slice each
+  frame. Only `warp_overlay` runs per tick — the table above. The panel also
+  keeps the slice shown before the current one (`_previous_slice`), so the
+  release of a drag finds the settled-size slice again instead of sampling it
+  anew. A pan, or a zoom that leaves the outline's sample size unchanged,
+  redraws nothing (`_refresh_outline_overlay`).
 - **The drag cap.** While a CP is held the outline samples at
   `_OUTLINE_DRAG_MAX_SIDE` instead of the settled `_OUTLINE_MAX_SIDE`, then
   snaps back to full resolution on release. The Warp view toggles this via
@@ -149,7 +154,9 @@ Two things keep a CP drag responsive on top of this:
   (Align does the same from the first move of a drag to its release).
 
 `WarpView._warp_timer` (33 ms interval, ~30 fps) throttles the
-`update_overlay` calls during a CP drag so we don't saturate the sampler.
+`update_overlay` calls during a CP drag so we don't saturate the sampler; a
+tick re-warps only when the point moved since the previous one, so a point
+held still costs nothing.
 
 ### cv2.remap notes
 

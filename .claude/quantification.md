@@ -57,14 +57,20 @@ on-disk-oriented map of atlas region IDs, and a boolean mask marking which pixel
 are in scope.* This is the single place all coordinate-frame subtleties are
 resolved.
 
-### 3.1 Region labels (already implemented)
+### 3.1 Region labels
 
 `VersoRegistration.image_to_atlas(section, kind="annotation", space="full")`
 returns an `(H, W)` int32 region-ID array **pixel-matched to the on-disk
 original image**, having already applied the section's affine anchoring, the
 Delaunay warp, and the preprocessing flips internally. `0` = background /
-out-of-atlas. It streams in row-tiles, so memory is bounded regardless of image
-size. This is exactly what we need — no new coordinate code.
+out-of-atlas. Quantification calls the method behind it,
+`VersoRegistration._atlas_maps`, through `region_map`: it samples the label map
+and, when hemispheres are split, the hemisphere map in **one pass**, because the
+warp and the pixel → voxel mapping are the costly part and the same for both.
+The image is processed in row chunks of `_IMAGE_TO_ATLAS_CHUNK_PIXELS`
+(500 000 px), `_IMAGE_TO_ATLAS_WORKERS` (up to 4) at a time on a thread pool, so
+memory stays bounded whatever the image size. The maps are identical to
+`image_to_atlas`'s.
 
 ### 3.2 Frame reconciliation (numerical-correctness critical)
 
@@ -72,10 +78,10 @@ size. This is exactly what we need — no new coordinate code.
 already live in the **on-disk (un-flipped)** frame, so the only reconciliation
 needed is a resolution rescale — **no flips**.
 
-- **Raw pixels** — `load_image(original_path)`, on-disk frame, native dtype. Must
-  **not** be contrast-stretched (the cached working thumbnail *is* stretched —
-  see `to_multichannel` → `_stretch_per_channel` — and is therefore unusable for
-  intensity). We add a raw, un-stretched full-res loader.
+- **Raw pixels** — `load_full_res_raw(original_path, scene_index)`
+  (`engine/io/image_io.py`), on-disk frame, native dtype, all channels. Must
+  **not** be contrast-stretched (the cached working thumbnail *is* stretched by
+  `_stretch_per_channel` and is therefore unusable for intensity).
 - **Region labels** — `image_to_atlas(space="full")`, on-disk frame. ✔ (it applies
   the section's flips *internally* so the returned array indexes on-disk pixels.)
 - **Slice / area masks** — stored in the **on-disk working-res frame** (the Prep
@@ -90,7 +96,8 @@ needed is a resolution rescale — **no flips**.
   matching `coord_image_to_atlas(space="full")` directly.
 
 The **scope mask** per section is then (no `label > 0` term — see §2):
-- **Intensity**: `slice_mask` (or the whole frame when unmasked + box ticked).
+- **Intensity**: `slice_mask` (or the whole frame when the section has none and
+  the `no_mask` rule is `"whole_image"`).
 - **Area annotation**: `slice_mask ∧ area_mask`.
 - **Dots per-region footprint**: same as intensity (defines `n_pixels`).
 
@@ -98,8 +105,9 @@ Pixels inside the scope whose `region_id` is `0` (out-of-brain or out-of-atlas)
 are **kept** and pooled into a `region_id 0` row — the slice mask is the only
 silent filter.
 
-`region_map(reg, section, atlas, *, slice_mask_policy) -> (labels, scope)` is the
-one function that assembles this. **All mask/label resizing uses nearest-neighbour**
+`region_map(reg, atlas, section, *, split_hemispheres) -> (labels, scope, hemi)`
+(`quantification/region_map.py`) is the one function that assembles this; the
+analyses then narrow `scope` (`area_scope` for an area annotation). **All mask/label resizing uses nearest-neighbour**
 (these are integer maps): the working→full-res mask upsample and the area-mask
 upsample. The atlas labels are not resized at all: `image_to_atlas` maps every
 full-resolution pixel to its atlas voxel and reads the label there
@@ -112,8 +120,8 @@ full-resolution pixel to its atlas voxel and reads the label there
 All three pool across slices region-by-region (the default). With `per_slice=True`
 the same region accumulator is simply kept per section instead of merged, so every
 description below applies unchanged to a single slice's pixels/dots. Region
-metadata (`acronym`, `name`) comes from brainglobe (`AtlasVolume` gains a small
-public accessor over `self._bg.structures`).
+metadata (`acronym`, `name`) comes from brainglobe through
+`AtlasVolume.region_meta`.
 
 ### 4.1 Image intensity
 
@@ -165,7 +173,7 @@ For the user-selected `PointSeries`:
   - optional `mean_intensity_ch_<Name>` per chosen channel: mean of raw pixels in
     a disk of the given diameter (original px) centred on the dot (1 px = the
     dot's pixel),
-  - columns: `x, y, image, x_ccf, y_ccf, z_ccf, region_id, acronym[, mean_intensity_ch_…]`.
+  - columns: `x, y, image, x_ccf, y_ccf, z_ccf, region_id, acronym[, hemisphere][, mean_intensity_ch_…]`.
 - **Per-region table** — `region_id, acronym, name, n_pixels, n_dots,
   dots_density` where `n_pixels` is the region footprint from `region_map`
   (pooled), `n_dots` counts kept dots per region, `dots_density = n_dots /
@@ -194,10 +202,11 @@ it is correct for asymmetric atlases too.
 > keeps quantification consistent with what the user sees and with QuickNII/PyNutil;
 > the QuickNII import/export path (`quint_io._to_quicknii_convention`) is unchanged.
 
-- **Sampling.** A new `AtlasVolume.sample_hemispheres_at` mirrors
+- **Sampling.** `AtlasVolume.sample_hemispheres_at` mirrors
   `sample_labels_at` (the same voxel selection), and
-  `VersoRegistration.image_to_atlas` gained a `kind="hemisphere"` that carries it
-  through the **same** affine + Delaunay + flip warp as the region labels. The
+  `VersoRegistration.image_to_atlas` has a `kind="hemisphere"` that carries it
+  through the **same** affine + Delaunay + flip warp as the region labels;
+  `region_map` gets both maps from the same pass (§3.1). The
   per-pixel hemisphere map is therefore pixel-matched 1:1 with the label map — no
   separate binary subvolumes, no separate warp geometry. `region_map(...,
   split_hemispheres=True)` returns `(labels, scope, hemi)`; otherwise `hemi` is
@@ -302,7 +311,7 @@ Aggregated outputs, produced on request (none / mid / coarse / both):
 
 ## 7. Engine module layout
 
-Convert the `engine/quantification.py` stub into a package:
+The package:
 
 ```
 engine/quantification/
@@ -318,14 +327,14 @@ src/verso/resources/
     region_sets.json   # bundled membership table (generated; ships with VERSO)
 engine/io/
     quant_export.py    # write records → exports/quantification_<ts>/*.csv (stdlib csv)
-engine/io/image_io.py  # + load_full_res_raw(section): un-stretched original, native dtype
-engine/atlas.py        # + region_meta(id) -> (acronym, name); structure_id_path accessor
+engine/io/image_io.py  # load_full_res_raw(path, scene_index): un-stretched original, native dtype
+engine/atlas.py        # region_meta(id) -> (acronym, name); structure_id_path(id)
 scripts/
     generate_region_sets.py   # AllenSDK regeneration of region_sets.json
 ```
 
-New public exports in `engine/__init__.py`: `quantify_intensity`, `quantify_area`,
-`quantify_dots`, `QuantifyOptions`.
+Public exports in `engine/__init__.py`: `quantify_intensity`, `quantify_area`,
+`quantify_dots`, `QuantifyOptions`, `QuantificationError`.
 
 **MATLAB parity**: quantification is added as **standalone functions that *use*
 `VersoRegistration` internally**, not as new public methods on `VersoRegistration`.
@@ -412,8 +421,7 @@ The completion dialog links the output folder and names any fallbacks applied.
 **Create**: `engine/quantification/{__init__,region_map,intensity,area,dots,aggregate,tables}.py`,
 `src/verso/resources/region_sets.json`, `engine/io/quant_export.py`,
 `scripts/generate_region_sets.py`, `gui/dialogs/quantify_dialog.py`, engine tests
-under `tests/engine/` (`test_region_map`, `test_intensity`, `test_area`,
-`test_dots`, `test_aggregate`, `test_quant_export`).
+in `tests/engine/test_quantification.py` (one file for every part below).
 
 **Modify**: `engine/__init__.py`, `engine/io/image_io.py` (raw loader),
 `engine/atlas.py` (region metadata accessor), `gui/menus.py`,
@@ -466,8 +474,10 @@ writes the expected CSVs; confirm intensity works with no annotations at all.
 2–3. **No median.** Removed everywhere — only mean and `tot` are emitted, computed
    from running `bincount` sums with no per-region value storage or histograms.
    This drops the plan's most expensive/fiddly piece entirely.
-4. **Slice-mask gate — confirmed.** "Unticked box ∧ some section unmasked" **aborts**
-   (parity with the warp gate), same as missing CPs.
+4. **Slice-mask gate — confirmed.** A section without a slice mask stops the run
+   by default, like a missing alignment or missing control points; the project's
+   `no_mask` rule can switch it to the whole image (see §2, "Which sections are
+   used").
 5. **Frame assumptions — resolved.** Points and masks are stored in the on-disk
    frame (verified in the GUI render paths, §3.2), so no flip reconciliation is
    needed. Unit tests still assert it on a flipped synthetic section.

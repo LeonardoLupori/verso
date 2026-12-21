@@ -56,9 +56,8 @@ levels add `*_mid.csv` / `*_coarse.csv` companions. See
 [quantification.md](quantification.md).
 
 Original full-resolution images are **not copied**. `project.json` stores
-their absolute paths in `section.original_path`. Only working copies
-(see "Resolution tiers" below) and filmstrip thumbnails live in the
-project folder.
+their absolute paths in `section.original_path`. Of the images, only the
+working copies (see "Resolution tiers" below) live in the project folder.
 
 **Removing an image deletes what the project holds for it.** An annotation
 entry (a point in `points.csv`, an area's `masks/<image>.png`) belongs to a
@@ -88,9 +87,10 @@ Top level:
   "interpolation_axis": "AP",
   "channels": [ ... ],
   "cp_size": 10,
-  "cp_shape": "Cross",
+  "cp_shape": "Circle",
   "cp_color": "#fff500",
   "working_scale": 0.2,
+  "elastix_params": null,
   "export_rules": {
     "no_alignment": "stop",
     "no_control_points": "stop",
@@ -108,7 +108,8 @@ Top level:
 | `interpolation_axis` | str | Brain axis the cutting series runs along: `"AP"` (coronal, default), `"ML"` (sagittal), or `"DV"` (horizontal). Set at project creation; drives the anchoring voxel axis used by `propagate_series_anchorings`. See "Interpolation axis" below. |
 | `channels` | `list[ChannelSpec]` | Project-wide channel display settings (shared across all sections). |
 | `cp_size` / `cp_shape` / `cp_color` | int / str / hex | Warp control-point drawing style, project-wide. |
-| `working_scale` | float | Ratio `working_long_side / original_long_side`, **uniform across all sections**. Derived once at import from the largest image so its longest side fits within `THUMBNAIL_MAX_SIDE` (2000 px); see `compute_working_scale` in `engine/io/image_io.py`. Full-resolution export scales back up by this factor. Default `0.2`. |
+| `working_scale` | float | Ratio `working_long_side / original_long_side`, **uniform across all sections**. Derived once at import from the largest image so its longest side fits within `THUMBNAIL_MAX_SIDE` (2000 px); see `compute_working_scale` in `engine/io/image_io.py`. Full-resolution export scales back up by this factor. `0.2` (`WORKING_SCALE` in `engine/constants.py`) only when no image size could be read. |
+| `elastix_params` | `ElastixParams` \| `null` | Parameters of the automatic control points (`engine/model/elastix.py`), edited in the Warp view's parameter dialog. `null` = the built-in defaults, until the user edits them. See [auto-registration.md](auto-registration.md#parameters-elastixparams). |
 | `export_rules` | `ExportRules` | What every export does when a section is missing a step: `no_alignment` = `"stop"` \| `"skip"`, `no_control_points` = `"stop"` \| `"alignment_only"`, `no_mask` = `"stop"` \| `"whole_image"`. All `"stop"` by default. Edited in Export ▸ Export rules…; see "Export rules" below. |
 | `sections` | `list[Section]` | Sections in the cutting series. |
 
@@ -118,7 +119,8 @@ VERSO is in **early development: there is no schema migration or backward-compat
 support.** The `version` field is stamped on every saved file (always `"1.0"`) but
 nothing reads it. Every other key that `to_dict` writes is required: `from_dict` reads
 each one with `d[key]`, so a file that lacks one does not load (only `Alignment.source`
-and `Alignment.anchoring`, written when set, may be missing; unknown keys are ignored).
+and `Alignment.anchoring`, written when set, may be missing; `elastix_params` must be
+present but may be `null`; unknown keys are ignored).
 When the schema changes, expect to recreate projects rather than migrate them.
 
 Derived metadata is filled at project creation (`engine/io/project_metadata.py`), so
@@ -172,13 +174,17 @@ Rules:
 ### `ChannelSpec`
 
 ```json
-{ "name": "DAPI", "color": [0, 0, 255], "scale": 1.0, "visible": true }
+{ "name": "DAPI", "color": [0, 0, 255], "scale": 1.0, "gamma": 1.0, "visible": true }
 ```
 
 - `color`: RGB triple in `[0..255]`.
-- `scale`: brightness multiplier (driven by the Image →
-  Adjust channels/brightness dialog).
+- `scale`: brightness multiplier and `gamma`: display gamma, both set in the
+  Image ▸ Channels… dialog.
 - `visible`: per-channel visibility.
+
+All four keys are required in the file. These are display settings only; exports
+composite the channels with them (`composite_channels`), quantification reads the
+raw pixels.
 
 ### `Section`
 
@@ -201,9 +207,9 @@ Rules:
 | `id` | str | Stable identifier (used internally; not user-edited). Breaks ties when two sections share a `slice_index`. |
 | `slice_index` | int | Section's physical position along the project's interpolation axis (e.g. AP). Ground truth for ordering everywhere (overview / filmstrip / interpolation). **Need not be contiguous** (1, 2, 18, 19 encodes a gap) and **may repeat** (a slice that broke into several images shares one index). Guessed from filenames on import via `guess_slice_indices` and editable afterwards in the overview `#` column. |
 | `original_path` | str | Absolute path to the full-resolution source image. For multi-scene container formats (CZI) several sections share one path, distinguished by `scene_index`. |
-| `scene_index` | int | Index of the scene/image within a multi-scene container file (CZI). `0` for single-image formats and the first scene of a container. Defaults to `0` for pre-existing project files. A non-zero index adds `-scene{NN}` to every file name derived from the section (thumbnail, slice mask, QuickNII/VisuAlign PNG, overlay export, quantification folder) through `image_file_stem` / `Section.file_stem`, so scenes of one file never share a name. |
-| `resolution_original_wh` | `[int, int]` | Pixel dimensions `[width, height]` of the original (full-resolution) image. Cached so the file alone maps pixels ↔ atlas voxels; `[0, 0]` until populated (added in v1.2). |
-| `resolution_thumbnail_wh` | `[int, int]` | Pixel dimensions `[width, height]` of the working-resolution thumbnail. `[0, 0]` until populated (added in v1.2). |
+| `scene_index` | int | Index of the scene/image within a multi-scene container file (CZI). `0` for single-image formats and the first scene of a container. Required in the file. A non-zero index adds `-scene{NN}` to every file name derived from the section (thumbnail, slice mask, QuickNII/VisuAlign PNG, overlay export, quantification folder) through `image_file_stem` / `Section.file_stem`, so scenes of one file never share a name. |
+| `resolution_original_wh` | `[int, int]` | Pixel dimensions `[width, height]` of the original (full-resolution) image. Cached so the file alone maps pixels ↔ atlas voxels; `[0, 0]` until populated. |
+| `resolution_thumbnail_wh` | `[int, int]` | Pixel dimensions `[width, height]` of the working-resolution thumbnail. `[0, 0]` until populated. |
 
 ### `Preprocessing`
 
@@ -382,7 +388,7 @@ Three tiers exist; transforms must be explicit at the boundaries.
 |---|---|---|
 | Full resolution | Original on disk (e.g. 20000 × 15000). | Loaded only for export. |
 | Working resolution | `Project.working_scale × full`. | All interactive operations — masks, anchoring, control points — happen here. Cached as a multichannel OME-TIFF in `thumbnails/<stem>-thumb.ome.tif`. |
-| Filmstrip thumbnail | Long side ≤ `FILMSTRIP_MAX_SIDE` (150 px). | RGB composite generated on demand. |
+| Filmstrip thumbnail | Long side ≤ `FILMSTRIP_MAX_SIDE` (150 px). | Grey tile made on demand from the working copy (the brightest channel at each pixel), never written to disk (`load_filmstrip_thumbnail`). |
 
 Scaling factor `Project.working_scale = working_long_side / original_long_side`
 is uniform across all sections (derived at import from the largest image, so
@@ -443,8 +449,8 @@ the cutting series runs along. It is one of:
 
 The user picks the orientation at project creation (the New Project
 dialog shows the friendly slicing-orientation labels; the JSON stores
-the axis name). Currently read-only after creation. Defaults to
-`"AP"` for back-compat with v1.0 project files.
+the axis name). Currently read-only after creation. The key is required in
+the file.
 
 `Project.interpolation_axis_index` returns the matching integer for
 engine math. Mappings live in `engine/model/project.py` as
@@ -495,15 +501,16 @@ position rather than being merged.
 ## Persistence rules
 
 - The project file is written only when the user explicitly saves a
-  view's draft, runs Save all / Save project as, triggers a batch / export
-  action, toggles a flip, changes a setting (channels, control-point
+  view's draft, runs Save all / Save project as, runs a batch action,
+  toggles a flip, changes a setting (channels, control-point
   style, export rules, elastix parameters) or edits the section list.
 - Whatever triggers the write, each section's `alignment` and `warp` are
   written as last saved (`SavedSteps` in `engine/drafts.py`, held by
   `AppState.saved_steps`), never as edited on screen. Everything else is
   written as it is in memory.
-- Mask PNGs are written only on `PrepView.save()` (or deleted on
-  `PrepView.clear()` / batch wipe).
+- Mask PNGs are written only when a Prep draft is saved (Prep's Save or
+  Save all, through `commit_prep_draft` in `engine/drafts.py`), and deleted
+  only by Prep's Reset, Remove from project or *Clear all slice masks*.
 - Control points, anchorings, statuses live entirely in `Section`. The GUI
   persists them through `ProjectController.write_project` (the saved steps
   above); a script persists them with `Project.save(path)`.
