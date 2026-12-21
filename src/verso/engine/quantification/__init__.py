@@ -488,7 +488,7 @@ def _dots_unit(
     coords_by_image: dict,
     agg: RegionAggregator | None,
     intensity_idxs: list[int],
-    all_names: list[str],
+    intensity_labels: list[str],
     dot_diameter_px: float,
     tick: Callable[[Section], None] | None = None,
 ) -> tuple[dict, dict]:
@@ -525,7 +525,7 @@ def _dots_unit(
             hemi=hemi,
             raw=raw,
             intensity_channels=intensity_idxs,
-            channel_names=all_names,
+            channel_labels=intensity_labels,
             dot_diameter_px=dot_diameter_px,
         )
         per_dot.extend(recs)
@@ -585,11 +585,7 @@ def quantify_dots(
     coords_by_image = point_coords_by_image(series.points)
 
     sample = _resolve_original(sections[0], pdir)
-    if intensity_channels:
-        intensity_idxs, _ = _channel_plan(proj, intensity_channels, sample)
-    else:
-        intensity_idxs = []
-    _, all_names = _channel_plan(proj, None, sample)
+    intensity_idxs, intensity_labels = _channel_plan(proj, intensity_channels or [], sample)
     agg = _aggregator(atl, options)
     tick = _make_ticker(on_progress, len(sections), should_cancel)
 
@@ -609,7 +605,7 @@ def quantify_dots(
                 coords_by_image,
                 agg,
                 intensity_idxs,
-                all_names,
+                intensity_labels,
                 dot_diameter_px,
                 tick,
             )
@@ -628,7 +624,7 @@ def quantify_dots(
         coords_by_image,
         agg,
         intensity_idxs,
-        all_names,
+        intensity_labels,
         dot_diameter_px,
         tick,
     )

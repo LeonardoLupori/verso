@@ -12,6 +12,7 @@ are re-ordered to the Allen convention (``x=AP, y=DV, z=LR`` microns).
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -54,8 +55,8 @@ def process_section_dots(
     *,
     hemi: np.ndarray | None = None,
     raw: np.ndarray | None = None,
-    intensity_channels: list[int] | None = None,
-    channel_names: list[str] | None = None,
+    intensity_channels: Sequence[int] = (),
+    channel_labels: Sequence[str] = (),
     dot_diameter_px: float = 1.0,
 ) -> tuple[list[dict], dict[tuple[int, int | None], int]]:
     """Quantify one section's dots.
@@ -73,7 +74,7 @@ def process_section_dots(
             gets a ``hemisphere`` column and counts are keyed per hemisphere.
         raw: ``(H, W, C)`` raw pixels, required only if ``intensity_channels`` given.
         intensity_channels: Channel indices to measure ``mean_intensity`` for.
-        channel_names: Channel display names (for column naming), indexed by channel.
+        channel_labels: The column label of each of ``intensity_channels``.
         dot_diameter_px: Disk diameter (original px) for ``mean_intensity``.
 
     Returns:
@@ -98,7 +99,6 @@ def process_section_dots(
 
     h, w = labels.shape
     ccf = reg.coord_image_to_atlas(section.id, pts, space="full", units="um")  # (N,3) LR,AP,DV
-    ic = intensity_channels or []
 
     for i in range(len(pts)):
         x, y = float(pts[i, 0]), float(pts[i, 1])
@@ -123,11 +123,10 @@ def process_section_dots(
         hval = int(hemi[yi, xi]) if hemi is not None else None
         if hval is not None:
             row["hemisphere"] = atlas.hemisphere_label(hval)
-        if ic and raw is not None:
+        if intensity_channels and raw is not None:
             rr, cc = _disk_pixels(raw.shape, x, y, xi, yi, dot_diameter_px)
-            for c in ic:
-                cname = channel_names[c] if channel_names and c < len(channel_names) else f"Ch {c}"
-                row[channel_column("mean_intensity", cname)] = float(np.mean(raw[rr, cc, c]))
+            for c, label in zip(intensity_channels, channel_labels, strict=True):
+                row[channel_column("mean_intensity", label)] = float(np.mean(raw[rr, cc, c]))
         records.append(row)
         key = (rid, hval)
         n_dots[key] = n_dots.get(key, 0) + 1

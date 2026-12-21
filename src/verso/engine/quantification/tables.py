@@ -10,19 +10,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from verso.engine.io.annotation_io import slugify
-
 if TYPE_CHECKING:
     from verso.engine.atlas import AtlasVolume
 
 
-def channel_column(prefix: str, channel_name: str) -> str:
+def channel_column(prefix: str, channel_label: str) -> str:
     """Column name for a per-channel statistic, e.g. ``mean_ch_DAPI``.
 
-    The channel name is slugified (filesystem/CSV-safe) with the same helper used
-    for annotation folders, so ``"Ch 0"`` → ``mean_ch_Ch_0``.
+    ``channel_label`` is the channel's name made safe and unique for a column
+    (see ``_channel_plan`` in the package), so ``"Ch 0"`` is ``mean_ch_Ch_0``.
     """
-    return f"{prefix}_ch_{slugify(channel_name)}"
+    return f"{prefix}_ch_{channel_label}"
 
 
 def sort_region_keys(keys) -> list[tuple[int, int | None]]:
@@ -57,7 +55,7 @@ def intensity_rows(
         totals: ``(region_id, hemi) -> [sum_ch0, sum_ch1, …]`` (aligned with
             ``channel_names``).
         atlas: For region acronym/name lookup.
-        channel_names: Channel display names, in output column order.
+        channel_names: Channel column labels, in output column order.
 
     Returns:
         One dict per ``(region, hemisphere)`` bucket, sorted by region then

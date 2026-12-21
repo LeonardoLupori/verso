@@ -258,7 +258,6 @@ def test_match_to_raw_resizes_labels_nearest():
 
 def test_channel_column_naming():
     assert channel_column("mean", "DAPI") == "mean_ch_DAPI"
-    assert channel_column("tot", "Ch 0") == "tot_ch_Ch_0"
 
 
 # ---------------------------------------------------------------------------
@@ -626,7 +625,7 @@ def test_channels_whose_names_give_one_column_name_keep_their_own_columns(tmp_pa
         (["DAPI", "dapi"], ["DAPI", "dapi"]),  # columns tell letter case apart
         (["GFP", "GFP+", "GFP_2"], ["GFP", "GFP_3", "GFP_2"]),  # GFP_2 is taken
         (["a", "a", "a"], ["a", "a_2", "a_3"]),
-        (["///"], ["channel"]),
+        (["///", "Ch 0"], ["channel", "Ch_0"]),
     ],
 )
 def test_channel_labels_are_unique_and_keep_a_name_that_is_its_own_slug(names, labels):
