@@ -51,7 +51,7 @@ def test_a_pan_shifts_the_plane_by_the_dragged_fraction_of_the_image(align):
         [-45.6, 264.0, -32.0, 456.0, 0.0, 0.0, 0.0, 0.0, 320.0]
     )
     assert state.is_dirty("s0", "align")
-    view._end_pan_run()  # the drag ends: the move is reported
+    view._end_drag()  # the drag ends: the move is reported
     assert emitted == [section.alignment.current_anchoring]
     assert section.alignment.stored_anchoring == CORONAL_25UM  # a draft until saved
 
@@ -158,12 +158,12 @@ def test_a_navigator_drag_ends_when_the_navigator_is_hidden(align):
     sagittal = view._navigator._sag
     sagittal._on_canvas_pressed(50.0, 40.0)
     sagittal._on_canvas_moved(60.0, 40.0)
-    assert view._navigator.is_dragging and view._pan_run_active
+    assert view._navigator.is_dragging and view._drag_active
 
     view.hide()
 
     assert not view._navigator.is_dragging
-    assert not view._pan_run_active
+    assert not view._drag_active
 
 
 @pytest.mark.usefixtures("blank_images")

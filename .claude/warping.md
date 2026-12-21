@@ -146,7 +146,7 @@ Two things keep a CP drag responsive on top of this:
   `_OUTLINE_DRAG_MAX_SIDE` instead of the settled `_OUTLINE_MAX_SIDE`, then
   snaps back to full resolution on release. The Warp view toggles this via
   `SectionCanvasPanel.set_overlay_fast()` in its drag start/end handlers
-  (Align does the same around its space+drag pan run).
+  (Align does the same from the first move of a drag to its release).
 
 `WarpView._warp_timer` (33 ms interval, ~30 fps) throttles the
 `update_overlay` calls during a CP drag so we don't saturate the sampler.

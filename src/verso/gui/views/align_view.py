@@ -67,7 +67,7 @@ class AlignView(BaseCanvasView):
         # or in the navigator, are one undo step: a run, from the first move to
         # the release of the mouse.
         self._active = False
-        self._pan_run_active = False
+        self._drag_active = False
         # In a drag the plane moves on every mouse-move event, which arrive faster
         # than a render takes, so it is rendered at most once per _DRAG_RENDER_MS,
         # always with the latest plane. The timer running means "not shown yet".
@@ -99,7 +99,7 @@ class AlignView(BaseCanvasView):
 
         self._navigator = NavigatorPanel()
         self._navigator.anchoring_changed.connect(self._on_navigator_changed)
-        self._navigator.drag_ended.connect(self._end_pan_run)
+        self._navigator.drag_ended.connect(self._end_drag)
         self._navigator.scale_requested.connect(self._scale_overlay)
         body.addWidget(self._navigator)
 
@@ -117,7 +117,7 @@ class AlignView(BaseCanvasView):
 
     def _wire_panel(self) -> None:
         self._panel.overlay_panned.connect(self._on_overlay_panned)
-        self._panel.canvas_drag_ended.connect(lambda _x, _y: self._end_pan_run())
+        self._panel.canvas_drag_ended.connect(self._end_drag)
         self._panel.overlay_rotated.connect(self._on_overlay_rotated)
         self._panel.overlay_scaled.connect(self._on_overlay_scaled)
         self._panel.overlay_updated.connect(self._on_overlay_updated)
@@ -155,7 +155,7 @@ class AlignView(BaseCanvasView):
 
     def deactivate(self) -> None:
         """Release any state set on the panel."""
-        self._end_pan_run()  # no render timer left running for a hidden view
+        self._end_drag()  # no render timer left running for a hidden view
         self._active = False
 
     # ------------------------------------------------------------------
@@ -194,9 +194,9 @@ class AlignView(BaseCanvasView):
             return
         if self._navigator.is_dragging:
             # Every mouse move of the drag arrives here: one undo step for all.
-            self._continue_drag_run()
+            self._on_drag_move()
         else:
-            self._end_pan_run()
+            self._end_drag()
             self._push_undo()
         self._apply_edit(new_anchoring)
 
@@ -212,7 +212,7 @@ class AlignView(BaseCanvasView):
             alignment.source = "manual"  # no longer an automatic proposal
         self._sync_position_from_anchoring(anchoring)
         self._set_dirty(True)
-        if not self._pan_run_active:
+        if not self._drag_active:
             self._render_edit()
         elif not self._render_timer.isActive():
             self._render_timer.start(max(0, _DRAG_RENDER_MS - self._since_render.elapsed()))
@@ -228,20 +228,20 @@ class AlignView(BaseCanvasView):
         if section is not None and section.alignment.has_current_anchoring:
             self.anchoring_changed.emit(list(section.alignment.current_anchoring))
 
-    def _continue_drag_run(self) -> None:
-        """Start, or keep alive, the canvas drag that makes one undo step.
+    def _on_drag_move(self) -> None:
+        """Called for every move of a drag: the first one starts the undo step.
 
-        The snapshot is taken once, when the run starts; the release of the
-        mouse ends the run (see :meth:`_end_pan_run`).
+        The snapshot is taken once, at the first move; the release of the mouse
+        ends the drag (see :meth:`_end_drag`).
         """
-        if not self._pan_run_active:
+        if not self._drag_active:
             self._push_undo()
-            self._pan_run_active = True
+            self._drag_active = True
             # Canvas gestures must move keyboard focus into this view's subtree
             # so the Ctrl+Z shortcut still fires.
             self._panel.canvas.view.setFocus()
             # A drag re-renders the outline every move event; sample it cheaper
-            # for the duration of the gesture (restored in _end_pan_run).
+            # for the duration of the gesture (restored in _end_drag).
             self._panel.set_overlay_fast(True)
 
     def _sync_position_from_anchoring(self, anchoring: list[float]) -> None:
@@ -253,7 +253,7 @@ class AlignView(BaseCanvasView):
         section.alignment.position_mm = atlas.voxel_to_mm(center[self._interpolation_axis])
 
     # ------------------------------------------------------------------
-    # Overlay pan (space + drag)
+    # Overlay pan (drag)
     # ------------------------------------------------------------------
 
     def _on_overlay_panned(self, dx: float, dy: float) -> None:
@@ -264,7 +264,7 @@ class AlignView(BaseCanvasView):
         anchoring = section.alignment.current_anchoring
         if not section.alignment.has_current_anchoring:
             return
-        self._continue_drag_run()
+        self._on_drag_move()
         h_bg, w_bg = raw.shape[:2]
         o = np.array(anchoring[:3])
         u = np.array(anchoring[3:6])
@@ -297,7 +297,7 @@ class AlignView(BaseCanvasView):
         if angle_rad == 0.0:
             return  # already at the rotation limit — ignore further outward spin
 
-        self._continue_drag_run()
+        self._on_drag_move()
 
         new_anchoring = rotate_anchoring(anchoring, angle_rad)
         self._apply_edit(new_anchoring)
@@ -313,7 +313,7 @@ class AlignView(BaseCanvasView):
         anchoring = section.alignment.current_anchoring
         if not section.alignment.has_current_anchoring:
             return
-        self._continue_drag_run()
+        self._on_drag_move()
 
         from verso.engine.anchoring import scale_anchoring
 
@@ -331,7 +331,7 @@ class AlignView(BaseCanvasView):
         anchoring = section.alignment.current_anchoring
         if not section.alignment.has_current_anchoring:
             return
-        self._end_pan_run()
+        self._end_drag()
         self._push_undo()
         from verso.engine.anchoring import scale_anchoring
 
@@ -402,7 +402,7 @@ class AlignView(BaseCanvasView):
         reset_alignment(require(self._panel.section))
 
     def _end_edit_gesture(self) -> None:
-        self._end_pan_run()
+        self._end_drag()
 
     def _after_undo_restore(self) -> None:
         self.anchoring_changed.emit(list(require(self._panel.section).alignment.current_anchoring))
@@ -417,13 +417,13 @@ class AlignView(BaseCanvasView):
         self.alignments_updated.emit()
 
     # ------------------------------------------------------------------
-    # Pan-gesture coalescing
+    # The end of a drag
     # ------------------------------------------------------------------
 
-    def _end_pan_run(self) -> None:
-        """Close the current pan gesture so the next drag starts a fresh undo step."""
-        was_active = self._pan_run_active
-        self._pan_run_active = False
+    def _end_drag(self) -> None:
+        """Close the current drag so the next one starts a fresh undo step."""
+        was_active = self._drag_active
+        self._drag_active = False
         self._render_timer.stop()
         if was_active:
             # Restore full display resolution now that the gesture has settled,
