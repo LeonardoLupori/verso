@@ -340,8 +340,8 @@ class ImportQuintDialog(ProjectCreationDialog):
         the remaining pool, so the overall assignment stays unique.
         """
         manual = {i: self._orig[i] for i in self._orig_manual if i in self._orig}
-        reserved = {str(p) for p in manual.values()}
-        free = [p for p in self._orig_files if str(p) not in reserved]
+        reserved = set(manual.values())
+        free = [p for p in self._orig_files if p not in reserved]
         open_indices = [i for i in range(len(self._filenames)) if i not in manual]
         sub_names = [self._filenames[i] for i in open_indices]
         auto = match_originals_by_similarity(sub_names, free)
