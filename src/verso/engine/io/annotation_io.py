@@ -23,7 +23,9 @@ usable from scripts and tests.
 from __future__ import annotations
 
 import csv
+import io
 import json
+import locale
 import re
 import shutil
 from collections.abc import Iterable, Mapping, Sequence
@@ -117,6 +119,45 @@ def write_points_csv(path: str | Path, points: Iterable[AnnotationPoint]) -> Non
             writer.writerow([p.x, p.y, p.image])
 
 
+def _csv_reader(path: str | Path) -> Iterable[list[str]]:
+    """Return a ``csv.reader`` over the rows of a points CSV, however it was saved.
+
+    A spreadsheet program may save the file as UTF-8 with a byte-order mark or
+    in the system's own encoding, and with ``;`` or a tab between the columns
+    where the comma is the decimal separator.
+
+    Raises:
+        OSError: the file cannot be read.
+        UnicodeDecodeError: it is neither UTF-8 nor in the system's encoding.
+    """
+    data = Path(path).read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode(locale.getpreferredencoding(False))
+    header = text.partition("\n")[0]
+    try:
+        delimiter = csv.Sniffer().sniff(header, delimiters=",;\t").delimiter
+    except csv.Error:  # a single column
+        delimiter = ","
+    return csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+
+
+def _to_float(cell: str) -> float:
+    """Parse a coordinate; a decimal comma (``12,5``) is accepted."""
+    return float(cell.replace(",", "."))
+
+
+def read_csv_header(path: str | Path) -> list[str]:
+    """Return the column names of a points CSV (``[]`` for an empty file).
+
+    Raises:
+        OSError: the file cannot be read.
+        UnicodeDecodeError: it is neither UTF-8 nor in the system's encoding.
+    """
+    return next(iter(_csv_reader(path)), [])
+
+
 def guess_point_columns(headers: Sequence[str]) -> dict[str, str | None]:
     """Guess which CSV columns hold x, y, and image.
 
@@ -136,6 +177,22 @@ def guess_point_columns(headers: Sequence[str]) -> dict[str, str | None]:
     return {"x": pick(_X_ALIASES), "y": pick(_Y_ALIASES), "image": pick(_IMAGE_ALIASES)}
 
 
+def _points_from_rows(
+    rows: Iterable[list[str]], x_i: int, y_i: int, img_i: int | None, default_image: str
+) -> list[AnnotationPoint]:
+    """Build the points of the data rows; a row whose x or y is not a number is skipped."""
+    points: list[AnnotationPoint] = []
+    for row in rows:
+        try:
+            x = _to_float(row[x_i])
+            y = _to_float(row[y_i])
+        except (ValueError, IndexError):
+            continue
+        image = (row[img_i] if img_i is not None and img_i < len(row) else "") or default_image
+        points.append(AnnotationPoint(x=x, y=y, image=image))
+    return points
+
+
 def load_points_csv(
     path: str | Path,
     x_col: str,
@@ -148,54 +205,30 @@ def load_points_csv(
     Rows whose x/y cannot be parsed as floats are skipped. When ``image_col`` is
     ``None`` (or a row's image cell is empty), the point is assigned
     ``default_image`` — typically the current section's filename.
+
+    Raises:
+        OSError: the file cannot be read.
+        ValueError: the file cannot be decoded, or has no column of that name.
     """
-    points: list[AnnotationPoint] = []
-    with open(path, newline="", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            try:
-                x = float(row[x_col])
-                y = float(row[y_col])
-            except (KeyError, ValueError, TypeError):
-                continue
-            image = (row.get(image_col) if image_col else None) or default_image
-            points.append(AnnotationPoint(x=x, y=y, image=str(image)))
-    return points
+    rows = iter(_csv_reader(path))
+    header = next(rows, [])
+    img_i = header.index(image_col) if image_col else None
+    return _points_from_rows(rows, header.index(x_col), header.index(y_col), img_i, default_image)
 
 
 def read_points_csv(path: str | Path) -> list[AnnotationPoint]:
     """Read a canonical ``x,y,image`` points CSV written by VERSO.
 
-    A dedicated fast path (column lookup once, then index access via
-    ``csv.reader``) rather than :func:`load_points_csv`'s per-row ``DictReader``:
-    a series can hold hundreds of thousands of points, and this is on the
-    project-open hot path, so avoiding a dict-per-row roughly halves the load
-    time. Column order is taken from the header (case-insensitive), so a file
-    written with a different column order still round-trips; rows whose x/y
-    cannot be parsed are skipped, matching :func:`load_points_csv`.
+    Column order is taken from the header (case-insensitive), so a file written
+    with a different column order still round-trips; rows whose x/y cannot be
+    parsed are skipped. A file without an ``x`` and a ``y`` column holds no points.
     """
-    with open(path, newline="", encoding="utf-8") as fh:
-        reader = csv.reader(fh)
-        header = next(reader, None)
-        if header is None:
-            return []
-        lower = [str(h).strip().lower() for h in header]
-        x_i = lower.index("x") if "x" in lower else None
-        y_i = lower.index("y") if "y" in lower else None
-        img_i = lower.index("image") if "image" in lower else None
-        if x_i is None or y_i is None:
-            return []
-        points: list[AnnotationPoint] = []
-        append = points.append
-        for row in reader:
-            try:
-                x = float(row[x_i])
-                y = float(row[y_i])
-            except (ValueError, IndexError):
-                continue
-            image = row[img_i] if img_i is not None and img_i < len(row) else ""
-            append(AnnotationPoint(x=x, y=y, image=image))
-    return points
+    rows = iter(_csv_reader(path))
+    lower = [h.strip().lower() for h in next(rows, [])]
+    if "x" not in lower or "y" not in lower:
+        return []
+    img_i = lower.index("image") if "image" in lower else None
+    return _points_from_rows(rows, lower.index("x"), lower.index("y"), img_i, "")
 
 
 # ---------------------------------------------------------------------------

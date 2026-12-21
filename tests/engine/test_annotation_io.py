@@ -15,6 +15,7 @@ from verso.engine.io.annotation_io import (
     load_annotation,
     load_annotations,
     load_points_csv,
+    read_csv_header,
     read_points_csv,
     save_annotations,
     slugify,
@@ -65,6 +66,34 @@ def test_read_points_csv_follows_the_header_order(tmp_path: Path):
     path = tmp_path / "points.csv"
     path.write_text("Image,Y,X\na.tif,2,1\nb.tif,oops,3\n", encoding="utf-8")
     assert read_points_csv(path) == [AnnotationPoint(1.0, 2.0, "a.tif")]
+
+
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [
+        ("x,y,image\n1.5,2,a.tif\n", "utf-8-sig"),  # Excel "CSV UTF-8": byte-order mark
+        ("x;y;image\n1,5;2;a.tif\n", "utf-8"),  # ";" columns, decimal comma
+        ("x\ty\timage\n1.5\t2\ta.tif\n", "utf-8"),
+    ],
+    ids=["bom", "semicolon", "tab"],
+)
+def test_points_csv_saved_by_a_spreadsheet_program_is_read(tmp_path: Path, text, encoding):
+    path = tmp_path / "points.csv"
+    path.write_text(text, encoding=encoding)
+
+    assert read_csv_header(path) == ["x", "y", "image"]
+    assert read_points_csv(path) == [AnnotationPoint(1.5, 2.0, "a.tif")]
+    assert load_points_csv(path, "x", "y", "image") == [AnnotationPoint(1.5, 2.0, "a.tif")]
+
+
+def test_points_csv_in_the_system_encoding_is_read(tmp_path: Path, monkeypatch):
+    """Excel's plain "CSV" is not UTF-8 (#129)."""
+    monkeypatch.setattr("locale.getpreferredencoding", lambda _do_setlocale=True: "cp1252")
+    path = tmp_path / "cells.csv"
+    path.write_text("x,y,area (µm²)\n1,2,3\n", encoding="cp1252")
+
+    assert read_csv_header(path) == ["x", "y", "area (µm²)"]
+    assert load_points_csv(path, "x", "y") == [AnnotationPoint(1.0, 2.0, "")]
 
 
 def test_load_points_csv_skips_unparsable_rows(tmp_path: Path):

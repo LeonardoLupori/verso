@@ -14,7 +14,6 @@ folder is synced on save.
 
 from __future__ import annotations
 
-import csv
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -29,6 +28,7 @@ from verso.engine.io.annotation_io import (
     guess_point_columns,
     load_annotations,
     load_points_csv,
+    read_csv_header,
     save_annotations,
     unique_name,
 )
@@ -258,9 +258,8 @@ class AnnotationController:
         path = Path(path_str)
 
         try:
-            with open(path, newline="", encoding="utf-8") as fh:
-                headers = next(csv.reader(fh), [])
-        except OSError as exc:
+            headers = read_csv_header(path)
+        except (OSError, ValueError) as exc:
             _log.exception("Cannot read points CSV %s", path)
             QMessageBox.critical(self._window, "Cannot read CSV", str(exc))
             return
@@ -278,7 +277,7 @@ class AnnotationController:
         default_image = self._current_image_key()
         try:
             points = load_points_csv(path, x_col, y_col, image_col, default_image)
-        except (OSError, KeyError) as exc:
+        except (OSError, ValueError) as exc:
             _log.exception("Cannot import points from %s", path)
             QMessageBox.critical(self._window, "Cannot import points", str(exc))
             return
