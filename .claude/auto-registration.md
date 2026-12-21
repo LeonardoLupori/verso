@@ -17,9 +17,11 @@ Implementation:
    image and mask; slice the atlas reference **and annotation** directly on the
    registration grid (`slice_registration_atlas`). The grid has a fixed pixel size
    (`registration_um`, 13.5 µm), so cost and stiffness do not depend on the
-   project's working resolution. It never upsamples. Pixel `i` samples the plane
-   at `(i + xoff)/n`, `xoff = (1 - n/N)/2`: the centre of the block of
-   VisuAlign-style (`j/N`) working pixels it replaces.
+   project's working resolution. It never upsamples, except to keep each side
+   at least `_MIN_REGISTRATION_SIDE` (16) pixels. Pixel `i` samples the plane
+   at `(i + offset)/n`, `offset = (1 - n/N)/2`: the centre of the block of
+   VisuAlign-style (`j/N`) working pixels it replaces (no offset on a side the
+   minimum made finer than the image).
 2. **Child process** (`register_section`):
    - empty tissue mask → not registered (`RegistrationInfo.skipped`); the GUI
      then leaves the section's control points as they are;

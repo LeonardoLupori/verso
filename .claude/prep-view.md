@@ -51,14 +51,14 @@ Pure / headless-safe. Public API used by `PrepView`:
 | `mask_to_rgba(mask, negative, opacity, color)` | Bool → RGBA overlay |
 | `apply_freehand_stroke(mask, polygon_xy, add)` | Polygon fill (on drag-release, `cv2.fillPoly`): the pixels whose centres are inside, within one pixel along the outline |
 | `apply_brush_stroke(mask, points_xy, radius, add)` | Disk stamps along a segment: the pixels whose centres are within `radius` |
+| `detect_foreground(image)` | Auto-segment tissue (Otsu + largest CC + close) |
+| `morph_mask(mask, pixels, operation)` | Erode / dilate |
 
 Both stroke functions take continuous coordinates (pixel `i` covers `[i, i + 1)`,
 see `engine/frames.py`), so a stroke paints exactly under the cursor. Prep and
 Annotate convert canvas points with `flip_points` and do not clamp them: the
 part of a stroke off the image paints nothing. In Prep, a stroke that leaves the
 mask unchanged is not an edit.
-| `detect_foreground(rgb)` | Auto-segment tissue (Otsu + largest CC + close) |
-| `morph_mask(mask, pixels, operation)` | Erode / dilate |
 
 ---
 
@@ -128,8 +128,8 @@ start of a stroke — releasing Shift mid-stroke does not flip add/erase.
 
 ## 5. Draft / save / clear / discard
 
-PrepView never writes to disk implicitly. The four shared draft methods
-are:
+PrepView never writes to disk implicitly. The shared draft methods
+(from `BaseCanvasView`) are:
 
 | Method | Effect |
 |---|---|
@@ -147,8 +147,10 @@ alignment + warp and records the wipe as saved
 (`ProjectController.flip_changed`), and writes `project.json` at once.
 Flipping back restores nothing, and Discard does not undo a flip.
 
-A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
-`MainWindow` wires it to `props.prep.save_bar.set_dirty`.
+The dirty flags live in the draft store; a real change of one emits
+`AppState.dirty_changed(section_id, step)`, and `SaveController`
+(`gui/controllers/save_controller.py`) turns it into
+`props.prep.save_bar.set_dirty` for the section on screen.
 
 ---
 
@@ -174,8 +176,10 @@ A `dirty_changed(bool)` signal is emitted whenever `_dirty` transitions.
   is shown instead.
 - On slice change or view switch: an unsaved mask stays in the draft store
   and is shown again when the slice is reopened.
-- On **Save** (via `SaveBarBox`): write any dirty PNGs, persist
-  preprocessing field changes, then `MainWindow` writes `project.json`.
+- On **Save** (via `SaveBarBox` and `SaveController.on_save`): write the
+  slice-mask PNG (`commit_prep_draft`), then `MainWindow.after_view_save`
+  writes `project.json`. A mask that cannot be written stays a draft and the
+  error is shown.
   The SaveBar button is scoped to the current slice/view. `Ctrl+S` is
   global instead — it saves the active view plus every other dirty
   section/step (see below).
@@ -195,6 +199,7 @@ when the view is not visible.
 | **M** | Toggle slice-mask visibility |
 | **N** | Toggle "show negative" |
 | **U** or **Ctrl+Z** | Undo last slice-mask edit |
+| **B** / **F** | Brush / freehand draw mode |
 | **Shift** (held during drag/click) | Erase instead of draw |
 | **Alt + wheel** (over canvas, brush mode) | Adjust brush size |
 | **Ctrl+S** | Save **all** unsaved edits across every slice/step + write `project.json` (global, not Prep-only) |

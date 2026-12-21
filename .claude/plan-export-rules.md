@@ -1,8 +1,12 @@
 # Plan: one definition of "aligned" and shared export rules
 
-Status: **implemented** on branch `single-aligned-definition` (Phases A–D,
-2026-11-27); see "Implementation notes" at the end for where it differs from
-the plan. Follows item 1 of [code-survey-2026-11.md](code-survey-2026-11.md).
+Status: **implemented** (Phases A–D, merged 2026-11-27). This file keeps the
+plan as it was decided; "Implementation notes" at the end say where the code
+differs from it. The current behaviour is described in
+[data-model.md](data-model.md#when-is-a-section-aligned) (the definition and
+the export rules), [quantification.md](quantification.md) and
+[ui-design.md](ui-design.md). The "survey" bugs named below were items of a
+November 2026 code survey that has since been removed.
 
 ## Goal
 
@@ -285,18 +289,18 @@ Where the implementation differs from the plan above, and why:
   check, so it never touches the disk. Only the export gate checks that the
   mask file exists; the two disagree only if a mask is deleted outside VERSO,
   and then the export stops with "no slice mask".
-- **Mask paths are not resolved against the project folder.** The gate uses
-  the same existence check as the code that loads masks (`has_slice_mask`), so
-  they always agree. Resolving relative paths everywhere is left to the
-  path-resolution item of the survey.
+- **Mask paths are not stored at all.** The gate uses the same existence
+  check as the code that loads masks (`has_slice_mask`), so they always agree.
+  Since #78 the slice-mask and thumbnail paths are derived from the project
+  folder on load (`Project.use_folder`), so there is nothing left to resolve.
 - **The aligned stack gets its own folder**
   (`exports/aligned_stack_<ts>/aligned_stack.ome.tif`), so every export is one
   folder with an `export_info.json`.
 - **Quantification's rules check runs after its dialog**, like the other
   exports, so a change made with Change… in the dialog is the one checked.
-- **MATLAB tests were not run**: MATLAB R2023b is installed on the development
-  machine but has no license. The Python parity fixture was regenerated and
-  passes; run `runtests('matlab/tests')` before merging.
+- **MATLAB tests** were not run at the time (no licence on the development
+  machine). They now run in the `matlab` job of the GitHub Actions workflow
+  (`.github/workflows/tests.yml`).
 - **The Ready column shows icons, not text** (decided after the first version):
   a green check, an amber warning for a fallback, a red cross for "stops", a
   gray dash for "skipped", as narrow as the status dots. There is no *Unsaved*
@@ -304,3 +308,9 @@ Where the implementation differs from the plan above, and why:
   or discard them first, and either way the icon stays the same. For this,
   `section_verdict` now reports the missing steps also when the alignment has
   unsaved edits, flagged alongside.
+- **Names that changed from the plan.** `check_sections(sections, rules, uses)`
+  takes no project folder (the mask paths are already absolute); the output
+  folder helper is `make_export_dir` in `engine/export_rules.py` (not
+  `quant_export.make_output_dir`); `write_export_info(out_dir, plan)` takes the
+  plan, which carries the rules. The image export loops share
+  `run_per_section` and return an `ExportRun`.

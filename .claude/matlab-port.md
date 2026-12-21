@@ -61,7 +61,10 @@ brainglobe-atlasapi/
 - `brainglobe_dir` defaults to `~/.brainglobe`; overridable via a
   `bg_config.conf` INI file (`[default_dirs] brainglobe_dir = ...`) under
   `$BRAINGLOBE_CONFIG_DIR` or `~/.config/brainglobe/`, or per call with the
-  constructor's `BrainglobeDir` option (Python: `brainglobe_dir=`).
+  MATLAB constructor's `BrainglobeDir` option (like brainglobe's own
+  `BrainGlobeAtlas(..., brainglobe_dir=)`; VERSO's Python `VersoRegistration`
+  has no such option). The old `AtlasDir` option (a v2 atlas folder) now
+  raises an error that points to `BrainglobeDir`.
 - Several versions can be cached side by side; like Python, the port uses the
   **newest cached** version folder (compared as numeric tuples, `3_1` > `3_0`).
 - Volumes are **OME-Zarr** (Zarr v3, OME-NGFF 0.5): chunked, **zstd**-compressed,
@@ -255,6 +258,8 @@ matlab/
 │   │                              voxel indices, zstd, Zarr, atlas loading)
 │   └── private/                  helpers, package-internal only
 │       ├── loadProjectJson.m
+│       ├── asCellOfStructs.m            jsondecode'd arrays -> cell of structs
+│       ├── supportedAtlases.m           the supported atlases (checked by tParity)
 │       ├── anchoringToVectors.m
 │       ├── warpPointsSectionToAtlas.m   thin wrapper over barycentricMap
 │       ├── warpPointsAtlasToSection.m   thin wrapper (roles swapped)
@@ -262,6 +267,9 @@ matlab/
 │       ├── withCorners.m                prepend the four corner anchors
 │       ├── barycentricMap.m             shared triangulate + interpolate core
 │       ├── sampleVoxelIndices.m
+│       ├── sampleLabelsAt.m             mirror of AtlasVolume.sample_labels_at
+│       ├── sampleReferenceAt.m          mirror of AtlasVolume.sample_reference_at
+│       ├── npAllClose.m                 numpy.allclose with its default tolerances
 │       ├── boundaryMask.m
 │       ├── resolveAtlasManifest.m       find the cached v3 atlas (or download it)
 │       ├── downloadBrainglobeAtlas.m    mirror of BrainGlobeAtlas.download()

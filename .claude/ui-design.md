@@ -10,22 +10,25 @@
 
 ## Application views
 
-Four views are wired into the central stack and switched via the top toolbar:
+Five views are wired into the central stack and switched via the top toolbar
+(`VIEW_*` indices in `gui/menus.py`):
 
 1. **Overview** (`OverviewView`) — table of all sections with progress badges.
 2. **Prep** (`PrepView`) — canvas for flips and slice-mask editing.
 3. **Align** (`AlignView`) — canvas for affine atlas registration.
 4. **Warp** (`WarpView`) — canvas for nonlinear control-point refinement.
+5. **Annotate** (`AnnotateView`) — canvas for point series and area annotations.
 
 `AlignView` and `WarpView` share one `SectionCanvasPanel` instance that is
 re-parented into whichever view is active. The shared panel preserves zoom,
 pan, and the channel planes across mode switches.
 
-The Prep view has its own `ImageCanvas` (independent of the shared panel).
+The Prep and Annotate views each have their own `ImageCanvas` (independent of
+the shared panel).
 
 ### Status bar (top of each canvas view)
 
-`Prep`, `Align`, and `Warp` all share the same chrome via
+`Prep`, `Align`, `Warp` and `Annotate` all share the same chrome via
 `widgets/view_chrome.make_view_status_bar(label)`: a 36 px-high dark
 (`#252525`) bar with a left-aligned filename label (color `#aaa`, 11 px,
 vertically centered) and a 1 px bottom border. No buttons live in this bar.
@@ -81,7 +84,13 @@ Implemented in `src/verso/gui/views/align_view.py`.
   Overlay properties group).
 - Left rail: `NavigatorPanel` with translate / rotate / tilt buttons next to
   each axis label, driven by the atlas dimensions.
-- Space + mouse drag pans the overlay; navigator scale buttons stretch.
+- A drag on the canvas moves the overlay by the handle zone it starts in:
+  the ring rotates, an arrowhead grip stretches, anywhere else translates.
+  Space + drag pans the view instead. The navigator's scale buttons stretch.
+- The move events of one drag, on the canvas or in the navigator, are one
+  undo step, ended by the release of the mouse (`_on_drag_move` /
+  `_end_drag`). During a drag the outline is sampled at the drag cap and
+  drawn at most once per `_DRAG_RENDER_MS`, always with the latest plane.
 - A project with no saved alignment proposes planes spread along the slicing
   axis, the first and last section `SERIES_END_MARGIN` (10 %) of the axis
   inside the volume, so every proposal shows atlas tissue to drag.
@@ -105,7 +114,8 @@ Implemented in `src/verso/gui/views/warp_view.py`.
 - Same shared canvas, but in `warp` interaction mode.
 - Click empty canvas to place a control point; drag an existing point to
   move it; **Delete** / **Backspace** removes the hovered point.
-- A `_warp_timer` throttles overlay re-warps to ~30 fps during drag.
+- A `_warp_timer` (33 ms) throttles overlay re-warps to ~30 fps during a
+  drag, and a tick re-warps only when the point moved since the last one.
 - **Auto-generate** (Control points box of the properties panel) replaces the
   slice's automatic points and keeps the manual ones, as one undo step. Dragging
   an automatic point makes it manual, so the next run keeps it and registers
@@ -116,6 +126,38 @@ Implemented in `src/verso/gui/views/warp_view.py`.
   [auto-registration.md](auto-registration.md).
 - Control-point edits are drafts; **Save** persists, **Clear edits** reverts
   to the last-saved control points, **Reset** wipes the slice's control points.
+
+### 5. Annotate
+
+Implemented in `src/verso/gui/views/annotate_view.py` (canvas),
+`gui/controllers/annotation_controller.py` (state and saving) and
+`widgets/properties/annotate_page.py` (manager). Storage format:
+`engine/io/annotation_io.py`.
+
+- Annotations are **project-global**, not per section: a point series
+  (`PointSeries`, points in original-resolution pixels with the image's
+  file name) or an area (`AreaAnnotation`, one working-resolution mask per
+  image). Each lives in `annotations/<slug>/`. They match a section by file
+  name (`image_match_key`), not by section id.
+- So the view is not a `BaseCanvasView` and has no SaveBar: the controller
+  holds one dirty flag for the whole set and one undo stack
+  (`AnnotationController._UNDO_LIMIT`). The page's **Save** button and Save
+  all (`Ctrl+S`) write the set; the unsaved-changes prompt counts it; Revert
+  to saved drops its edits. The set loads in the background when a project
+  opens (`load_for_project_async`).
+- Manager (`ManageAnnotationsBox`): **New ▸ Area** or **New ▸ Point series ▸
+  New empty / From CSV…** (`AnnotationCsvDialog` picks the x, y and image
+  columns), **Delete**, and a table to select one and toggle visibility.
+  `EditAnnotationsBox` edits the selected one: name, colour, opacity, point
+  size or brush size.
+- Points: tool **Add** (click places a point) or **Remove** (lasso removes
+  the points inside). Areas: **Brush** or **Freehand** fill, Shift erases;
+  the same engine strokes as Prep (`apply_brush_stroke`,
+  `apply_freehand_stroke`).
+- Shortcuts: **A** / **R** add / remove tool, **B** / **F** brush /
+  freehand, **U** or **Ctrl+Z** undo.
+- In the filmstrip a square marker flags the sections that carry the
+  selected annotation.
 
 ## Properties panel (right dock)
 
@@ -128,6 +170,7 @@ with one page per mode:
 | PrepPage     | `properties/prep_page.py`     | `FlipBox`, `MaskBox`, `SaveBarBox` |
 | AlignPage    | `properties/align_page.py`    | `OverlayBox`, `SlicingPositionBox`, `SaveBarBox` |
 | WarpPage     | `properties/warp_page.py`     | `OverlayBox`, `ControlPointsBox`, `SaveBarBox` |
+| AnnotatePage | `properties/annotate_page.py` | `ManageAnnotationsBox`, `EditAnnotationsBox`, a Save button |
 
 Each `*Box` lives in its own file under `widgets/properties/sections/`. The
 sub-panels are exposed as plain public attributes (`panel.prep.mask`, etc.)
@@ -156,11 +199,14 @@ with three buttons:
   edits; wipes both saved and unsaved changes back to default and writes
   `project.json`.
 
-Each view exposes `save()`, `revert()`, `clear()`, `is_dirty()`,
-`has_persisted_state()`, and a `dirty_changed(bool)` signal. MainWindow
-mirrors `dirty_changed` to `SaveBarBox.set_dirty` (which drives the Save +
-Clear-edits buttons and one half of Reset) and calls `set_reset_enabled`
-with `has_persisted_state()` (the other half of Reset).
+Each view exposes `save()`, `revert()`, `clear()`, `is_dirty()` and
+`has_persisted_state()` (from `BaseCanvasView`). `SaveController`
+(`gui/controllers/save_controller.py`) runs the three buttons and keeps
+them in step: a change of a section's dirty flag emits
+`AppState.dirty_changed(section_id, step)`, which it turns into
+`SaveBarBox.set_dirty` (the Save + Clear-edits buttons and one half of
+Reset); on a section or view change it also calls `set_reset_enabled` with
+`has_persisted_state()` (the other half of Reset).
 
 **Draft semantics.** All in-canvas edits mutate `Section` in memory. What
 was last saved for each section's alignment and warp is kept in
@@ -185,7 +231,8 @@ Discard all reloads nothing and the window closes.
 `Ctrl+S` (File → **Save all**) is global, not view-scoped. It calls the
 active view's `save()` first if that view has unsaved edits, then persists every remaining dirty
 `(section, step)` across all slices (prep / align / warp), and finally
-writes `project.json` once. The per-view SaveBar button is the narrower
+writes `project.json` once, then saves the annotations if they have unsaved
+edits. The per-view SaveBar button is the narrower
 option — it saves only the current slice/view. Save all saves unsaved
 edits only: it never accepts an untouched automatic proposal, not even the
 one on screen; that takes the Align view's own Save button. A slice mask
@@ -195,24 +242,29 @@ refused.
 
 ## Filmstrip
 
-`widgets/filmstrip.py`, bottom dock. Visible in Prep / Align / Warp;
-hidden in Overview.
+`widgets/filmstrip.py`, bottom dock. Visible in every view but the
+Overview.
 
 - Horizontal strip of section thumbnails (`FILMSTRIP_MAX_SIDE = 150 px`,
   see `engine/io/image_io.py`).
 - Click a thumbnail to set the current section.
 - In Prep / Align / Warp each thumbnail has a status dot for that view's step,
-  the same dot as that step's Overview column (`section_step_status`).
+  the same dot as that step's Overview column (`section_step_status`). In
+  Annotate a square marks the sections that carry the selected annotation.
+- Changing the selection restyles only the two tiles whose selection
+  changed; a tile's thumbnail is the working copy's brightest channel, resized
+  once (`load_filmstrip_thumbnail`).
 
 ## Top toolbar
 
-Four view-switch buttons (Overview, Preprocess, Align, Warp), styled as
-checkable pill buttons. Right-aligned: the current project name.
+Five view-switch buttons (Overview, Preprocess, Align, Warp, Annotate),
+styled as checkable pill buttons. Right-aligned: the current project name.
 
 ## Menu bar
 
-- **File** — New / Open / Import (QuickNII, VisuAlign) / Import settings /
-  Save all / Save project as… / Revert to saved… / Quit.
+- **File** — New Project… / Open Project… / Import ▸ (QuickNII / VisuAlign
+  project…, Settings from VERSO project file…) / Save all / Save project as… /
+  Revert to saved… / Quit.
   - **Revert to saved…** asks Yes / No, then drops every unsaved edit, the
     annotations' included, by reloading the project as last saved (the same
     reload as Discard all), on the same view and section. It is how to undo a
@@ -254,7 +306,7 @@ checkable pill buttons. Right-aligned: the current project name.
     list under details) and offers **Change rules…** (then re-checks) or **Show
     sections** (switches to the Overview and selects them).
   - QuickNII / VisuAlign exports ignore the rules.
-- **Help** — Atlas info; Project info; About VERSO (version, repo link, issue
+- **Help** — Atlas info; Project info; Open log folder; About VERSO (version, repo link, issue
   tracker link, and credits for QuickNII/VisuAlign/DeepSlice/Elastix/
   BrainGlobe/Allen Atlas API).
 
@@ -265,7 +317,8 @@ saved, writes `project.json` and refreshes the views.
 
 **Background jobs** (DeepSlice, batch masks, automatic control points,
 quantification, the image and stack exports, the QuickNII/VisuAlign PNG
-copies, Add images, project creation) run behind a modal progress dialog
+copies, Add images, project creation, Save project as) run behind a modal
+progress dialog
 (`JobProgressDialog`) that blocks the whole window until the job ends, so
 nothing can change the project under a running job. Its **Cancel** button,
 Esc and the close button stop the job: the dialog says "Stopping…" until
@@ -277,7 +330,7 @@ job is asked to stop.
 ## Navigation flow
 
 ```
-Overview (hub) ──→ Prep / Align / Warp (canvas views)
+Overview (hub) ──→ Prep / Align / Warp / Annotate (canvas views)
         ▲                │
         └──── toolbar ───┘
 ```
@@ -302,11 +355,11 @@ viewport: Qt's raster painter scales and blends the items.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  [Overview] [Preprocess] [Align] [Warp]      menubar      │
+│  [Overview] [Preprocess] [Align] [Warp] [Annotate]        │
 ├──────────────────────────────────────────┬────────────────┤
 │                                          │                │
 │  central QStackedWidget                  │  properties    │
-│  (Overview / Prep / Align / Warp)        │  panel         │
+│  (one page per view)                     │  panel         │
 │                                          │  (right dock)  │
 │                                          │                │
 │                                          │ [Save][Clr edt]│  ← pinned bottom

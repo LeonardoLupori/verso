@@ -116,7 +116,7 @@ Where:
 - `unit_u = u / |u|`, `u_stretch = |u|`
 - `unit_v = v / |v|`, `v_stretch = |v|`
 
-Interpolation (linear regression / piecewise linear) is performed in unpacked space, then repacked to the 9-component anchoring format. VERSO's `propagate_series_anchorings()` in `engine/anchoring.py` mirrors this algorithm and parameterizes it on the project's `interpolation_axis` (the original QuickNII algorithm is coronal-only).
+Interpolation (linear regression / piecewise linear) is performed in unpacked space, then repacked to the 9-component anchoring format. VERSO's `propagate_series_anchorings()` in `engine/anchoring/series_interpolation.py` mirrors this algorithm and parameterizes it on the project's `interpolation_axis` (the original QuickNII algorithm is coronal-only).
 
 ## VisuAlign JSON format
 
@@ -166,7 +166,13 @@ at the I/O boundary:
 
 - **Load**: `src = (ox, oy)`, `dst = (nx, ny)` — pixel values pass straight through.
 - **Save**: `[src_x, src_y, dst_x, dst_y]` — pixel values pass straight through
-  (see `_control_points_to_markers` in `engine/io/quint_io.py`).
+  (see `_control_points_to_markers` in `engine/io/quint_io.py`), with the
+  section's working size as `width` / `height`.
+
+The one rescale happens when the GUI imports a file as a project:
+`build_quint_project` (`engine/io/quint_import.py`) multiplies every control point
+by `(Ww / Wr, Hw / Hr)`, from the pixels of the images QuickNII/VisuAlign
+registered (the JSON `width` / `height`) to VERSO's working pixels.
 
 > **Corner anchors are not exported.** Both tools synthesise four identity
 > anchors 10% outside the frame on load (`_CORNERS` / `Slice.triangulate()`), so
@@ -219,8 +225,14 @@ The writers take the atlas shape from the registry, not from the caller, so the
 BrainGlobe↔QuickNII axis conversion always applies and a script writes the same
 file as the GUI.
 
-These are exposed in the File menu (Import QuickNII, Open VisuAlign,
-Export QuickNII XML / JSON, Export VisuAlign JSON).
+In the GUI: **File ▸ Import ▸ QuickNII / VisuAlign project…** (dialog
+`gui/dialogs/import_quint.py`) matches the JSON's filenames to the registration
+images and the originals and builds a full project with `build_quint_project`;
+**Export ▸ For QUINT ▸ QuickNII XML… / QuickNII JSON… / VisuAlign JSON…** write
+the files, then offer to write the PNG copies the tools read next to them
+(`write_section_pngs`, named by `export_image_filename`), as a background job.
+`load_deepslice` is for scripts; the GUI's DeepSlice (Batch ▸ Align ▸ Run
+DeepSlice) runs through `engine/deepslice.py`.
 
 Internal helpers:
 - `_markers_to_control_points(markers)` — `[[ox, oy, nx, ny]]` pixel arrays →
