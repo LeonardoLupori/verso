@@ -21,10 +21,15 @@ from verso.engine.settings import (
 )
 
 
-def test_config_dir_honours_the_override_and_is_created(_isolate_settings):
+def test_config_dir_honours_the_override_and_is_created_by_a_write(_isolate_settings):
     assert default_config_dir() == _isolate_settings
-    assert _isolate_settings.is_dir()
     assert settings_path() == _isolate_settings / SETTINGS_FILENAME
+    assert load_settings() == {}
+    assert not _isolate_settings.exists()  # reading creates nothing
+
+    save_settings({"a": 1})
+
+    assert settings_path().is_file()
 
 
 def test_missing_file_reads_as_empty():
@@ -110,14 +115,15 @@ def test_remembering_a_folder_keeps_unrelated_settings(tmp_path):
     ],
     ids=["corrupt", "not_an_object", "unreadable", "not_utf8"],
 )
-def test_a_bad_file_reads_as_empty_instead_of_raising(spoil):
+def test_a_bad_file_reads_as_empty_instead_of_raising(spoil, _isolate_settings):
+    _isolate_settings.mkdir()
     spoil(settings_path())
 
     assert load_settings() == {}
 
 
 def test_a_failed_write_is_swallowed_and_cleans_up(_isolate_settings):
-    settings_path().mkdir()  # the settings file cannot replace a directory
+    settings_path().mkdir(parents=True)  # the settings file cannot replace a directory
 
     save_settings({"a": 1})
 

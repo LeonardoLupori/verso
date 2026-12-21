@@ -44,22 +44,17 @@ DIR_ANNOTATION = "last_annotation_dir"
 
 
 def default_config_dir() -> Path:
-    """Return the per-user directory VERSO keeps settings in, creating it.
+    """Return the per-user directory VERSO keeps settings in.
 
     Mirrors :func:`verso.engine.logconf.default_log_dir`: the correct per-OS
     location via :mod:`platformdirs`, overridable with ``VERSO_CONFIG_DIR`` for
-    tests and support.
-
-    Returns:
-        The config directory as a :class:`~pathlib.Path` (guaranteed to exist).
+    tests and support. The directory is created by the first write.
     """
     override = os.environ.get("VERSO_CONFIG_DIR")
     if override:
-        path = Path(override)
-        path.mkdir(parents=True, exist_ok=True)
-        return path
+        return Path(override)
     # appauthor=False avoids a doubled "VERSO\VERSO" segment on Windows.
-    return Path(platformdirs.user_config_dir("VERSO", appauthor=False, ensure_exists=True))
+    return Path(platformdirs.user_config_dir("VERSO", appauthor=False))
 
 
 def settings_path() -> Path:
@@ -71,16 +66,16 @@ def load_settings() -> dict[str, Any]:
     """Return the stored settings, or ``{}`` if there are none to read.
 
     Never raises: a missing file, an unreadable one, text that is not UTF-8,
-    invalid JSON, a JSON document that is not an object, or a config directory
-    that cannot be created all come back as an empty dict.
+    invalid JSON, or a JSON document that is not an object all come back as an
+    empty dict.
     """
+    path = settings_path()
     try:
-        path = settings_path()
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):  # ValueError: not UTF-8, or not JSON
-        _log.warning("Ignoring unreadable settings file", exc_info=True)
+        _log.warning("Ignoring unreadable settings file %s", path, exc_info=True)
         return {}
     if not isinstance(data, dict):
         _log.warning("Ignoring settings file %s: expected a JSON object", path)
@@ -97,13 +92,10 @@ def save_settings(settings: dict[str, Any]) -> None:
     Args:
         settings: The complete settings mapping to store.
     """
-    try:
-        path = settings_path()
-    except OSError:
-        _log.warning("Could not create the settings directory", exc_info=True)
-        return
+    path = settings_path()
     tmp = path.with_suffix(".json.tmp")
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
