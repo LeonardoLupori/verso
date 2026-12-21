@@ -28,6 +28,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from verso.engine.constants import THUMBNAILS_DIRNAME, WORKING_SCALE
 from verso.engine.io import scene_readers
@@ -35,6 +36,11 @@ from verso.engine.io.scene_readers import SceneInfo
 from verso.engine.model.project import thumbnail_filename
 
 _log = logging.getLogger(__name__)
+
+# Pillow refuses images above ~179 megapixels as a possible "decompression
+# bomb". Whole sections exported as PNG or JPEG are larger than that, and they
+# are files the user chose, so the limit is lifted.
+Image.MAX_IMAGE_PIXELS = None
 
 # Default scale factor for working copies (fraction of original resolution).
 # Used as a fallback when no per-import scale has been computed (e.g. lazily
@@ -159,8 +165,6 @@ def load_image(path: str | Path) -> np.ndarray:
         import tifffile
 
         return tifffile.imread(str(path))
-    from PIL import Image
-
     return np.asarray(Image.open(str(path)))
 
 
@@ -189,8 +193,6 @@ def image_dimensions(path: str | Path, scene_index: int = 0) -> tuple[int, int]:
                 return int(shape[-1]), int(shape[-2])
         except Exception:
             _log.debug("tifffile dimension probe failed for %s; using PIL", path, exc_info=True)
-
-    from PIL import Image
 
     with Image.open(str(path)) as im:
         return im.size
@@ -388,16 +390,14 @@ def _resize_multichannel(image: np.ndarray, new_size: tuple[int, int]) -> np.nda
 
     new_size is ``(new_w, new_h)`` to match PIL convention.
     """
-    from PIL import Image as PILImage
-
     if image.ndim == 2:
-        pil = PILImage.fromarray(image, mode="L").resize(new_size, PILImage.LANCZOS)
+        pil = Image.fromarray(image, mode="L").resize(new_size, Image.LANCZOS)
         return np.array(pil)
 
     new_w, new_h = new_size
     out = np.empty((new_h, new_w, image.shape[2]), dtype=image.dtype)
     for c in range(image.shape[2]):
-        pil = PILImage.fromarray(image[:, :, c], mode="L").resize(new_size, PILImage.LANCZOS)
+        pil = Image.fromarray(image[:, :, c], mode="L").resize(new_size, Image.LANCZOS)
         out[:, :, c] = np.array(pil)
     return out
 
@@ -646,8 +646,6 @@ def probe_channels(path: str | Path, scene_index: int = 0) -> list[str]:
 
     # PNG / JPG path
     try:
-        from PIL import Image
-
         with Image.open(str(path)) as im:
             mode = im.mode
         if mode in ("L", "1", "I", "F"):

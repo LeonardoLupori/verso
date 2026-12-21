@@ -144,6 +144,15 @@ def test_enumerate_scenes_tolerates_missing_file():
     assert (scenes[0].scene_index, scenes[0].width, scenes[0].height) == (0, 0, 0)
 
 
+def test_a_png_above_the_pillow_pixel_limit_is_read(tmp_path: Path):
+    """Pillow alone refuses more than about 179 megapixels (#127)."""
+    path = tmp_path / "large.png"
+    Image.new("1", (14000, 13000)).save(path)  # 182 megapixels, a few kB on disk
+
+    assert image_dimensions(path) == (14000, 13000)
+    assert load_image(path).shape == (13000, 14000)
+
+
 def test_image_dimensions_are_width_then_height(tmp_path: Path):
     gray = _write_tiff(tmp_path / "gray.tif", 10, 20)
     rgb = tmp_path / "rgb.tif"
