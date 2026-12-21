@@ -324,11 +324,10 @@ class ImportQuintDialog(ProjectCreationDialog):
         )
         if not paths:
             return
-        known = {str(p) for p in self._orig_files}
-        for p in paths:
-            if p not in known:
-                self._orig_files.append(Path(p))
-                known.add(p)
+        # Compared as paths: Qt returns "/" separators on Windows, str(Path) "\\".
+        for p in map(Path, paths):
+            if p not in self._orig_files:
+                self._orig_files.append(p)
         self._reassign_originals()
         self._rebuild_table()
         self._update_ok_enabled()

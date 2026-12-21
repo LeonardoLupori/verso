@@ -367,6 +367,18 @@ def _dialog_with_originals(tmp_path: Path, monkeypatch, size: tuple[int, int]):
     return dlg, originals
 
 
+def test_adding_the_same_originals_again_does_not_duplicate_them(tmp_path, monkeypatch):
+    """Also when the dialog spells the path differently, as Qt does on Windows (#115)."""
+    dlg, originals = _dialog_with_originals(tmp_path, monkeypatch, (4000, 3200))
+    respelled = [f"{o.parent}//{o.name}" for o in originals[:1]]
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a, **k: (respelled, ""))
+
+    dlg._add_originals()
+
+    assert dlg._orig_files == originals
+    assert dlg._orig == {0: originals[0], 1: originals[1]}
+
+
 def test_ok_with_originals_of_the_same_shape_imports_them_unasked(tmp_path, monkeypatch):
     dlg, originals = _dialog_with_originals(tmp_path, monkeypatch, (4000, 3200))
     started = _started_imports(dlg, monkeypatch)
