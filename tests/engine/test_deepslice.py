@@ -199,11 +199,26 @@ def test_a_child_that_cannot_start_says_why(tmp_path: Path, monkeypatch):
             (1, "", "Traceback ...\nModuleNotFoundError: No module named 'DeepSlice'"),
             r"^DeepSlice is not installed\. Run: uv sync --extra deepslice$",
         ),
+        (
+            (
+                1,
+                "",
+                "Traceback ...\nImportError: cannot import name 'DSModel' "
+                "from 'DeepSlice' (unknown location)",
+            ),
+            r"^DeepSlice is not installed\. Run: uv sync --extra deepslice$",
+        ),
         ((3, "ignored", " boom \n"), r"^DeepSlice failed \(exit 3\):\nboom$"),
         ((3, "only stdout", ""), r"^DeepSlice failed \(exit 3\):\nonly stdout$"),
         ((0, "", ""), r"^DeepSlice did not write a JSON predictions file$"),
     ],
-    ids=["not_installed", "failed_stderr", "failed_stdout", "no_predictions_file"],
+    ids=[
+        "not_installed",
+        "leftover_folder",
+        "failed_stderr",
+        "failed_stdout",
+        "no_predictions_file",
+    ],
 )
 def test_a_failed_run_says_why(tmp_path: Path, monkeypatch, completed, message):
     _fake_deepslice(monkeypatch, completed=completed)

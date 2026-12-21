@@ -196,7 +196,11 @@ def run_deepslice_suggestions(
 
         if completed.returncode != 0:
             detail = completed.stderr.strip() or completed.stdout.strip()
-            if "No module named" in detail and "DeepSlice" in detail:
+            # "unknown location": a plain ``uv sync`` removed DeepSlice but left its
+            # folder behind, holding only the weights it had downloaded, so Python
+            # imports that folder as an empty namespace package.
+            not_installed = "No module named" in detail or "(unknown location)" in detail
+            if not_installed and "DeepSlice" in detail:
                 raise DeepSliceError("DeepSlice is not installed. Run: uv sync --extra deepslice")
             raise DeepSliceError(f"DeepSlice failed (exit {completed.returncode}):\n{detail}")
 

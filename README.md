@@ -94,4 +94,6 @@ uv sync --extra deepslice        # (optional) enable DeepSlice alignment proposa
 uv run python -m verso           # launch the GUI
 ```
 
+If you use DeepSlice, always run `uv sync --extra deepslice` instead of a plain `uv sync`, which removes DeepSlice again.
+
 Requires Python 3.12 and [uv](https://github.com/astral-sh/uv).
