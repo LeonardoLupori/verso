@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import numpy as np
 from PyQt6.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap, QTransform
 from PyQt6.QtWidgets import (
@@ -15,7 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from verso.engine.io.image_io import WORKING_SCALE
-from verso.gui.utils import require
+from verso.gui.utils import ndarray_to_pixmap, require
 
 _THUMB_SIZE = 80  # px long side
 _BORDER_W = 3
@@ -28,12 +29,14 @@ _SQUARE_RADIUS = 3  # corner radius of the square annotation-presence marker
 class _ThumbnailLoader(QObject):
     """Background worker: loads one filmstrip thumbnail per section.
 
-    Emits ``thumbnail_ready(index, pixmap)`` for each section as it finishes.
+    Emits ``thumbnail_ready(index, array)`` for each section as it finishes. It
+    sends the array: Qt allows a ``QPixmap`` only on the GUI thread, so the
+    filmstrip makes the pixmap when the signal arrives there.
     Checks ``_abort`` before every section so a new ``populate()`` call can
     cancel an in-flight load quickly.
     """
 
-    thumbnail_ready = pyqtSignal(int, QPixmap)  # (section_index, pixmap)
+    thumbnail_ready = pyqtSignal(int, object)  # (section_index, uint8 array)
     finished = pyqtSignal()
 
     def __init__(self, sections: list, working_scale: float) -> None:
@@ -48,7 +51,6 @@ class _ThumbnailLoader(QObject):
 
     def run(self) -> None:
         from verso.engine.io.image_io import load_filmstrip_thumbnail
-        from verso.gui.utils import ndarray_to_pixmap
 
         for i, section in enumerate(self._sections):
             if self._abort:
@@ -56,7 +58,7 @@ class _ThumbnailLoader(QObject):
             try:
                 arr = load_filmstrip_thumbnail(section, self._working_scale)
                 if arr is not None:
-                    self.thumbnail_ready.emit(i, ndarray_to_pixmap(arr))
+                    self.thumbnail_ready.emit(i, arr)
             except Exception:
                 pass
         self.finished.emit()
@@ -300,11 +302,12 @@ class Filmstrip(QWidget):
         """
         self._cancel_loader()
 
-    def _on_thumbnail_ready(self, index: int, pixmap: QPixmap) -> None:
+    def _on_thumbnail_ready(self, index: int, image: np.ndarray) -> None:
         """Slot: called on the main thread when the loader finishes one thumbnail."""
-        # Guard against stale signals arriving after a new populate() cleared the list.
+        if self.sender() is not self._loader:
+            return  # a tile of an earlier populate()
         if 0 <= index < len(self._buttons):
-            self._buttons[index].set_thumbnail(pixmap)
+            self._buttons[index].set_thumbnail(ndarray_to_pixmap(image))
             self.thumbnail_loaded.emit(index)
 
     def thumbnail_pixmap(self, index: int) -> QPixmap | None:
