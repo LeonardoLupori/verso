@@ -86,9 +86,19 @@ def test_points_csv_saved_by_a_spreadsheet_program_is_read(tmp_path: Path, text,
     assert load_points_csv(path, "x", "y", "image") == [AnnotationPoint(1.5, 2.0, "a.tif")]
 
 
+def test_a_comma_is_a_decimal_separator_only_where_it_does_not_separate_columns(tmp_path: Path):
+    path = tmp_path / "cells.csv"
+    path.write_text('x,y\n"1,234",2\n3,4\n', encoding="utf-8")  # a thousands separator
+    assert load_points_csv(path, "x", "y") == [AnnotationPoint(3.0, 4.0, "")]
+
+    path.write_text("x;y;Mean, ch1\n1,5;2;7\n", encoding="utf-8")
+    assert read_csv_header(path) == ["x", "y", "Mean, ch1"]
+    assert load_points_csv(path, "x", "y") == [AnnotationPoint(1.5, 2.0, "")]
+
+
 def test_points_csv_in_the_system_encoding_is_read(tmp_path: Path, monkeypatch):
     """Excel's plain "CSV" is not UTF-8 (#129)."""
-    monkeypatch.setattr("locale.getpreferredencoding", lambda _do_setlocale=True: "cp1252")
+    monkeypatch.setattr("locale.getencoding", lambda: "cp1252")
     path = tmp_path / "cells.csv"
     path.write_text("x,y,area (µm²)\n1,2,3\n", encoding="cp1252")
 

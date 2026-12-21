@@ -119,7 +119,7 @@ def write_points_csv(path: str | Path, points: Iterable[AnnotationPoint]) -> Non
             writer.writerow([p.x, p.y, p.image])
 
 
-def _csv_reader(path: str | Path) -> Iterable[list[str]]:
+def _csv_reader(path: str | Path):
     """Return a ``csv.reader`` over the rows of a points CSV, however it was saved.
 
     A spreadsheet program may save the file as UTF-8 with a byte-order mark or
@@ -134,18 +134,10 @@ def _csv_reader(path: str | Path) -> Iterable[list[str]]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        text = data.decode(locale.getpreferredencoding(False))
+        text = data.decode(locale.getencoding())
     header = text.partition("\n")[0]
-    try:
-        delimiter = csv.Sniffer().sniff(header, delimiters=",;\t").delimiter
-    except csv.Error:  # a single column
-        delimiter = ","
+    delimiter = max(",;\t", key=header.count)  # "," for a single column
     return csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
-
-
-def _to_float(cell: str) -> float:
-    """Parse a coordinate; a decimal comma (``12,5``) is accepted."""
-    return float(cell.replace(",", "."))
 
 
 def read_csv_header(path: str | Path) -> list[str]:
@@ -155,7 +147,7 @@ def read_csv_header(path: str | Path) -> list[str]:
         OSError: the file cannot be read.
         UnicodeDecodeError: it is neither UTF-8 nor in the system's encoding.
     """
-    return next(iter(_csv_reader(path)), [])
+    return next(_csv_reader(path), [])
 
 
 def guess_point_columns(headers: Sequence[str]) -> dict[str, str | None]:
@@ -178,14 +170,18 @@ def guess_point_columns(headers: Sequence[str]) -> dict[str, str | None]:
 
 
 def _points_from_rows(
-    rows: Iterable[list[str]], x_i: int, y_i: int, img_i: int | None, default_image: str
+    reader, x_i: int, y_i: int, img_i: int | None, default_image: str
 ) -> list[AnnotationPoint]:
     """Build the points of the data rows; a row whose x or y is not a number is skipped."""
+    # Where the comma does not separate the columns it is the decimal separator.
+    decimal_comma = reader.dialect.delimiter != ","
     points: list[AnnotationPoint] = []
-    for row in rows:
+    for row in reader:
         try:
-            x = _to_float(row[x_i])
-            y = _to_float(row[y_i])
+            x, y = row[x_i], row[y_i]
+            if decimal_comma:
+                x, y = x.replace(",", "."), y.replace(",", ".")
+            x, y = float(x), float(y)
         except (ValueError, IndexError):
             continue
         image = (row[img_i] if img_i is not None and img_i < len(row) else "") or default_image
@@ -210,10 +206,10 @@ def load_points_csv(
         OSError: the file cannot be read.
         ValueError: the file cannot be decoded, or has no column of that name.
     """
-    rows = iter(_csv_reader(path))
-    header = next(rows, [])
+    reader = _csv_reader(path)
+    header = next(reader, [])
     img_i = header.index(image_col) if image_col else None
-    return _points_from_rows(rows, header.index(x_col), header.index(y_col), img_i, default_image)
+    return _points_from_rows(reader, header.index(x_col), header.index(y_col), img_i, default_image)
 
 
 def read_points_csv(path: str | Path) -> list[AnnotationPoint]:
@@ -223,12 +219,12 @@ def read_points_csv(path: str | Path) -> list[AnnotationPoint]:
     with a different column order still round-trips; rows whose x/y cannot be
     parsed are skipped. A file without an ``x`` and a ``y`` column holds no points.
     """
-    rows = iter(_csv_reader(path))
-    lower = [h.strip().lower() for h in next(rows, [])]
+    reader = _csv_reader(path)
+    lower = [h.strip().lower() for h in next(reader, [])]
     if "x" not in lower or "y" not in lower:
         return []
     img_i = lower.index("image") if "image" in lower else None
-    return _points_from_rows(rows, lower.index("x"), lower.index("y"), img_i, "")
+    return _points_from_rows(reader, lower.index("x"), lower.index("y"), img_i, "")
 
 
 # ---------------------------------------------------------------------------
