@@ -125,6 +125,17 @@ _WARP_INPUTS = [
         32,
     ),
     (
+        # The first control point twice (#154): MATLAB's delaunayTriangulation
+        # drops a repeated point and numbers the rest again. Same result as
+        # three_cp_square.
+        "repeated_control_point",
+        [[0.4, 0.5], [0.1, 0.1], [0.95, 0.95], [0.5, 0.5]],
+        [[10.0, 8.0], [10.0, 8.0], [30.0, 20.0], [40.0, 12.0]],
+        [[14.0, 6.0], [14.0, 6.0], [26.0, 24.0], [38.0, 16.0]],
+        48,
+        32,
+    ),
+    (
         "aspect_wide",
         [[0.25, 0.75], [0.6, 0.3]],
         [[12.0, 8.0], [50.0, 10.0], [30.0, 28.0]],

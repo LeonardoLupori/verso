@@ -180,6 +180,13 @@ port:
     directly as the second output (`NaN` row when `triId` is `NaN`, i.e.
     outside the hull), which replaces `scipy.spatial.Delaunay` +
     `tri.transform` in one call. No toolbox required (base MATLAB).
+  - **Repeated points**: `delaunayTriangulation` drops a repeated point and
+    numbers the remaining ones again; scipy keeps the input numbering and
+    leaves the repeat out of every triangle. `barycentricMap.m` therefore
+    triangulates `unique(..., "rows", "stable")` and translates the triangles
+    back to input rows (#154). Two control points on one position with
+    *different* targets have no defined winner: MATLAB takes the first, qhull
+    either.
 - **Nearest-section search** (`coord_atlas_to_image`'s reverse direction):
   for each section, project the query voxel onto the section's plane via
   `pinv([u v])` (`anchoring.project_onto_plane`; MATLAB's `pinv` is
