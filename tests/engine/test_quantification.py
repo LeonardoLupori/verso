@@ -620,6 +620,24 @@ def test_channels_whose_names_give_one_column_name_keep_their_own_columns(tmp_pa
     assert (f"mean_ch_{first}" in rows[10]) == (names[0] == names[1])  # one name: both
 
 
+@pytest.mark.parametrize(
+    ("names", "labels"),
+    [
+        (["DAPI", "dapi"], ["DAPI", "dapi"]),  # columns tell letter case apart
+        (["GFP", "GFP+", "GFP_2"], ["GFP", "GFP_3", "GFP_2"]),  # GFP_2 is taken
+        (["a", "a", "a"], ["a", "a_2", "a_3"]),
+        (["///"], ["channel"]),
+    ],
+)
+def test_channel_labels_are_unique_and_keep_a_name_that_is_its_own_slug(names, labels):
+    project = make_project(channels=[ChannelSpec(name=name) for name in names])
+
+    assert quantification._channel_plan(project, None, Path("unused.tif")) == (
+        list(range(len(names))),
+        labels,
+    )
+
+
 def test_unknown_channel_is_an_error(tmp_path):
     project, pdir, atlas = _known_project(tmp_path)
     with pytest.raises(QuantificationError, match=r"Unknown channel 'GFP'.*\['C0', 'C1'\]"):

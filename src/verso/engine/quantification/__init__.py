@@ -34,7 +34,7 @@ from verso.engine.export_rules import (
     make_export_dir,
     write_export_info,
 )
-from verso.engine.io.annotation_io import slugify, unique_name
+from verso.engine.io.annotation_io import slugify
 from verso.engine.model.annotation import image_match_key
 from verso.engine.quantification.aggregate import (
     LEVELS,
@@ -183,9 +183,10 @@ def _channel_plan(
     """Return ``(channel_indices, column_labels)`` for the selected channels.
 
     A label is the channel's name as it appears in column names: made safe by
-    :func:`slugify` and numbered where two channels of the project would get
+    :func:`slugify` and numbered where an earlier channel of the project has
     the same one (``GFP`` and ``GFP+`` give ``GFP`` and ``GFP_2``), so no
-    channel's columns replace another's. Channels come in project order; a name
+    channel's columns replace another's. A number never makes a label that
+    another channel has. Channels come in project order; a name
     that several channels share selects all of them.
     """
     names_all = [c.name for c in project.channels]
@@ -193,9 +194,15 @@ def _channel_plan(
         from verso.engine.io.image_io import probe_channels
 
         names_all = probe_channels(sample_path)
+    slugs = [slugify(name, "channel") for name in names_all]
     labels: list[str] = []
-    for name in names_all:
-        labels.append(unique_name(slugify(name, "channel"), labels))
+    for i, slug in enumerate(slugs):
+        label, n = slug, 1
+        if slug in slugs[:i]:  # a repeat: numbered, past every slug and label
+            while label in slugs or label in labels:
+                n += 1
+                label = f"{slug}_{n}"
+        labels.append(label)
     if selected is None:
         return list(range(len(names_all))), labels
     for n in selected:
