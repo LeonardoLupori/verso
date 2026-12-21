@@ -16,8 +16,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPen
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -31,9 +30,6 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QStyle,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -57,6 +53,7 @@ from verso.engine.settings import DIR_IMAGES, DIR_PROJECT
 from verso.gui import file_dialogs
 from verso.gui.jobs import BackgroundJob, FunctionWorker
 from verso.gui.utils import require, warn_images_not_added
+from verso.gui.widgets.slice_index_delegate import SliceIndexDelegate
 
 _log = logging.getLogger(__name__)
 
@@ -105,40 +102,6 @@ QTableCornerButton::section {
     border: none;
 }
 """
-
-
-class _SliceIndexDelegate(QStyledItemDelegate):
-    """Renders the slice-index cells as a subtle, editable input chip.
-
-    Matches the affordance used in OverviewView: a faint rounded outline at
-    rest that fills and brightens on hover, hinting the value can be edited
-    without drawing the eye. Selected rows defer to the default highlight.
-    The chip inset is a touch tighter than the overview's to suit this
-    dialog's shorter rows.
-    """
-
-    _BORDER = QColor("#3f3f3f")
-    _BORDER_HOVER = QColor("#3a6d99")
-    _FILL_HOVER = QColor("#27414f")
-    _TEXT = QColor("#d6d6d6")
-    _TEXT_HOVER = QColor("#9fd0f2")
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
-        super().paint(painter, option, index)
-        if option.state & QStyle.StateFlag.State_Selected:
-            return
-
-        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        chip = QRectF(option.rect).adjusted(5, 4, -5, -4)
-        painter.setPen(QPen(self._BORDER_HOVER if hovered else self._BORDER, 1))
-        painter.setBrush(self._FILL_HOVER if hovered else Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(chip, 5, 5)
-
-        painter.setPen(self._TEXT_HOVER if hovered else self._TEXT)
-        painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, index.data() or "")
-        painter.restore()
 
 
 def show_creation_error(parent: QWidget, title: str, exc: Exception) -> None:
@@ -404,7 +367,9 @@ class NewProjectDialog(ProjectCreationDialog):
         # with a hover affordance so users see it can be changed (mirrors the
         # overview table).
         self._file_table.setMouseTracking(True)
-        self._file_table.setItemDelegateForColumn(_IDX_COL, _SliceIndexDelegate(self._file_table))
+        self._file_table.setItemDelegateForColumn(
+            _IDX_COL, SliceIndexDelegate(self._file_table, inset_x=5, inset_y=4)
+        )
         self._file_table.itemChanged.connect(self._on_index_edited)
         sv.addWidget(self._file_table)
 

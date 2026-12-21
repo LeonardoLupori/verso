@@ -40,7 +40,7 @@ _GAMMA_W = 68
 _ROW_SPACING = 6
 
 # Inline name editor styled after the overview table's slice-index chip
-# (see ``_SliceIndexDelegate`` in views/overview_view.py): a faint outline at
+# (see ``SliceIndexDelegate`` in widgets/slice_index_delegate.py): a faint outline at
 # rest that brightens and fills on hover to hint the value is editable, and a
 # distinct focused look while the user is actually typing.
 _NAME_EDIT_QSS = """

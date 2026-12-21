@@ -15,7 +15,6 @@ from PyQt6.QtGui import (
     QDragMoveEvent,
     QDropEvent,
     QPainter,
-    QPen,
     QPixmap,
     QShowEvent,
 )
@@ -43,6 +42,7 @@ from verso.engine.model.status import STATUS_COLOR as _STATUS_COLOR
 from verso.engine.model.status import section_step_status
 from verso.engine.quantification import QUANTIFY_USES
 from verso.gui.utils import colored_svg_pixmap, require
+from verso.gui.widgets.slice_index_delegate import SliceIndexDelegate
 
 if TYPE_CHECKING:
     from verso.gui.state import AppState
@@ -188,46 +188,6 @@ _MORE_INFO_TEXT = (
     "\t- open an existing project,\n"
     "\t- import an alignment from QuickNII / VisuAlign."
 )
-
-
-class _SliceIndexDelegate(QStyledItemDelegate):
-    """Renders the slice-index cells as a subtle, editable input field.
-
-    Slice index is the only editable column, so we outline each cell with a
-    faint rounded "chip" — quiet at rest, filling and brightening on hover — to
-    hint that the value can be changed without drawing the eye.  Selected rows
-    defer to the default highlight so the chip never fights the selection.
-    """
-
-    # At rest the chip is just a faint outline so it reads as editable without
-    # drawing the eye; hovering fills and brightens it to invite the edit.
-    _BORDER = QColor("#3f3f3f")
-    _BORDER_HOVER = QColor("#3a6d99")
-    _FILL_HOVER = QColor("#27414f")
-    _TEXT = QColor("#d6d6d6")
-    _TEXT_HOVER = QColor("#9fd0f2")
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
-        # Let the base style paint the cell background (alternating bands and,
-        # when selected, the highlight).  On a selected row we stop there so the
-        # chip never competes with the selection colour.
-        super().paint(painter, option, index)
-        if option.state & QStyle.StateFlag.State_Selected:
-            return
-
-        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        # The base style already drew the value; cover it so we can recolour on
-        # hover, then outline the chip over the (matching) row background.
-        chip = QRectF(option.rect).adjusted(7, 7, -7, -7)
-        painter.setPen(QPen(self._BORDER_HOVER if hovered else self._BORDER, 1))
-        painter.setBrush(self._FILL_HOVER if hovered else Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(chip, 5, 5)
-
-        painter.setPen(self._TEXT_HOVER if hovered else self._TEXT)
-        painter.drawText(option.rect, Qt.AlignmentFlag.AlignCenter, index.data() or "")
-        painter.restore()
 
 
 class _StatusDelegate(QStyledItemDelegate):
@@ -414,7 +374,7 @@ class OverviewView(QWidget):
         # Slice index is the only editable column — render it as an input chip
         # (with a hover affordance) so users see it can be changed.
         t.setMouseTracking(True)
-        t.setItemDelegateForColumn(_COL_SERIAL, _SliceIndexDelegate(t))
+        t.setItemDelegateForColumn(_COL_SERIAL, SliceIndexDelegate(t, inset_x=7, inset_y=7))
 
         # Slice mask / Align / Warp dots and the Ready icon are painted, not
         # text, so the selection highlight can't recolour them (see _StatusDelegate).
