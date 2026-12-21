@@ -20,7 +20,7 @@ from verso.engine import quantification
 from verso.engine.atlas import AtlasVolume
 from verso.engine.cancel import Cancelled
 from verso.engine.export_rules import ExportRules, ExportStopped
-from verso.engine.io.annotation_io import save_annotations
+from verso.engine.io.annotation_io import save_annotations, slugify
 from verso.engine.model.alignment import Alignment, ControlPoint, WarpState
 from verso.engine.model.annotation import AnnotationPoint, AreaAnnotation, PointSeries
 from verso.engine.model.project import AtlasRef, ChannelSpec, Preprocessing, Project, Section
@@ -589,6 +589,35 @@ def test_intensity_channel_selection(tmp_path):
     # The C1 columns hold channel 1's pixels (10 left, 20 right), not channel 0's.
     assert (rows[10]["mean_ch_C1"], rows[10]["tot_ch_C1"]) == (10.0, 800.0)
     assert (rows[20]["mean_ch_C1"], rows[20]["tot_ch_C1"]) == (20.0, 1600.0)
+
+
+@pytest.mark.parametrize("names", [("GFP", "GFP+"), ("Ch 1", "Ch_1"), ("DAPI", "DAPI")])
+def test_channels_whose_names_give_one_column_name_keep_their_own_columns(tmp_path, names):
+    """The second channel's column is numbered instead of replacing the first's (#125)."""
+    project, pdir, atlas = _known_project(tmp_path)
+    for channel, name in zip(project.channels, names, strict=True):
+        channel.name = name
+    first, second = slugify(names[0]), f"{slugify(names[0])}_2"
+
+    rows = _by_region(
+        quantify_intensity(project, project_dir=pdir, atlas=atlas, rules=_NO_WARP_NO_MASK)[
+            "regions"
+        ]
+    )
+    assert (rows[10][f"mean_ch_{first}"], rows[10][f"mean_ch_{second}"]) == (1000.0, 10.0)
+
+    # The column of a channel does not depend on which channels are selected.
+    rows = _by_region(
+        quantify_intensity(
+            project,
+            project_dir=pdir,
+            atlas=atlas,
+            options=QuantifyOptions(channels=[names[1]]),
+            rules=_NO_WARP_NO_MASK,
+        )["regions"]
+    )
+    assert rows[10][f"mean_ch_{second}"] == 10.0
+    assert (f"mean_ch_{first}" in rows[10]) == (names[0] == names[1])  # one name: both
 
 
 def test_unknown_channel_is_an_error(tmp_path):

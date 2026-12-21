@@ -34,6 +34,7 @@ from verso.engine.export_rules import (
     make_export_dir,
     write_export_info,
 )
+from verso.engine.io.annotation_io import slugify, unique_name
 from verso.engine.model.annotation import image_match_key
 from verso.engine.quantification.aggregate import (
     LEVELS,
@@ -179,22 +180,29 @@ def _plan_sections(project: Project, project_dir: Path, rules: ExportRules | Non
 def _channel_plan(
     project: Project, selected: list[str] | None, sample_path: Path
 ) -> tuple[list[int], list[str]]:
-    """Return ``(channel_indices, channel_names)`` for the selected channels."""
+    """Return ``(channel_indices, column_labels)`` for the selected channels.
+
+    A label is the channel's name as it appears in column names: made safe by
+    :func:`slugify` and numbered where two channels of the project would get
+    the same one (``GFP`` and ``GFP+`` give ``GFP`` and ``GFP_2``), so no
+    channel's columns replace another's. Channels come in project order; a name
+    that several channels share selects all of them.
+    """
     names_all = [c.name for c in project.channels]
     if not names_all:
         from verso.engine.io.image_io import probe_channels
 
         names_all = probe_channels(sample_path)
+    labels: list[str] = []
+    for name in names_all:
+        labels.append(unique_name(slugify(name, "channel"), labels))
     if selected is None:
-        return list(range(len(names_all))), list(names_all)
-    idxs: list[int] = []
-    names: list[str] = []
+        return list(range(len(names_all))), labels
     for n in selected:
         if n not in names_all:
             raise QuantificationError(f"Unknown channel {n!r}; available: {names_all}")
-        idxs.append(names_all.index(n))
-        names.append(n)
-    return idxs, names
+    idxs = [i for i, n in enumerate(names_all) if n in selected]
+    return idxs, [labels[i] for i in idxs]
 
 
 def _aggregator(atlas: AtlasVolume, options: QuantifyOptions) -> RegionAggregator | None:
