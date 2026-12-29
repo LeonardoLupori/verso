@@ -116,7 +116,7 @@ Where:
 - `unit_u = u / |u|`, `u_stretch = |u|`
 - `unit_v = v / |v|`, `v_stretch = |v|`
 
-Interpolation (linear regression / piecewise linear) is performed in unpacked space, then repacked to the 9-component anchoring format. VERSO's `propagate_series_anchorings()` in `engine/anchoring/series_interpolation.py` mirrors this algorithm and parameterizes it on the project's `interpolation_axis` (the original QuickNII algorithm is coronal-only).
+Interpolation (linear regression / piecewise linear) is performed in unpacked space, then repacked to the 9-component anchoring format. VERSO's `propagate_series_anchorings()` in `engine/anchoring/series_interpolation.py` mirrors this algorithm and parameterizes it on the project's `interpolation_axis` (the original QuickNII algorithm is coronal-only). One deliberate difference: beyond the outermost saved sections VERSO extrapolates only the position along the slicing axis and keeps the tilt and size of the nearest saved section, where QuickNII extends all 11 components (#119).
 
 ## VisuAlign JSON format
 

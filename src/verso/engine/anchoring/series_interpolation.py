@@ -194,8 +194,9 @@ def propagate_series_anchorings(
     """Propagate anchorings along ``interpolation_axis`` for a series of sections.
 
     Sections with a stored anchoring act as fixed control points; every other
-    section's plane is linearly interpolated (or extrapolated, at the series
-    ends) between its nearest controls.
+    section's plane is linearly interpolated between its nearest controls.
+    Beyond the outermost controls only the position along ``interpolation_axis``
+    is extrapolated; tilt and size stay those of the nearest control.
 
     Args:
         image_sizes: Per-section registration image ``(width, height)``.
@@ -294,6 +295,21 @@ def propagate_series_anchorings(
 
     anchor_indices = sorted(stored_indices + duplicate_index_positions)
 
+    def series_end(nearest: int, target_index: int) -> list[float]:
+        """The ``nearest`` control's plane, moved to where the series reaches ``target_index``.
+
+        Only the position advances steadily along a series. A tilt or size
+        difference between neighbouring keyframes does not keep growing, and
+        extending it gave edge-on or inverted planes (#119).
+        """
+        end = list(unpacked_by_index[nearest])
+        end[k] = _regression_value(
+            [slice_indices[i] for i in stored_indices],
+            [unpacked_by_index[i][k] for i in stored_indices],
+            target_index,
+        )
+        return end
+
     controls: list[int] = []
     if not stored_indices:
         first_voxel, last_voxel = _series_end_voxels(axis_dim, reverse_axis)
@@ -322,15 +338,11 @@ def propagate_series_anchorings(
     else:
         controls.extend(anchor_indices)
         if anchor_indices[0] != 0:
-            unpacked_by_index[0] = _regression_extrapolated_unpacked(
-                stored_indices, unpacked_by_index, slice_indices, slice_indices[0]
-            )
+            unpacked_by_index[0] = series_end(anchor_indices[0], slice_indices[0])
             controls.insert(0, 0)
         if anchor_indices[-1] != len(image_sizes) - 1:
             last_idx = len(image_sizes) - 1
-            unpacked_by_index[last_idx] = _regression_extrapolated_unpacked(
-                stored_indices, unpacked_by_index, slice_indices, slice_indices[last_idx]
-            )
+            unpacked_by_index[last_idx] = series_end(anchor_indices[-1], slice_indices[last_idx])
             controls.append(last_idx)
 
     controls = sorted(set(controls))
@@ -378,23 +390,13 @@ def propagate_series_anchorings(
     return packed
 
 
-def _regression_extrapolated_unpacked(
-    stored_indices: list[int],
-    unpacked_by_index: dict[int, list[float]],
-    slice_indices: list[int],
-    target_index: int,
-) -> list[float]:
-    """Linear-regression endpoint estimate for a series end with no nearby control."""
-    xs = np.asarray([slice_indices[i] for i in stored_indices], dtype=np.float64)
-    out: list[float] = []
-    for component in range(11):
-        ys = np.asarray([unpacked_by_index[i][component] for i in stored_indices])
-        x_mean = float(xs.mean())
-        y_mean = float(ys.mean())
-        denom = float(((xs - x_mean) ** 2).sum())
-        slope = 0.0 if denom == 0.0 else float(((xs - x_mean) * (ys - y_mean)).sum() / denom)
-        out.append(y_mean + slope * (float(target_index) - x_mean))
-    return out
+def _regression_value(xs: list[int], ys: list[float], x: int) -> float:
+    """Value at ``x`` of the least-squares line through the points ``(xs, ys)``."""
+    dx = np.asarray(xs, dtype=np.float64) - np.mean(xs)
+    y_mean = float(np.mean(ys))
+    denom = float((dx**2).sum())
+    slope = 0.0 if denom == 0.0 else float((dx * (np.asarray(ys) - y_mean)).sum() / denom)
+    return y_mean + slope * (float(x) - float(np.mean(xs)))
 
 
 # ---------------------------------------------------------------------------

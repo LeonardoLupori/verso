@@ -397,6 +397,39 @@ def test_series_ends_beyond_the_keyframes_follow_their_regression_line():
     )
 
 
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("center_proposals", [True, False])
+def test_series_ends_beyond_the_keyframes_keep_the_nearest_tilt_and_size(axis, center_proposals):
+    # Neighbouring keyframes 3 and 6 degrees tilted, 100 % and 95 % in size.
+    # Extending those differences to the series ends gave edge-on planes (#119).
+    u_axis, v_axis = (i for i in range(3) if i != axis)
+
+    def keyframe(position, tilt_deg, size):
+        unpacked = [200.0] * 3 + [0.0] * 6 + [0.4 * size, 0.3 * size]
+        unpacked[axis] = position
+        unpacked[3 + u_axis] = 1.0
+        unpacked[6 + v_axis] = np.cos(np.radians(tilt_deg))
+        unpacked[6 + axis] = np.sin(np.radians(tilt_deg))
+        return pack_series_anchoring(unpacked, *SIZE)
+
+    stored = [None] * 40
+    stored[18], stored[19] = keyframe(150.0, 3.0, 1.0), keyframe(148.0, 6.0, 0.95)
+    anchorings = propagate_series_anchorings(
+        image_sizes=[SIZE] * 40,
+        slice_indices=list(range(40)),
+        atlas_shape=ATLAS_SHAPE,
+        interpolation_axis=axis,
+        stored_anchorings=stored,
+        center_proposals=center_proposals,
+    )
+
+    # u and v, so tilt and size, are those of the nearest keyframe...
+    for i, anchoring in enumerate(anchorings):
+        np.testing.assert_allclose(anchoring[3:], stored[18 if i <= 18 else 19][3:], atol=1e-9)
+    # ...while the position keeps its step of -2 voxels per section.
+    np.testing.assert_allclose(_centers(anchorings)[:, axis], 150.0 - 2.0 * (np.arange(40) - 18))
+
+
 def test_duplicate_serial_takes_the_keyframes_position_but_is_upright_and_centred():
     # Keyframe: off-centre (midpoint LR 120, DV 90), spun 20° in plane.
     c, s = math.cos(math.radians(20.0)), math.sin(math.radians(20.0))
