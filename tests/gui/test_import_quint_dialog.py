@@ -74,8 +74,11 @@ def test_load_json_populates_table_and_shows_the_atlas(tmp_path: Path):
     assert "2 registration image(s) not found" in dlg._status_label.text()
 
 
-def _thumbnail_json(tmp_path: Path) -> Path:
-    """Write a 2-section thumbnail-style VisuAlign JSON with its sibling thumbnails."""
+def _thumbnail_json(tmp_path: Path, flip: str = "") -> Path:
+    """Write a 2-section thumbnail-style VisuAlign JSON with its sibling thumbnails.
+
+    *flip* is the suffix VERSO gives the name of the first PNG, e.g. ``"-flipH"``.
+    """
     align = tmp_path / "align"
     align.mkdir()
     data = {
@@ -83,7 +86,7 @@ def _thumbnail_json(tmp_path: Path) -> Path:
         "target": "allen_mouse_25um",
         "slices": [
             {
-                "filename": "thumbnails/IMG_0001-thumb.png",
+                "filename": f"thumbnails/IMG_0001-thumb{flip}.png",
                 "nr": 1,
                 "width": 1000,
                 "height": 800,
@@ -102,7 +105,7 @@ def _thumbnail_json(tmp_path: Path) -> Path:
     json_path.write_text(json.dumps(data))
     thumbs = align / "thumbnails"
     thumbs.mkdir()
-    _png(thumbs / "IMG_0001-thumb.png", (1000, 800))
+    _png(thumbs / f"IMG_0001-thumb{flip}.png", (1000, 800))
     _png(thumbs / "IMG_0002-thumb.png", (1000, 800))
     return json_path
 
@@ -137,6 +140,24 @@ def test_thumbnail_json_autodetects_reg_and_matches_originals_by_similarity(tmp_
     assert dlg._orig[0].name == "IMG_0001.tif"  # fuzzy-matched to the right section
     assert dlg._orig[1].name == "IMG_0002.tif"
     assert _ok_enabled(dlg)
+
+
+def test_flipped_export_finds_its_png_and_its_original(tmp_path, monkeypatch):
+    """The flip in a PNG's name (#113) does not get in the way of the matching."""
+    dlg = ImportQuintDialog()
+    dlg._load_json(_thumbnail_json(tmp_path, flip="-flipH"))
+    assert dlg._reg[0].name == "IMG_0001-thumb-flipH.png"
+    assert not dlg._reuse_check.isChecked()
+
+    originals = [tmp_path / "IMG_0002.tif", tmp_path / "IMG_0001.tif"]
+    for path in originals:
+        _png(path, (4000, 3200))
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileNames", lambda *a, **k: ([str(p) for p in originals], "")
+    )
+    dlg._add_originals()
+
+    assert [dlg._orig[i].name for i in (0, 1)] == ["IMG_0001.tif", "IMG_0002.tif"]
 
 
 def test_unset_originals_are_calm_not_alarming(tmp_path):

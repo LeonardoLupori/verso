@@ -25,7 +25,10 @@ resolution-independent (left untouched). Imported control points are in
 registration-image pixel space ``(Wr, Hr)``; VERSO stores control points in
 working-resolution pixels ``(Ww, Hw) = round(original × working_scale)``.
 :func:`build_quint_project` rescales every control point by
-``(Ww / Wr, Hw / Hr)`` so the warp lands in VERSO's working grid unchanged.
+``(Ww / Wr, Hw / Hr)`` so the warp lands in VERSO's working grid unchanged. Both
+are in the frame of the registration image, which VERSO exports flipped as in
+Prep: when the attached original is not flipped the same way, the section gets
+the flips that make it so.
 """
 
 from __future__ import annotations
@@ -40,7 +43,12 @@ from verso.engine.io.image_io import (
     compute_working_scale,
     image_dimensions,
 )
-from verso.engine.io.quint_io import load_visualign, quint_slices, read_quint_document
+from verso.engine.io.quint_io import (
+    load_visualign,
+    parse_image_name,
+    quint_slices,
+    read_quint_document,
+)
 from verso.engine.model.alignment import ControlPoint
 from verso.engine.model.project import AXIS_NAME_TO_INDEX, Project, thumbnail_filename
 
@@ -65,9 +73,9 @@ def filenames_are_thumbnails(filenames: list[str]) -> bool:
         return False
     hits = 0
     for f in filenames:
-        norm = f.replace("\\", "/").lower()
-        parent_dirs = norm.split("/")[:-1]
-        if "thumbnails" in parent_dirs or Path(norm).stem.endswith("-thumb"):
+        path = Path(f.replace("\\", "/"))
+        parent_dirs = [part.lower() for part in path.parts[:-1]]
+        if "thumbnails" in parent_dirs or parse_image_name(f)[0] != path.stem:
             hits += 1
     return hits >= len(filenames) / 2
 
@@ -77,16 +85,11 @@ def _match_keys(filename: str) -> list[str]:
 
     The JSON name may be a bare name (``IMG_0001.png``), a relative export path
     (``thumbnails/IMG_0001-thumb.png``), or an absolute path (DeepSlice). Match on
-    the basename, its stem, and — because VERSO exports thumbnails as
-    ``{stem}-thumb.png`` — a ``-thumb``-stripped stem so an exported project can
-    be matched back to its source images.
+    the basename, its stem, and the stem of the image VERSO exported it from, so
+    an exported project can be matched back to its source images.
     """
     name = Path(filename.replace("\\", "/")).name
-    stem = Path(name).stem
-    keys = [name.lower(), stem.lower()]
-    if stem.lower().endswith("-thumb"):
-        keys.append(stem[: -len("-thumb")].lower())
-    return keys
+    return [name.lower(), Path(name).stem.lower(), parse_image_name(name)[0].lower()]
 
 
 def _index_folder(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
@@ -115,19 +118,6 @@ def _index_folder(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
     return by_name, by_stem
 
 
-def _normalize_for_match(name: str) -> str:
-    """Basename stem of *name*, lowercased and with any ``-thumb`` suffix removed.
-
-    Puts a working-thumbnail name (``AL1A_002-thumb.png``) and its full-resolution
-    original (``AL1A_002.tif``) into the same normalised space so filename
-    similarity reflects the underlying section, not the export decoration.
-    """
-    stem = Path(str(name).replace("\\", "/")).stem.lower()
-    if stem.endswith("-thumb"):
-        stem = stem[: -len("-thumb")]
-    return stem
-
-
 def match_originals_by_similarity(
     reference_names: list[str],
     candidates: list[Path],
@@ -150,8 +140,8 @@ def match_originals_by_similarity(
         each candidate used at most once, so the mapping is a partial one-to-one
         (unique) matching; sections left out are for the user to assign manually.
     """
-    refs = [_normalize_for_match(n) for n in reference_names]
-    cands = [_normalize_for_match(p.name) for p in candidates]
+    refs = [parse_image_name(n)[0].lower() for n in reference_names]
+    cands = [parse_image_name(p.name)[0].lower() for p in candidates]
 
     scored: list[tuple[float, int, int]] = []
     matcher = difflib.SequenceMatcher()
@@ -227,10 +217,11 @@ def build_quint_project(
 
     Parses the alignment via :func:`~verso.engine.io.quint_io.load_visualign`
     (which also handles marker-free QuickNII/DeepSlice files), then resolves image
-    paths, caches dimensions, derives the working scale, and rescales the imported
-    control points into VERSO's working-resolution grid. The atlas is the one the
-    file targets (see :func:`~verso.engine.io.quint_io.document_atlas`). Does
-    **not** create the folder or generate thumbnails — the caller owns that I/O.
+    paths, caches dimensions, derives the working scale, restores the Prep flips of
+    a VERSO export, and rescales the imported control points into VERSO's
+    working-resolution grid. The atlas is the one the file targets (see
+    :func:`~verso.engine.io.quint_io.document_atlas`). Does **not** create the
+    folder or generate thumbnails — the caller owns that I/O.
 
     Args:
         json_path: Path to the QuickNII/VisuAlign ``*.json`` file.
@@ -284,6 +275,13 @@ def build_quint_project(
         wr, hr = section.resolution_thumbnail_wh
         if reg is not None and (wr <= 0 or hr <= 0):
             wr, hr = image_dimensions(reg)
+
+        # The alignment belongs to the image the file names. Flip the attached
+        # image to match it; a reused PNG has the same name, so no flip.
+        _, file_h, file_v = parse_image_name(section.original_path)
+        _, image_h, image_v = parse_image_name(orig)
+        section.preprocessing.flip_horizontal = file_h != image_h
+        section.preprocessing.flip_vertical = file_v != image_v
 
         section.original_path = str(orig)
         section.scene_index = 0

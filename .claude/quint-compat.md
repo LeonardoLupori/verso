@@ -241,6 +241,22 @@ Internal helpers:
   `[[src_x, src_y, dst_x, dst_y]]` pixel arrays (rounded to 6 dp; pixel values pass
   straight through, no scaling).
 
+### Prep flips
+
+The exported plane and markers are in the displayed (flipped) frame, like the PNG
+copies, so QuickNII and VisuAlign show them together. The flips themselves are
+carried by the image name, `thumbnails/{stem}-thumb-flipH.png` (`-flipV`,
+`-flipHV`; nothing for an unflipped section): the name survives all three formats
+and both tools, while VisuAlign writes back only the keys it knows.
+
+`parse_image_name` reads the name back. `build_quint_project` compares the name in
+the file with the name of the image attached as original and sets the section's
+flips to the difference: an unflipped original gets the exported flips, the reused
+PNG gets none. A PNG exported again after being imported as an original carries
+both suffixes (`-thumb-flipH-thumb`), and its flips add up. Limits: the names are all
+there is, so a flipped PNG that was renamed by hand counts as unflipped, and images
+mirrored outside VERSO are not detected.
+
 ### Round-trip guarantee
 
 Loading a QuickNII/VisuAlign JSON and immediately saving it must produce a file that is semantically identical (same anchoring values, same marker values) to within floating-point precision. The `tests/engine/test_quint_io.py` suite enforces this.

@@ -95,8 +95,9 @@ class ExportController:
     def _maybe_create_pngs(self, export_path: str) -> None:
         """Offer to write the PNG copies QuickNII/VisuAlign read next to the export.
 
-        Existing PNGs may predate a flip or channel change, so the offer is made
-        even when none is missing, and writing replaces them.
+        Existing PNGs may predate a channel change, so the offer is made even when
+        none is missing, and writing replaces them. A changed flip changes the
+        PNG's name, so its PNG counts as missing.
         """
         project = self._state.project
         if project is None:
@@ -118,8 +119,8 @@ class ExportController:
             title = "Update PNG images"
             text = (
                 f"PNG copies of all {total} section images are already in the "
-                f"export folder. They may be out of date if flips or channel "
-                f"settings changed since they were written.\n\n"
+                f"export folder. They may be out of date if channel settings "
+                f"changed since they were written.\n\n"
                 f"Replace them with fresh copies?"
             )
         reply = QMessageBox.question(

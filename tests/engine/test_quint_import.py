@@ -3,16 +3,26 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PIL import Image
 
+from fakes import make_project, make_section
 from verso.engine.io.quint_import import (
     build_quint_project,
     filenames_are_thumbnails,
     match_originals_by_similarity,
     match_registration_images,
 )
+from verso.engine.io.quint_io import (
+    export_image_filename,
+    save_quicknii_xml,
+    save_visualign,
+    write_section_pngs,
+)
 from verso.engine.model.alignment import AlignmentStatus, ControlPoint
+from verso.engine.model.project import AtlasRef, Project
+from verso.engine.registration import VersoRegistration
 
 # A coronal plane as QuickNII/VisuAlign write it, and the same plane in VERSO's
 # convention (Allen 25 µm: AP -> 528 - AP, DV -> 320 - DV, AP/DV vectors negated).
@@ -125,6 +135,7 @@ def test_filenames_are_thumbnails_detects_quint_convention():
     assert not filenames_are_thumbnails(["IMG_0001.png", "IMG_0002.png"])  # bare QuickNII
     assert not filenames_are_thumbnails(["/abs/path/IMG_0001.png"])  # DeepSlice absolute
     assert not filenames_are_thumbnails([])
+    assert filenames_are_thumbnails(["IMG_0001-thumb-flipHV.png"])
     # Decided by the majority: half is enough, a third is not.
     assert filenames_are_thumbnails(["a-thumb.png", "b.png"])
     assert not filenames_are_thumbnails(["a-thumb.png", "b.png", "c.png"])
@@ -283,3 +294,106 @@ def test_build_sets_and_overrides_interpolation_axis(tmp_path: Path):
         json_path, tmp_path / "p3", registration_paths=matched, interpolation_axis="nonsense"
     )
     assert ignored.interpolation_axis == "ML"
+
+
+# ---------------------------------------------------------------------------
+# Round trip of a section flipped in Prep (#113)
+# ---------------------------------------------------------------------------
+
+_ATLAS = AtlasRef(name="allen_mouse_25um", resolution_um=25.0, shape=(528, 320, 456))
+# A plane tilted both ways, so a flip along either axis moves every coordinate.
+_TILTED_PLANE = [20.0, 250.0, 10.0, 400.0, 15.0, 5.0, -5.0, 12.0, 300.0]
+_FLIPS = [(False, False), (True, False), (False, True), (True, True)]
+
+
+def _landmark_image(path: Path) -> Path:
+    """A 200 x 120 image with one white pixel, off-centre along both axes."""
+    pixels = np.zeros((120, 200, 3), dtype=np.uint8)
+    pixels[35, 30] = 255
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(pixels).save(path)
+    return path
+
+
+def _landmark_in_atlas(project: Project) -> np.ndarray:
+    """Where the white pixel of the section's original image lands in the atlas."""
+    project.atlas = _ATLAS
+    (section,) = project.sections
+    row, col = np.argwhere(np.asarray(Image.open(section.original_path))[:, :, 0])[0]
+    registration = VersoRegistration.from_project(project)
+    return registration.coord_image_to_atlas(section.id, [col + 0.5, row + 0.5])
+
+
+def _flipped_project(original: Path, flip_h: bool, flip_v: bool) -> Project:
+    section = make_section(
+        original_path=str(original),
+        thumbnail_path=str(original.parent / "none.ome.tif"),
+        flip_h=flip_h,
+        flip_v=flip_v,
+        plane=_TILTED_PLANE,
+        cps=[ControlPoint(50.0, 40.0, 60.0, 45.0)],
+        work=(200, 120),
+        full=(200, 120),
+    )
+    return make_project(section, working_scale=1.0)
+
+
+def _export(project: Project, folder: Path) -> tuple[Path, Path]:
+    """Export *project* with its PNG; returns the file and the PNG."""
+    folder.mkdir()
+    save_visualign(project, folder / "export")
+    write_section_pngs(project, folder)
+    return folder / "export", folder / export_image_filename(project.sections[0])
+
+
+@pytest.mark.parametrize(("flip_h", "flip_v"), _FLIPS)
+def test_flipped_section_keeps_its_registration_on_reimport(
+    tmp_path: Path, flip_h: bool, flip_v: bool
+):
+    original = _landmark_image(tmp_path / "raw" / "brain_s001.png")
+    exported = _flipped_project(original, flip_h, flip_v)
+    expected = _landmark_in_atlas(exported)
+    alignment_file, png = _export(exported, tmp_path / "export")
+
+    # The original is attached as such, or stands in for a PNG that was not written.
+    for registration, originals in ((png, {0: original}), (original, None)):
+        project = build_quint_project(
+            alignment_file,
+            tmp_path / "proj",
+            registration_paths={0: registration},
+            original_paths=originals,
+        )
+        prep = project.sections[0].preprocessing
+        assert (prep.flip_horizontal, prep.flip_vertical) == (flip_h, flip_v)
+        np.testing.assert_allclose(_landmark_in_atlas(project), expected, atol=1e-3)
+
+    # The PNG reused as the original is flipped already.
+    reused = build_quint_project(alignment_file, tmp_path / "p2", registration_paths={0: png})
+    prep = reused.sections[0].preprocessing
+    assert (prep.flip_horizontal, prep.flip_vertical) == (False, False)
+    np.testing.assert_allclose(_landmark_in_atlas(reused), expected, atol=1e-3)
+
+    # That project, exported again and imported with the true original.
+    alignment_file, png = _export(reused, tmp_path / "export2")
+    again = build_quint_project(
+        alignment_file,
+        tmp_path / "p3",
+        registration_paths={0: png},
+        original_paths={0: original},
+    )
+    np.testing.assert_allclose(_landmark_in_atlas(again), expected, atol=1e-3)
+
+
+def test_flips_survive_a_quicknii_xml_file(tmp_path: Path):
+    original = _landmark_image(tmp_path / "raw" / "brain_s001.png")
+    exported = _flipped_project(original, True, False)
+    exported.sections[0].warp.control_points = []  # QuickNII has none
+    folder = tmp_path / "export"
+    folder.mkdir()
+    save_quicknii_xml(exported, folder / "export.xml")
+
+    project = build_quint_project(
+        folder / "export.xml", tmp_path / "proj", registration_paths={0: original}
+    )
+
+    np.testing.assert_allclose(_landmark_in_atlas(project), _landmark_in_atlas(exported), atol=1e-3)

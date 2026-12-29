@@ -26,6 +26,7 @@ from verso.engine.io.quint_io import (
     load_deepslice,
     load_quicknii,
     load_visualign,
+    parse_image_name,
     parse_quicknii_xml,
     read_quint_document,
     save_quicknii,
@@ -629,7 +630,7 @@ def _png_project(tmp_path: Path, **project_kwargs) -> Project:
     return make_project(section, working_scale=1.0, **project_kwargs)
 
 
-def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
+def test_write_section_pngs_flips_and_names_the_flip(monkeypatch, tmp_path: Path):
     image = np.zeros((3, 5), dtype=np.uint8)
     image[1, 0] = 255  # left edge on disk
     monkeypatch.setattr(image_io, "ensure_working_copy", lambda section, scale: image)
@@ -642,10 +643,10 @@ def test_write_section_pngs_flips_and_overwrites(monkeypatch, tmp_path: Path):
     assert first.shape == (3, 5, 3)  # gray is written as RGB
     assert first[1, 0].tolist() == [255, 255, 255]
 
-    # Flip, export again into the same folder: the stale PNG is replaced.
+    # Flip, export again into the same folder: the name tells the two PNGs apart.
     project.sections[0].preprocessing.flip_horizontal = True
     write_section_pngs(project, out)
-    rgb = np.asarray(Image.open(png))
+    rgb = np.asarray(Image.open(out / "thumbnails" / "slice-thumb-flipH.png"))
     assert rgb[1, 4, 0] == 255
     assert rgb[1, 0, 0] == 0
 
@@ -676,6 +677,37 @@ def test_write_section_pngs_skips_a_section_without_an_image(tmp_path: Path):
     # The original does not exist, so there is no working image to write.
     write_section_pngs(_png_project(tmp_path), tmp_path / "export")
     assert list((tmp_path / "export").rglob("*.png")) == []
+
+
+@pytest.mark.parametrize("stem", ["brain_s001", "X.ome", "x-flipH", "scan-thumbnail"])
+@pytest.mark.parametrize(
+    ("flip_h", "flip_v", "suffix"),
+    [(False, False, ""), (True, False, "-flipH"), (False, True, "-flipV"), (True, True, "-flipHV")],
+)
+def test_image_name_carries_the_flips(stem: str, flip_h: bool, flip_v: bool, suffix: str):
+    section = make_section(original_path=f"/raw/{stem}.tif", flip_h=flip_h, flip_v=flip_v)
+    name = export_image_filename(section)
+    assert name == f"thumbnails/{stem}-thumb{suffix}.png"
+    assert parse_image_name(name) == (stem, flip_h, flip_v)
+    assert parse_image_name(f"C:\\{name}".replace("/", "\\").upper()) == (
+        stem.upper(),
+        flip_h,
+        flip_v,
+    )
+    # An image that is not an exported PNG has no flips, whatever its name.
+    assert parse_image_name(section.original_path) == (stem, False, False)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("a-thumb-flipH-thumb.png", ("a", True, False)),
+        ("a-thumb-flipH-thumb-flipV.png", ("a", True, True)),
+        ("a-thumb-flipHV-thumb-flipH.png", ("a", False, True)),
+    ],
+)
+def test_flips_of_a_png_exported_twice_add_up(name: str, expected: tuple[str, bool, bool]):
+    assert parse_image_name(name) == expected
 
 
 # --- Per-scene PNG names (issue #80) ----------------------------------------

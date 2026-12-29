@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -277,11 +278,10 @@ def quint_slices(data: dict[str, Any]) -> list[dict[str, Any]]:
 # Exports are written entirely in display space — the same space VERSO stores
 # its anchoring and control points in. Anchoring uses the saved
 # ``stored_anchoring``; markers are the stored control points as-is. No flip is
-# applied to either, so save → load is an identity round-trip regardless of a
-# section's flip flag.
-# Horizontal/vertical flips are represented outside the alignment: they are baked
-# into the exported PNGs (``write_section_pngs``), never by mirroring the saved
-# coordinates.
+# applied to either. The flips are baked into the exported PNGs
+# (``write_section_pngs``) and named in their filenames
+# (``export_image_filename``), which is how an import that attaches the
+# unflipped originals gets them back (``build_quint_project``).
 
 
 def load_quicknii(path: Path) -> Project:
@@ -421,8 +421,37 @@ def export_image_filename(section: Section) -> str:
     ``thumbnails/{file_stem}-thumb.png``, relative to the exported JSON/XML
     (forward-slash separator, cross-platform). :attr:`Section.file_stem` names
     each scene of a multi-scene file separately, so scenes never share a PNG.
+
+    The Prep flips baked into the PNG follow as ``-flipH``, ``-flipV`` or
+    ``-flipHV``. The file has no other place for them: VisuAlign drops keys it
+    does not know. :func:`parse_image_name` reads them back.
     """
-    return f"thumbnails/{section.file_stem}-thumb.png"
+    prep = section.preprocessing
+    flips = "H" * prep.flip_horizontal + "V" * prep.flip_vertical
+    suffix = f"-flip{flips}" if flips else ""
+    return f"thumbnails/{section.file_stem}-thumb{suffix}.png"
+
+
+# Repeated when an exported PNG was imported as an original and exported again.
+_EXPORT_SUFFIXES = re.compile(r"(-thumb(-flip(h|v|hv))?)+$", re.IGNORECASE)
+
+
+def parse_image_name(name: str | Path) -> tuple[str, bool, bool]:
+    """Undo :func:`export_image_filename`.
+
+    Args:
+        name: Image name or path, with either slash; any image, exported or not.
+
+    Returns:
+        ``(stem, flip_h, flip_v)``: the stem of the image the PNG was exported
+        from, and how the PNG is flipped relative to it. An image that is not an
+        exported PNG gives its own stem and no flips.
+    """
+    full_stem = Path(str(name).replace("\\", "/")).stem
+    stem = _EXPORT_SUFFIXES.sub("", full_stem)
+    flips = "".join(re.findall("-flip([hv]+)", full_stem[len(stem) :].lower()))
+    # Flipping the same way twice is no flip.
+    return stem, flips.count("h") % 2 == 1, flips.count("v") % 2 == 1
 
 
 def write_section_pngs(
@@ -435,8 +464,9 @@ def write_section_pngs(
     Each PNG is written in the displayed frame (the section's Prep flips
     applied), the frame the exported anchoring and markers live in, and uses
     the project channel specs to composite multichannel images to RGB. PNGs
-    already in *output_dir* are overwritten, so a re-export picks up flip and
-    channel changes.
+    already in *output_dir* are overwritten, so a re-export picks up channel
+    changes. A changed flip gives a new name; the PNG with the old one stays,
+    since an earlier export may still use it.
 
     Args:
         project: VERSO project whose sections will be exported.
