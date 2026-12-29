@@ -239,6 +239,21 @@ def test_warp_save_on_a_never_saved_section_saves_the_plane_under_the_points(ope
     assert not window._state.any_dirty()
 
 
+def test_warp_save_saves_the_edited_plane_the_points_were_placed_on(opened):
+    window, path = opened
+    s1 = window._state.project.sections[0]
+    _show(window, menus.VIEW_WARP, 0)
+    edited = _edit_plane(window, s1)
+    _add_point(window, s1)
+
+    window._saves.on_save("warp")
+
+    in_file = _in_file(path, 0)
+    assert in_file.alignment.stored_anchoring == edited
+    assert len(in_file.warp.control_points) == 1
+    assert not window._state.any_dirty()
+
+
 def test_warp_save_without_points_leaves_an_unsaved_plane_edit_unsaved(opened):
     window, path = opened
     s1 = window._state.project.sections[0]

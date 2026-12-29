@@ -97,18 +97,18 @@ def commit_warp(section: Section) -> bool:
     An **empty** warp (no control points) is not a finished warp, so it resets to
     NOT_STARTED (matching the per-view Warp save) and returns False.
 
-    Placing control points means the user accepted the section's affine plane,
-    so the plane is saved via :func:`commit_alignment` unless the section already
-    has a saved one (``is_registered``).  Without this the next save's
-    auto-interpolation would treat the plane as unfinished, re-guess it, and
-    leave the warp sitting on a different plane.  Returns False without
+    Control points belong to the plane they are shown on, the live one, so that
+    plane is always saved with them via :func:`commit_alignment`: a proposal, and
+    also an unsaved edit of a saved plane.  Otherwise the warp would end up on a
+    different plane: the older saved one, or, for a proposal, the one the next
+    series interpolation guesses.  Returns False without
     promoting to COMPLETE when there are no control points, or when there is no
     usable plane to commit (a zero/empty anchoring).
     """
     if not section.warp.control_points:
         section.warp.status = AlignmentStatus.NOT_STARTED
         return False
-    if not section.alignment.is_registered and not commit_alignment(section):
+    if not commit_alignment(section):
         return False
     section.warp.status = AlignmentStatus.COMPLETE
     return True

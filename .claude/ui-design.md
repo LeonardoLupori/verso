@@ -233,7 +233,9 @@ active view's `save()` first if that view has unsaved edits, then persists every
 `(section, step)` across all slices (prep / align / warp), and finally
 writes `project.json` once, then saves the annotations if they have unsaved
 edits. The per-view SaveBar button is the narrower
-option — it saves only the current slice/view. Save all saves unsaved
+option — it saves only the current slice/view. Warp's Save also saves the
+plane its control points were placed on (a proposal or an unsaved Align
+edit), so the two always match in the file. Save all saves unsaved
 edits only: it never accepts an untouched automatic proposal, not even the
 one on screen; that takes the Align view's own Save button. A slice mask
 that cannot be written stays an unsaved draft: Save all saves the rest,

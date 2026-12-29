@@ -158,6 +158,17 @@ def test_commit_warp_promotes_proposal_plane():
     assert section.alignment.stored_anchoring == _PLANE
 
 
+def test_commit_warp_saves_an_unsaved_edit_of_a_saved_plane():
+    # The points were placed on the edited plane, so it is saved with them (#120).
+    section = make_section(plane=_PLANE, cps=[_cp()])
+    edited = [v + 1.0 for v in _PLANE]
+    section.alignment.current_anchoring = list(edited)
+    assert commit_warp(section) is True
+    assert section.warp.status == AlignmentStatus.COMPLETE
+    assert section.alignment.stored_anchoring == edited
+    assert not section.alignment.has_unsaved_plane_edits
+
+
 def test_reset_alignment_resets_everything():
     section = make_section(plane=_PLANE, cps=[_cp()])
     section.alignment.source = "manual"
