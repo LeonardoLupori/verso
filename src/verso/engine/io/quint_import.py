@@ -215,21 +215,6 @@ def match_registration_images(
     return matched, unmatched
 
 
-def _registration_dims(raw: dict, fallback_path: Path | None) -> tuple[int, int]:
-    """Registration (control-point) pixel dims for a slice.
-
-    Prefer the JSON ``width``/``height`` (authoritative for the marker space);
-    fall back to the registration image's own dimensions when the JSON omits them.
-    """
-    wr = int(raw.get("width", 0) or 0)
-    hr = int(raw.get("height", 0) or 0)
-    if wr > 0 and hr > 0:
-        return wr, hr
-    if fallback_path is not None:
-        return image_dimensions(fallback_path)
-    return 0, 0
-
-
 def build_quint_project(
     json_path: str | Path,
     project_dir: str | Path,
@@ -273,7 +258,6 @@ def build_quint_project(
     """
     json_path = Path(json_path)
     thumbnails_dir = Path(project_dir) / THUMBNAILS_DIRNAME
-    raw_sections = quint_slices(read_quint_document(Path(json_path)))
     original_paths = original_paths or {}
 
     project = load_visualign(json_path)
@@ -295,12 +279,16 @@ def build_quint_project(
         if orig is None:
             raise ValueError(f"No image resolved for section index {i} ({section.original_path!r})")
 
+        # Markers are pixels of the registration image, whose size the file gives;
+        # a file without sizes leaves it to the image itself.
+        wr, hr = section.resolution_thumbnail_wh
+        if reg is not None and (wr <= 0 or hr <= 0):
+            wr, hr = image_dimensions(reg)
+
         section.original_path = str(orig)
         section.scene_index = 0
         section.thumbnail_path = str(thumbnails_dir / thumbnail_filename(orig, 0))
 
-        raw = raw_sections[i] if i < len(raw_sections) else {}
-        wr, hr = _registration_dims(raw, reg)
         wo, ho = image_dimensions(orig)
         ww, hw = max(1, round(wo * scale)), max(1, round(ho * scale))
         section.resolution_original_wh = (wo, ho)
