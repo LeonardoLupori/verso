@@ -196,7 +196,9 @@ def propagate_series_anchorings(
     Sections with a stored anchoring act as fixed control points; every other
     section's plane is linearly interpolated between its nearest controls.
     Beyond the outermost controls only the position along ``interpolation_axis``
-    is extrapolated; tilt and size stay those of the nearest control.
+    is extrapolated; tilt and size stay those of the nearest control. A series
+    whose extrapolated end leaves the atlas volume ends inside it instead, where
+    the default proposals do, with its sections spread evenly up to there.
 
     Args:
         image_sizes: Per-section registration image ``(width, height)``.
@@ -303,11 +305,15 @@ def propagate_series_anchorings(
         extending it gave edge-on or inverted planes (#119).
         """
         end = list(unpacked_by_index[nearest])
-        end[k] = _regression_value(
+        position = _regression_value(
             [slice_indices[i] for i in stored_indices],
             [unpacked_by_index[i][k] for i in stored_indices],
             target_index,
         )
+        if not 0.0 <= position <= axis_dim - 1:  # outside the atlas: nothing to show there
+            low, high = sorted(_series_end_voxels(axis_dim, reverse_axis, end[k]))
+            position = low if position < 0.0 else high
+        end[k] = position
         return end
 
     controls: list[int] = []

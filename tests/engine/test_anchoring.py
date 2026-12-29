@@ -29,6 +29,7 @@ from verso.engine.anchoring import (
     unpack_series_anchoring,
     vectors_to_anchoring,
 )
+from verso.engine.constants import SUPPORTED_ATLASES
 from verso.engine.model.alignment import Alignment, AlignmentStatus, ControlPoint
 
 # Horizontal plane in the Allen Mouse 25 µm atlas (illustrative — not exact):
@@ -428,6 +429,44 @@ def test_series_ends_beyond_the_keyframes_keep_the_nearest_tilt_and_size(axis, c
         np.testing.assert_allclose(anchoring[3:], stored[18 if i <= 18 else 19][3:], atol=1e-9)
     # ...while the position keeps its step of -2 voxels per section.
     np.testing.assert_allclose(_centers(anchorings)[:, axis], 150.0 - 2.0 * (np.arange(40) - 18))
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize(
+    "atlas_shape",
+    [a.shape for a in SUPPORTED_ATLASES] + [(700, 300, 200)],  # and one of other proportions
+)
+@pytest.mark.parametrize("direction", [1, -1])
+def test_a_series_that_would_leave_the_atlas_ends_inside_it(axis, atlas_shape, direction):
+    ap, dv, lr = atlas_shape
+    dims = (lr, ap, dv)
+    u_axis, v_axis = (i for i in range(3) if i != axis)
+    top = dims[axis] - 1
+
+    def keyframe(position):
+        unpacked = [d / 2.0 for d in dims] + [0.0] * 6 + [dims[u_axis] / 1000, dims[v_axis] / 800]
+        unpacked[axis], unpacked[3 + u_axis], unpacked[6 + v_axis] = position, 1.0, 1.0
+        return pack_series_anchoring(unpacked, *SIZE)
+
+    # A tenth of the axis apart: ten times too coarse for 40 sections.
+    stored = [None] * 40
+    stored[18], stored[19] = keyframe(0.5 * top), keyframe((0.5 + 0.1 * direction) * top)
+    positions = _centers(
+        propagate_series_anchorings(
+            image_sizes=[SIZE] * 40,
+            slice_indices=list(range(40)),
+            atlas_shape=atlas_shape,
+            interpolation_axis=axis,
+            stored_anchorings=stored,
+        )
+    )[:, axis]
+
+    ends = np.array([0.1, 0.9]) * top
+    np.testing.assert_allclose(positions[[0, -1]], ends[::direction])
+    # Spread evenly on each side: no two sections share a position.
+    assert np.all(np.diff(positions) * direction > 0)
+    np.testing.assert_allclose(np.diff(positions[:19]), np.diff(positions[:2])[0])
+    np.testing.assert_allclose(np.diff(positions[19:]), np.diff(positions[-2:])[0])
 
 
 def test_duplicate_serial_takes_the_keyframes_position_but_is_upright_and_centred():
