@@ -61,7 +61,7 @@ from verso.engine.export_rules import (
 from verso.engine.io.image_io import ensure_working_copy
 from verso.engine.model.project import Project, Section
 from verso.engine.preprocessing import apply_flip, load_mask
-from verso.engine.warping import warp_points_atlas_to_section
+from verso.engine.warping import inside_frame, warp_points_atlas_to_section
 
 _log = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def build_canonical_remap(
     scale: float,
     work_w: int,
     work_h: int,
-) -> tuple[np.ndarray, np.ndarray, int, int]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build ``cv2.remap`` maps pulling the section onto its canonical atlas plane.
 
     Args:
@@ -119,10 +119,9 @@ def build_canonical_remap(
         work_h: Working-image height in pixels.
 
     Returns:
-        ``(map_x, map_y, out_w, out_h)`` where the maps are ``(out_h, out_w)``
-        float32 arrays for :func:`cv2.remap`. Output pixels not covered by the
-        section are set to ``-1`` so ``BORDER_CONSTANT`` yields the border value
-        and ``map_x >= 0`` recovers the coverage mask.
+        ``(map_x, map_y, covered)``, each ``(out_h, out_w)``: the float32 maps
+        for :func:`cv2.remap` and the bool mask of output pixels that land inside
+        the section image, its border included. The maps mean nothing elsewhere.
     """
     out_w, out_h = canonical_page_size(atlas, axis, scale)
 
@@ -134,30 +133,18 @@ def build_canonical_remap(
     canonical = atlas.canonical_plane_anchoring(position, axis)
     grid = make_atlas_sample_grid(canonical, out_w, out_h)  # (H, W, 3) atlas voxels
 
-    # Inverse affine: atlas voxel -> section atlas-overlay (s, t), every pixel
-    # at once.
+    # Inverse affine: atlas voxel -> atlas-overlay (s, t), every pixel at once.
     st = project_onto_plane(grid, *anchoring_to_vectors(plane))  # (H, W, 2)
-
-    # Coverage: voxels whose (s, t) fall outside the section frame have no data.
-    covered = (
-        (st[:, :, 0] >= 0.0) & (st[:, :, 0] <= 1.0) & (st[:, :, 1] >= 0.0) & (st[:, :, 1] <= 1.0)
-    )
 
     # Inverse warp: atlas-overlay (s, t) -> section image (s', t').
     cps = section.warp.control_points
-    if cps:
-        src = np.array([[cp.src_x, cp.src_y] for cp in cps], dtype=np.float64)
-        dst = np.array([[cp.dst_x, cp.dst_y] for cp in cps], dtype=np.float64)
-        sec = warp_points_atlas_to_section(st.reshape(-1, 2), src, dst, work_w, work_h)
-        sec = sec.reshape(out_h, out_w, 2)
-    else:
-        sec = st
+    src = np.array([[cp.src_x, cp.src_y] for cp in cps], dtype=np.float64)
+    dst = np.array([[cp.dst_x, cp.dst_y] for cp in cps], dtype=np.float64)
+    sec = warp_points_atlas_to_section(st, src, dst, work_w, work_h).reshape(st.shape)
 
     map_x = (sec[:, :, 0] * work_w).astype(np.float32)
     map_y = (sec[:, :, 1] * work_h).astype(np.float32)
-    map_x[~covered] = -1.0
-    map_y[~covered] = -1.0
-    return map_x, map_y, out_w, out_h
+    return map_x, map_y, inside_frame(sec)
 
 
 def export_section_aligned(
@@ -196,11 +183,11 @@ def export_section_aligned(
         work = work[:, :, np.newaxis]
     work_h, work_w = work.shape[:2]
 
-    map_x, map_y, _out_w, _out_h = build_canonical_remap(
+    map_x, map_y, covered = build_canonical_remap(
         section, atlas, project.interpolation_axis_index, scale, work_w, work_h
     )
-    covered = map_x >= 0.0
 
+    # BORDER_REPLICATE: s' = 1 is one past the last pixel, and must not blend with black.
     valid = covered
     if apply_slice_mask and has_slice_mask(section):
         mask_path = section.preprocessing.slice_mask_path
@@ -208,12 +195,7 @@ def export_section_aligned(
             load_mask(mask_path, (work_h, work_w)).astype(np.uint8), section.preprocessing
         )
         mask_warp = cv2.remap(
-            mask,
-            map_x,
-            map_y,
-            cv2.INTER_NEAREST,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=0,
+            mask, map_x, map_y, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE
         )
         valid = covered & (mask_warp > 0)
 
@@ -223,8 +205,7 @@ def export_section_aligned(
             map_x,
             map_y,
             cv2.INTER_LINEAR,
-            borderMode=cv2.BORDER_CONSTANT,
-            borderValue=0,
+            borderMode=cv2.BORDER_REPLICATE,
         )
         for c in range(work.shape[2])
     ]

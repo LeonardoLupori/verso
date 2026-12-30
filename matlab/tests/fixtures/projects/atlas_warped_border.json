@@ -1,0 +1,115 @@
+{
+  "version": "1.0",
+  "name": "parity",
+  "atlas": {
+    "name": "allen_mouse_25um",
+    "source": "brainglobe",
+    "resolution_um": 25.0,
+    "shape": [
+      20,
+      16,
+      24
+    ]
+  },
+  "interpolation_axis": "AP",
+  "channels": [],
+  "cp_size": 10,
+  "cp_shape": "Circle",
+  "cp_color": "#fff500",
+  "working_scale": 0.5,
+  "elastix_params": null,
+  "export_rules": {
+    "no_alignment": "stop",
+    "no_control_points": "stop",
+    "no_mask": "stop"
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "slice_index": 8,
+      "original_path": "s1.tif",
+      "scene_index": 0,
+      "resolution_original_wh": [
+        96,
+        64
+      ],
+      "resolution_thumbnail_wh": [
+        48,
+        32
+      ],
+      "preprocessing": {
+        "flip_horizontal": false,
+        "flip_vertical": false
+      },
+      "alignment": {
+        "status": "complete",
+        "anchoring": [
+          0.0,
+          8.0,
+          0.0,
+          24.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          16.0
+        ]
+      },
+      "warp": {
+        "control_points": [
+          {
+            "src_x": 3.0,
+            "src_y": 9.0,
+            "dst_x": 7.0,
+            "dst_y": 10.0,
+            "auto": false
+          },
+          {
+            "src_x": 44.0,
+            "src_y": 21.0,
+            "dst_x": 47.0,
+            "dst_y": 20.0,
+            "auto": false
+          }
+        ],
+        "status": "not_started"
+      }
+    },
+    {
+      "id": "s2",
+      "slice_index": 14,
+      "original_path": "s2.tif",
+      "scene_index": 0,
+      "resolution_original_wh": [
+        96,
+        64
+      ],
+      "resolution_thumbnail_wh": [
+        48,
+        32
+      ],
+      "preprocessing": {
+        "flip_horizontal": false,
+        "flip_vertical": false
+      },
+      "alignment": {
+        "status": "complete",
+        "anchoring": [
+          0.0,
+          14.0,
+          0.0,
+          24.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          16.0
+        ]
+      },
+      "warp": {
+        "control_points": [],
+        "status": "not_started"
+      }
+    }
+  ]
+}

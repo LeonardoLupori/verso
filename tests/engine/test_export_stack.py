@@ -95,10 +95,12 @@ def test_build_canonical_remap_identity_ramps(axis, scale, out_wh):
     section = _canonical_section(atlas, axis=axis, position=3.0)
     work_w, work_h = 20, 12
 
-    map_x, map_y, out_w, out_h = build_canonical_remap(
+    map_x, map_y, covered = build_canonical_remap(
         section, atlas, axis=axis, scale=scale, work_w=work_w, work_h=work_h
     )
-    assert (out_w, out_h) == out_wh
+    out_w, out_h = out_wh
+    assert map_x.shape == (out_h, out_w)
+    assert covered.all()
 
     cols = np.arange(out_w) / out_w * work_w
     rows = np.arange(out_h) / out_h * work_h
@@ -116,9 +118,9 @@ def test_build_canonical_remap_inverts_a_rotated_anchoring():
     section = _canonical_section(atlas)
     section.alignment = Alignment.from_plane([10.0, 4.0, 0.0, 0.0, 0.0, 12.0, -20.0, 0.0, 0.0])
 
-    map_x, map_y, out_w, out_h = build_canonical_remap(section, atlas, 1, 1.0, work_w=12, work_h=20)
+    map_x, map_y, _ = build_canonical_remap(section, atlas, 1, 1.0, work_w=12, work_h=20)
 
-    rows, cols = np.mgrid[0:out_h, 0:out_w]
+    rows, cols = np.indices(map_x.shape)
     np.testing.assert_allclose(map_x, rows, atol=1e-4)  # s * 12 = i
     np.testing.assert_allclose(map_y, 10 - cols, atol=1e-4)  # t * 20 = 10 - j
 
@@ -146,16 +148,31 @@ def test_export_section_aligned_undoes_the_control_point_warp(monkeypatch):
 
 
 def test_build_canonical_remap_marks_uncovered_pixels():
-    """A section that only spans half the plane leaves the rest uncovered (-1)."""
+    """A section that only spans half the plane leaves the rest uncovered."""
     atlas = _fake_atlas()
     # Anchoring spans only the left half in LR (u = LR/2): column i has s = i / 5.
     anchoring = [0.0, 4.0, 0.0, _LR / 2, 0.0, 0.0, 0.0, 0.0, float(_DV)]
     section = _canonical_section(atlas)
     section.alignment = Alignment.from_plane(anchoring)
-    map_x, map_y, _, _ = build_canonical_remap(section, atlas, 1, 1.0, 20, 12)
-    covered = map_x >= 0
+    _, _, covered = build_canonical_remap(section, atlas, 1, 1.0, 20, 12)
     np.testing.assert_array_equal(covered, np.broadcast_to(np.arange(_LR) <= 5, (_DV, _LR)))
-    assert (map_y[~covered] == -1).all()
+
+
+def test_covered_pixels_are_the_ones_on_the_section_image(monkeypatch):
+    """#153: one control point pulls the left border inwards, one pushes the right
+    border outwards. A bright image has no dark pixel where it is valid, its last
+    row and column included."""
+    atlas = _fake_atlas()
+    cps = [ControlPoint(3.0, 9.0, 7.0, 10.0), ControlPoint(44.0, 21.0, 47.0, 20.0)]
+    bright = np.full((32, 48), 200, dtype=np.uint8)
+    monkeypatch.setattr(export_stack, "ensure_working_copy", lambda *a, **k: bright.copy())
+
+    page, valid = export_section_aligned(
+        _canonical_section(atlas, cps=cps), _project(), atlas, scale=4.0
+    )
+
+    assert (page[valid] == 200).all()
+    assert 0.8 < valid.mean() < 1.0  # the pushed border leaves part of the page empty
 
 
 # --- export_section_aligned --------------------------------------------------

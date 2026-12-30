@@ -196,10 +196,14 @@ port:
 - **Nearest-section search** (`coord_atlas_to_image`'s reverse direction):
   for each section, project the query voxel onto the section's plane via
   `pinv([u v])` (`anchoring.project_onto_plane`; MATLAB's `pinv` is
-  equivalent to `numpy.linalg.pinv`),
-  check the projected `(s,t)` falls in `[0,1]²`, and take the plane with
-  smallest perpendicular distance (`|dot(rel, normalize(cross(u,v)))|`)
-  among sections whose footprint covers the point.
+  equivalent to `numpy.linalg.pinv`), apply the inverse warp, and check that
+  the result is on the section image: in `[0,1]²` with a tolerance of `1e-9`
+  (`warping.py::inside_frame`), because a point on the image border comes back
+  a rounding error outside it. Among the sections whose image contains the
+  point, take the plane with the smallest perpendicular distance
+  (`|dot(rel, normalize(cross(u,v)))|`). Testing before the warp would drop
+  points the control points pull onto the image, and keep ones they push off
+  it (#153).
 
 ## Cross-language numerical parity
 

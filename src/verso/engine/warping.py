@@ -282,6 +282,15 @@ def warp_points_atlas_to_section(
     return _inverse_piecewise_affine(dst, src, pts, scale)
 
 
+def inside_frame(st: np.ndarray) -> np.ndarray:
+    """Whether normalised ``(..., 2)`` points lie on the section image, its border included.
+
+    The tolerance keeps border points that the atlas -> section mapping returns
+    a rounding error outside ``[0, 1]``.
+    """
+    return np.all((st >= -1e-9) & (st <= 1 + 1e-9), axis=-1)
+
+
 def _signed_areas(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
     """Twice the signed area of each triangle; the sign gives its orientation."""
     a, b, c = points[triangles[:, 0]], points[triangles[:, 1]], points[triangles[:, 2]]

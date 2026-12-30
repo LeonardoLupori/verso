@@ -194,9 +194,10 @@ def test_export_parity_with_build_canonical_remap():
     sec.alignment = Alignment.from_plane(tilted)
     reg = _reg([sec])
 
-    map_x, map_y, out_w, out_h = build_canonical_remap(
+    map_x, map_y, covered = build_canonical_remap(
         sec, atlas, axis=1, scale=1.0, work_w=48, work_h=32
     )
+    out_h, out_w = covered.shape
     position = float(anchoring_center(sec.alignment.current_anchoring)[1])
     canonical = atlas.canonical_plane_anchoring(position, 1)
     grid = make_atlas_sample_grid(canonical, out_w, out_h)  # (H, W, 3)
@@ -205,7 +206,6 @@ def test_export_parity_with_build_canonical_remap():
     mx = res.xy[:, 0].reshape(out_h, out_w)
     my = res.xy[:, 1].reshape(out_h, out_w)
 
-    covered = map_x >= 0
     assert 0.5 < covered.mean() < 1.0
     np.testing.assert_array_equal(res.valid.reshape(out_h, out_w), covered)
     np.testing.assert_allclose(mx[covered], map_x[covered], atol=1e-4)
@@ -539,3 +539,54 @@ def test_image_to_atlas_gives_the_same_map_in_row_chunks(monkeypatch, rows_per_c
 def test_image_to_atlas_bad_kind_raises():
     with pytest.raises(ValueError, match="kind must be"):
         _plain_reg().image_to_atlas("s1", kind="nope")
+
+
+# --- the section image's border, with control points (#153) ------------------
+
+# On a 48x32 working image: the first point pulls the left border inwards, the
+# second pushes the right one outwards.
+_BORDER_CPS = [ControlPoint(3.0, 9.0, 7.0, 10.0), ControlPoint(44.0, 21.0, 47.0, 20.0)]
+
+
+@pytest.mark.parametrize(("flip_h", "flip_v"), [(False, False), (True, False), (True, True)])
+def test_every_image_point_comes_back_from_the_atlas(flip_h, flip_v):
+    """The border included: both directions agree on what is on the section."""
+    section = _section("s1", 10.0, flip_h=flip_h, flip_v=flip_v, cps=_BORDER_CPS)
+    tilted = tilt_plane_about_atlas_axis(_anchoring(10.0), 2, 7.0)
+    section.alignment = Alignment.from_plane(tilted)
+    reg = _reg([section])
+    xs, ys = np.meshgrid(np.linspace(0, 96, 49), np.linspace(0, 64, 33))
+    pixels = np.column_stack([xs.ravel(), ys.ravel()])
+
+    res = reg.coord_atlas_to_image(reg.coord_image_to_atlas("s1", pixels))
+
+    assert res.valid.all()
+    np.testing.assert_allclose(res.xy, pixels, atol=1e-6)
+
+
+def test_a_valid_point_is_on_the_image():
+    reg = _reg([_section("s1", 10.0, cps=_BORDER_CPS)])
+    lr, dv = np.meshgrid(np.linspace(-2, _LR + 2, 113), np.linspace(-2, _DV + 2, 81))
+    plane = np.column_stack([lr.ravel(), np.full(lr.size, 10.0), dv.ravel()])
+
+    res = reg.coord_atlas_to_image(plane)
+
+    xy = res.xy[res.valid]
+    assert (xy >= -1e-6).all() and (xy <= np.array([96, 64]) + 1e-6).all()
+    # The control points move the border both ways across the atlas frame.
+    in_frame = (plane[:, 0] >= 0) & (plane[:, 0] <= _LR) & (plane[:, 2] >= 0) & (plane[:, 2] <= _DV)
+    assert (in_frame & ~res.valid).any() and (~in_frame & res.valid).any()
+
+
+def test_a_nearer_section_that_misses_the_point_does_not_hide_a_farther_one():
+    sections = [_section("near", 8.0, cps=_BORDER_CPS), _section("far", 14.0)]
+    alone = _reg(sections[:1])
+    lr, dv = np.meshgrid(np.linspace(0, _LR, 97), np.linspace(0, _DV, 65))
+    points = np.column_stack([lr.ravel(), np.full(lr.size, 9.0), dv.ravel()])
+    missed = points[~alone.coord_atlas_to_image(points).valid]
+    assert len(missed) > 0
+
+    for order in (sections, sections[::-1]):
+        res = _reg(order).coord_atlas_to_image(missed)
+        assert res.valid.all()
+        assert set(res.section_id) == {"far"}

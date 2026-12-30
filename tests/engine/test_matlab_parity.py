@@ -426,6 +426,21 @@ def _atlas_to_image_case(name, project, xyz, projects) -> dict:
     }
 
 
+def _warped_border_case(projects) -> dict:
+    """Control points that move the image border across the atlas frame (#153).
+
+    The points come from s1's own image border and corners, so they return a
+    rounding error off it, plus a grid reaching past the frame, of which some
+    points are on s1's image, some only on s2's and some on neither.
+    """
+    warped = _section("s1", 8.0, control_points=[(3.0, 9.0, 7.0, 10.0), (44.0, 21.0, 47.0, 20.0)])
+    project = _project([warped, _section("s2", 14.0)])
+    border = [[0.0, 0.0], [96.0, 64.0], [0.0, 21.0], [96.0, 37.0], [31.0, 0.0], [55.0, 64.0]]
+    xyz = _reg(project).coord_image_to_atlas("s1", border).tolist()
+    xyz += [[lr, 9.0, dv] for lr in (-0.7, 0.3, 1.9, 23.1, 23.8, 24.6) for dv in (2.3, 5.1, 10.7)]
+    return _atlas_to_image_case("warped_border", project, xyz, projects)
+
+
 def _atlas_to_image_cases(projects: dict[str, dict]) -> list[dict]:
     return [
         # Covered: each voxel lies on a section's footprint → all valid.
@@ -447,6 +462,7 @@ def _atlas_to_image_cases(projects: dict[str, dict]) -> list[dict]:
             [[12.0, 9.0, 8.0]],
             projects,
         ),
+        _warped_border_case(projects),
     ]
 
 

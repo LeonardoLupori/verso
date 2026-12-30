@@ -50,6 +50,7 @@ from verso.engine.frames import (
 )
 from verso.engine.model.project import Project, Section
 from verso.engine.warping import (
+    inside_frame,
     warp_points_atlas_to_section,
     warp_points_section_to_atlas,
 )
@@ -95,12 +96,12 @@ class AtlasToImageResult:
 
     Attributes:
         section_id: (N,) object array of the matched section id, ``""`` where no
-            section footprint covers the voxel.
+            section image contains the voxel, projected and warped onto it.
         xy: (N, 2) float array of image pixels on the matched section (in the
             requested ``space``); ``nan`` where uncovered.
         distance: (N,) float array of off-plane perpendicular distance in the
             requested ``units``; ``inf`` where uncovered.
-        valid: (N,) bool array — inside a section footprint and, when
+        valid: (N,) bool array — inside a section image, border included, and, when
             ``max_distance`` is given, within it.
     """
 
@@ -300,8 +301,9 @@ class VersoRegistration:
         """Back-project atlas voxels to image pixels via nearest-section search.
 
         Sections sparsely sample the atlas, so a voxel usually lies *between*
-        planes. Each voxel is matched to the nearest section whose footprint
-        covers it; the matched section id is an output.
+        planes. Each voxel is matched to the nearest section whose image contains
+        it after the warp (border included, so ``xy`` may equal the width or
+        height); the matched section id is an output.
 
         Args:
             xyz: A single ``(3,)`` point or an ``(N, 3)`` array of atlas voxel
@@ -336,26 +338,20 @@ class VersoRegistration:
                 continue
             normal = normal / norm
 
-            rel = pts - snap.o[None, :]
-            dist = np.abs(rel @ normal)  # perpendicular distance, voxels
+            dist = np.abs((pts - snap.o) @ normal)  # perpendicular distance, voxels
+            nearer = np.flatnonzero(dist < best_dist)
 
-            # Affine inverse onto the section plane -> atlas-overlay (u, v).
-            uv = project_onto_plane(pts, snap.o, snap.u, snap.v)  # (N, 2)
-            inside = (uv[:, 0] >= 0.0) & (uv[:, 0] <= 1.0) & (uv[:, 1] >= 0.0) & (uv[:, 1] <= 1.0)
-
-            better = inside & (dist < best_dist)
-            if not np.any(better):
-                continue
-
+            # Affine inverse onto the section plane, then the inverse warp.
+            uv = project_onto_plane(pts[nearer], snap.o, snap.u, snap.v)
             st = warp_points_atlas_to_section(
-                uv[better], snap.src_px, snap.dst_px, snap.work_w, snap.work_h
+                uv, snap.src_px, snap.dst_px, snap.work_w, snap.work_h
             )
-            px, py = self._st_to_image_px(snap, st, space)
+            inside = inside_frame(st)
 
+            better = nearer[inside]
             best_dist[better] = dist[better]
             section_id[better] = snap.id
-            xy[better, 0] = px
-            xy[better, 1] = py
+            xy[better] = np.column_stack(self._st_to_image_px(snap, st[inside], space))
 
         covered = np.isfinite(best_dist)
         distance = self._to_units(best_dist, units)

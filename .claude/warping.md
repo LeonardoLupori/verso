@@ -122,6 +122,14 @@ instead put the exported overlay's warp in the wrong place (#71).
 `(map_x, map_y)` arrays consumed by `warp_overlay`. All of these take the
 working size the same way (see [Triangulation space](#triangulation-space--aspect-ratio-visualign-parity)).
 
+Whether an atlas point is on a section is tested on its position **after**
+`warp_points_atlas_to_section`, with `inside_frame` (#153):
+`coord_atlas_to_image` and the aligned-stack export both do, so they agree with
+the section → atlas direction. Limits: where the warp folds, the nearest position
+may be off the image while another is on it; and a point in no warped triangle
+passes through unchanged, so markers imported more than 10% outside the image can
+make some points count as on it.
+
 ### Performance budget
 
 Per-drag-event cost is dominated by `build_backward_remap` and scales with

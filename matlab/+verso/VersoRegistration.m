@@ -130,7 +130,8 @@ classdef VersoRegistration < handle
             %COORD_ATLAS_TO_IMAGE Back-project atlas voxels to image pixels.
             %   RES = R.COORD_ATLAS_TO_IMAGE(XYZ) matches each row of the
             %   (N,3) atlas-voxel array XYZ to the nearest section whose
-            %   footprint covers it, returning a scalar struct:
+            %   image contains it after the warp (border included, so xy may
+            %   equal the width or height), returning a scalar struct:
             %       section_id  (N,1) string, "" where uncovered
             %       xy          (N,2) double, nan where uncovered
             %       distance    (N,1) double, inf where uncovered
@@ -167,27 +168,22 @@ classdef VersoRegistration < handle
                 end
                 normal = normal / normalNorm;
 
-                rel = xyz - snap.O;               % (n, 3)
-                dist = abs(rel * normal');         % (n, 1)
+                dist = abs((xyz - snap.O) * normal');  % (n, 1)
+                nearer = find(dist < bestDist);
 
+                % Affine inverse onto the section plane, then the inverse warp.
                 pinvUV = pinv([snap.U; snap.V]');  % (2, 3), matches np.linalg.pinv(column_stack([u,v]))
-                uv = rel * pinvUV';                % (n, 2)
-                insideMask = uv(:, 1) >= 0.0 & uv(:, 1) <= 1.0 ...
-                    & uv(:, 2) >= 0.0 & uv(:, 2) <= 1.0;
+                uv = (xyz(nearer, :) - snap.O) * pinvUV';
+                st = warpPointsAtlasToSection( ...
+                    uv, snap.SrcPx, snap.DstPx, snap.WorkW, snap.WorkH);
+                % Inside the section image, border included (warping.py::inside_frame).
+                inside = all(st >= -1e-9 & st <= 1 + 1e-9, 2);
 
-                better = insideMask & (dist < bestDist);
-                if ~any(better)
-                    continue
-                end
-
-                stBetter = warpPointsAtlasToSection( ...
-                    uv(better, :), snap.SrcPx, snap.DstPx, snap.WorkW, snap.WorkH);
-                [px, py] = obj.stToImagePx(snap, stBetter, opts.Space);
-
+                better = nearer(inside);
                 bestDist(better) = dist(better);
                 sectionId(better) = string(snap.Id);
-                xy(better, 1) = px;
-                xy(better, 2) = py;
+                [px, py] = obj.stToImagePx(snap, st(inside, :), opts.Space);
+                xy(better, :) = [px, py];
             end
 
             covered = isfinite(bestDist);
