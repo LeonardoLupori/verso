@@ -72,12 +72,13 @@ def _piecewise_affine(
     query: np.ndarray,
     scale: np.ndarray,
 ) -> np.ndarray:
-    """Piecewise-affine map of ``query``: the single warp evaluator.
+    """Piecewise-affine map of ``query``: the forward warp evaluator.
 
     Triangulates ``tri_pts`` (scaled to VisuAlign's aspect via ``scale``) and,
-    inside each triangle, interpolates ``value_pts`` linearly. Both point-warp
-    directions and the overlay remap (:func:`build_backward_remap`) call this,
-    so every path maps a point the same way, frame edges included.
+    inside each triangle, interpolates ``value_pts`` linearly. The section ->
+    atlas point warp and the overlay remap (:func:`build_backward_remap`) call
+    this, so both map a point the same way, frame edges included;
+    :func:`_inverse_piecewise_affine` is its inverse.
 
     Each triangle's barycentric interpolation is collapsed to one affine map
     ``value = coef · q_scaled + bias`` (reusing qhull's barycentric
@@ -142,6 +143,77 @@ def _piecewise_affine(
     return out
 
 
+# _inverse_piecewise_affine locates the points in _TILES x _TILES tiles of the mesh.
+_TILES = 8
+# Barycentric slack, so a point on an edge shared by two triangles is not
+# missed by both through rounding.
+_INSIDE_TOL = 1e-9
+
+
+def _inverse_piecewise_affine(
+    tri_pts: np.ndarray,
+    value_pts: np.ndarray,
+    query: np.ndarray,
+    scale: np.ndarray,
+) -> np.ndarray:
+    """Inverse of :func:`_piecewise_affine` for the same arguments.
+
+    Uses the triangles :func:`_piecewise_affine` builds (Delaunay of
+    ``tri_pts``), each placed at its ``value_pts`` corners: a query point
+    inside one gets the ``tri_pts`` position with the same barycentric
+    weights. Placed there the triangles are not a Delaunay triangulation, so
+    ``find_simplex`` cannot locate the points and each triangle is tested.
+
+    Where the warp folds, triangles overlap and a point lies in several: the
+    position nearest the query point is returned, distances in working pixels
+    (if two are equally near, either one). A point in no triangle passes
+    through unchanged.
+
+    Args:
+        tri_pts: (N, 2) normalised points :func:`_piecewise_affine` triangulates.
+        value_pts: (N, 2) normalised values it interpolates, aligned with ``tri_pts``.
+        query: (M, 2) normalised points in the space of ``value_pts``.
+        scale: (2,) anisotropy factor applied to the triangulation.
+
+    Returns:
+        (M, 2) float64 points in the space of ``tri_pts``.
+    """
+    triangles = Delaunay(tri_pts * scale).simplices
+    # A triangle the warp squashes to a line holds no points.
+    triangles = triangles[np.abs(_signed_areas(value_pts, triangles)) > 1e-15]
+    # (T, 3, 2) each: every triangle where the queries are, and where it came from.
+    corners, back = value_pts[triangles], tri_pts[triangles]
+    low, high = corners.min(axis=1), corners.max(axis=1)
+
+    # Split the mesh into tiles; a tile's points are tested only against the
+    # triangles whose bounding box reaches it. The outer tiles are open: a
+    # control point can lie beyond the corner anchors.
+    edges = np.linspace(_CORNERS.min(), _CORNERS.max(), _TILES + 1)
+    edges[[0, -1]] = -np.inf, np.inf
+    col, row = np.searchsorted(edges[1:-1], query).T
+    tile = (_TILES * row + col).astype(np.uint8)
+    out = query.copy()
+    for k in np.unique(tile):
+        rows = np.flatnonzero(tile == k)
+        q = query[rows]
+        nearest = np.full(len(q), np.inf)
+        at = np.array([k % _TILES, k // _TILES])  # the tile's column and row
+        reach = (low <= edges[at + 1]) & (high >= edges[at])
+        for t in np.flatnonzero(reach.all(axis=1)):
+            to_weights = np.linalg.inv(corners[t, :2] - corners[t, 2])
+            w0, w1 = ((q - corners[t, 2]) @ to_weights).T
+            inside = np.flatnonzero(
+                (w0 >= -_INSIDE_TOL) & (w1 >= -_INSIDE_TOL) & (w0 + w1 <= 1 + _INSIDE_TOL)
+            )
+            weights = np.column_stack([w0[inside], w1[inside]])
+            mapped = weights @ (back[t, :2] - back[t, 2]) + back[t, 2]
+            dist = (((mapped - q[inside]) * scale) ** 2).sum(axis=1)
+            closer = dist < nearest[inside]
+            nearest[inside[closer]] = dist[closer]
+            out[rows[inside[closer]]] = mapped[closer]
+    return out
+
+
 def find_atlas_position(
     s: float,
     t: float,
@@ -181,11 +253,10 @@ def warp_points_section_to_atlas(
 ) -> np.ndarray:
     """Map section-space points into atlas-space via the Delaunay warp.
 
-    Batch (vectorised) form of :func:`find_atlas_position`, and the mirror of
-    :func:`warp_points_atlas_to_section`: triangulates on the *dst* (section)
-    anchors and interpolates *src* (atlas) coords for each input point. Results
-    are not clipped to ``[0, 1]``; points outside the convex hull pass through
-    unchanged.
+    Batch (vectorised) form of :func:`find_atlas_position`. Triangulates on the
+    *dst* (section) anchors and interpolates *src* (atlas) coords for each input
+    point. :func:`warp_points_atlas_to_section` is its inverse. Results are not
+    clipped to ``[0, 1]``; points outside the convex hull pass through unchanged.
 
     Args:
         points_norm: (M, 2) normalised section-space points (``[0, 1]`` inside
@@ -215,10 +286,12 @@ def warp_points_atlas_to_section(
 ) -> np.ndarray:
     """Map atlas-space points into section-space via the Delaunay warp.
 
-    Mirror of the backward map in :func:`warp_overlay`: triangulates on the
-    *src* (atlas) anchors and interpolates *dst* (section) coords for each
-    input point. Results are not clipped to ``[0, 1]``; points outside the
-    convex hull pass through unchanged.
+    The inverse of :func:`warp_points_section_to_atlas` (see
+    :func:`_inverse_piecewise_affine`): a section point mapped to the atlas
+    and back returns to where it was. Where the control points fold the warp,
+    several section positions share one atlas position and the one nearest to
+    it is returned. Results are not clipped to ``[0, 1]``; points outside the
+    warped triangles pass through unchanged.
 
     Args:
         points_norm: (M, 2) normalised atlas-space points (``[0, 1]`` inside
@@ -235,8 +308,8 @@ def warp_points_atlas_to_section(
     src, dst, scale = _mesh_points(src_px, dst_px, work_w, work_h)
     if np.allclose(src, dst):  # also without control points: only the corner anchors
         return pts.copy()
-    # Triangulate the atlas (src) anchors; interpolate the section (dst) coords.
-    return _piecewise_affine(src, dst, pts, scale)
+    # The section -> atlas triangles, followed backwards.
+    return _inverse_piecewise_affine(dst, src, pts, scale)
 
 
 def _signed_areas(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
@@ -292,8 +365,9 @@ def build_backward_remap(
     matching the warp direction used by :func:`warp_overlay`.  The returned
     arrays are ready to pass directly to ``cv2.remap`` with any interpolation
     mode.  Pixels outside the convex hull of *dst* default to identity (no warp).
-    The per-pixel map is :func:`_piecewise_affine`, the evaluator the point
-    warps use, so the overlay and the point mapping agree at every pixel.
+    The per-pixel map is :func:`_piecewise_affine`, the evaluator
+    :func:`warp_points_section_to_atlas` uses, so the overlay and the point
+    mapping agree at every pixel.
 
     Args:
         h: Output image height in pixels.
@@ -318,8 +392,9 @@ def build_backward_remap(
     grid_x, grid_y = np.meshgrid(xs, ys)  # (H, W) each
     pixels = np.column_stack([grid_x.ravel(), grid_y.ravel()])  # (H*W, 2) normalised
 
-    # Same evaluator as the point warps: triangulate the section (dst) anchors
-    # in the section's true aspect ratio, interpolate the atlas (src) coords.
+    # Same evaluator as warp_points_section_to_atlas: triangulate the section
+    # (dst) anchors in the section's true aspect ratio, interpolate the atlas
+    # (src) coords.
     atlas = _piecewise_affine(dst, src, pixels, scale)
     map_x = (atlas[:, 0] * w).astype(np.float32)
     map_y = (atlas[:, 1] * h).astype(np.float32)

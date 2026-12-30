@@ -173,10 +173,13 @@ port:
     `warping.py::_mesh_points`).
   - `warp_points_section_to_atlas` triangulates on the **dst** (section)
     points and interpolates the **src** (atlas) coordinate; the reverse
-    direction triangulates on **src**. Both fall back to identity when
-    there are no control points, or when a query point falls outside the
-    triangulation's convex hull. Nothing is clipped to `[0,1]`: near the frame
-    edge the warp extrapolates, like the affine anchoring (#88).
+    direction inverts it on the same triangles, each placed at its **src**
+    corners, and where the warp folds returns the position nearest the query
+    point (`_inverse_piecewise_affine` / `inverseBarycentricMap.m`: every
+    triangle is tested; Python first splits the points into tiles, for speed,
+    #116). Both fall back to identity when there are no control points, or when
+    a query point falls outside the triangles. Nothing is clipped to `[0,1]`:
+    near the frame edge the warp extrapolates, like the affine anchoring (#88).
   - **MATLAB equivalent**: `DT = delaunayTriangulation(scaledPoints);
     [triId, bary] = pointLocation(DT, scaledQueryPoints);` — `pointLocation`
     on a 2-D `delaunayTriangulation` returns barycentric coordinates
@@ -185,11 +188,11 @@ port:
     `tri.transform` in one call. No toolbox required (base MATLAB).
   - **Repeated points**: `delaunayTriangulation` drops a repeated point and
     numbers the remaining ones again; scipy keeps the input numbering and
-    leaves the repeat out of every triangle. `barycentricMap.m` therefore
-    triangulates `unique(..., "rows", "stable")` and translates the triangles
-    back to input rows (#154). Two control points on one position with
-    *different* targets have no defined winner: MATLAB takes the first, qhull
-    either.
+    leaves the repeat out of every triangle. `barycentricMap.m` and
+    `inverseBarycentricMap.m` therefore triangulate `unique(..., "rows", "stable")`
+    and translate the triangles back to input rows (#154). Two control points on
+    one position with *different* targets have no defined winner: MATLAB takes
+    the first, qhull either.
 - **Nearest-section search** (`coord_atlas_to_image`'s reverse direction):
   for each section, project the query voxel onto the section's plane via
   `pinv([u v])` (`anchoring.project_onto_plane`; MATLAB's `pinv` is
@@ -262,10 +265,11 @@ matlab/
 │       ├── supportedAtlases.m           the supported atlases (checked by tParity)
 │       ├── anchoringToVectors.m
 │       ├── warpPointsSectionToAtlas.m   thin wrapper over barycentricMap
-│       ├── warpPointsAtlasToSection.m   thin wrapper (roles swapped)
+│       ├── warpPointsAtlasToSection.m   thin wrapper over inverseBarycentricMap
 │       ├── prepareWarp.m                shared normalise + [aspect,1] scale
 │       ├── withCorners.m                prepend the four corner anchors
-│       ├── barycentricMap.m             shared triangulate + interpolate core
+│       ├── barycentricMap.m             triangulate + interpolate (section -> atlas)
+│       ├── inverseBarycentricMap.m      its inverse on the same triangles
 │       ├── sampleVoxelIndices.m
 │       ├── sampleLabelsAt.m             mirror of AtlasVolume.sample_labels_at
 │       ├── sampleReferenceAt.m          mirror of AtlasVolume.sample_reference_at

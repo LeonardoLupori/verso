@@ -1,9 +1,11 @@
 function out = warpPointsAtlasToSection(pointsNorm, srcPx, dstPx, workW, workH)
 %WARPPOINTSATLASTOSECTION Map atlas-space points into section-space via the Delaunay warp.
 %   OUT = WARPPOINTSATLASTOSECTION(POINTSNORM, SRCPX, DSTPX, WORKW, WORKH)
-%   is the mirror of WARPPOINTSSECTIONTOATLAS: triangulates on the *src*
-%   (atlas) anchors and interpolates *dst* (section) coordinates. Results
-%   are not clipped to [0, 1]; points outside the convex hull pass through
+%   is the inverse of WARPPOINTSSECTIONTOATLAS (see INVERSEBARYCENTRICMAP): a
+%   section point mapped to the atlas and back returns to where it was.
+%   Where the control points fold the warp, several section positions share
+%   one atlas position and the one nearest to it is returned. Results are
+%   not clipped to [0, 1]; points outside the warped triangles pass through
 %   unchanged.
 %
 %   Mirrors engine/warping.py::warp_points_atlas_to_section exactly -- see
@@ -20,6 +22,6 @@ function out = warpPointsAtlasToSection(pointsNorm, srcPx, dstPx, workW, workH)
         out = pts;
         return
     end
-    % Triangulate the atlas (src) anchors; interpolate the section (dst) coords.
-    out = barycentricMap(withCorners(srcNorm), withCorners(dstNorm), pts, scale);
+    % The section -> atlas triangles, followed backwards.
+    out = inverseBarycentricMap(withCorners(dstNorm), withCorners(srcNorm), pts, scale);
 end

@@ -112,8 +112,8 @@ def test_working_space_uses_working_pixels():
 
 
 def test_roundtrip_with_control_points():
-    # At control-point dst locations the warp inverts exactly; full == work here
-    # so full-res pixels equal working pixels.
+    # Checked at the control points, where the atlas voxel is known; full == work
+    # here so full-res pixels equal working pixels.
     cps = [
         ControlPoint(src_x=10.0, src_y=8.0, dst_x=14.0, dst_y=6.0),
         ControlPoint(src_x=30.0, src_y=20.0, dst_x=26.0, dst_y=24.0),

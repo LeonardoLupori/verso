@@ -3,9 +3,8 @@ function out = barycentricMap(triPts, valuePts, query, scale)
 %   OUT = BARYCENTRICMAP(TRIPTS, VALUEPTS, QUERY, SCALE) triangulates TRIPTS
 %   (scaled to VisuAlign's aspect via SCALE), locates each QUERY point's
 %   enclosing triangle, and interpolates the corresponding VALUEPTS with that
-%   point's barycentric weights. The two warp directions differ only in which
-%   set is triangulated and which is interpolated, so both call this with the
-%   roles swapped.
+%   point's barycentric weights. This is the section -> atlas warp;
+%   INVERSEBARYCENTRICMAP is its inverse.
 %
 %   Mirrors engine/warping.py::_piecewise_affine exactly -- see
 %   .claude/matlab-port.md. Uses MATLAB's pointLocation, which returns the

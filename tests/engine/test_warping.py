@@ -223,13 +223,82 @@ def test_point_warps_follow_a_translation(warp, pts, sign):
     np.testing.assert_allclose(out, pts + sign * _SHIFT, atol=1e-9)
 
 
-def test_point_warps_invert_each_other_at_control_points():
-    """A control point's section position maps to its atlas position, and back."""
-    wh = np.array([48.0, 32.0])
-    fwd = warp_points_section_to_atlas(_CP_DST / wh, _CP_SRC, _CP_DST, 48, 32)
-    np.testing.assert_allclose(fwd, _CP_SRC / wh, atol=1e-9)
-    back = warp_points_atlas_to_section(fwd, _CP_SRC, _CP_DST, 48, 32)
-    np.testing.assert_allclose(back, _CP_DST / wh, atol=1e-9)
+def _grid(n_x: int, n_y: int) -> np.ndarray:
+    """(n_x * n_y, 2) normalised points spread over the frame, none on its edge."""
+    xs, ys = np.meshgrid((np.arange(n_x) + 0.5) / n_x, (np.arange(n_y) + 0.5) / n_y)
+    return np.column_stack([xs.ravel(), ys.ravel()])
+
+
+# Five control points on a 120x80 image. Their section and atlas positions
+# triangulate differently, which is what #116 needs to show.
+_MESH_SRC = np.array([[101.0, 41.0], [63.0, 61.0], [96.0, 31.0], [12.0, 68.0], [68.0, 39.0]])
+_MESH_DST = np.array([[100.0, 33.0], [61.0, 58.0], [103.0, 20.0], [22.0, 62.0], [70.0, 43.0]])
+
+# Three control points that fold the warp of a wide (240x80) image.
+_FOLD_SRC = np.array([[41.0, 43.0], [43.0, 49.0], [87.0, 26.0]])
+_FOLD_DST = np.array([[50.0, 40.0], [109.0, 32.0], [92.0, 55.0]])
+
+
+def test_atlas_to_section_inverts_section_to_atlas():
+    """#116: between the control points too, not only at them."""
+    assert len(folded_triangles(_MESH_SRC, _MESH_DST, 120, 80)) == 0
+    wh = np.array([120.0, 80.0])
+    section = np.vstack([_grid(60, 40), _MESH_DST / wh])
+
+    atlas = warp_points_section_to_atlas(section, _MESH_SRC, _MESH_DST, 120, 80)
+    back = warp_points_atlas_to_section(atlas, _MESH_SRC, _MESH_DST, 120, 80)
+
+    # A control point's section position maps to its atlas position...
+    np.testing.assert_allclose(atlas[-len(_MESH_SRC) :], _MESH_SRC / wh, atol=1e-9)
+    # ...and every point comes back to where it started.
+    np.testing.assert_allclose(back, section, atol=1e-9)
+
+
+def test_atlas_to_section_returns_the_nearest_position_in_a_fold():
+    """In a fold several section positions map to one atlas point."""
+    assert len(folded_triangles(_FOLD_SRC, _FOLD_DST, 240, 80)) > 0
+    section = _grid(120, 40)
+
+    atlas = warp_points_section_to_atlas(section, _FOLD_SRC, _FOLD_DST, 240, 80)
+    back = warp_points_atlas_to_section(atlas, _FOLD_SRC, _FOLD_DST, 240, 80)
+
+    # The position returned does map to the atlas point...
+    again = warp_points_section_to_atlas(back, _FOLD_SRC, _FOLD_DST, 240, 80)
+    np.testing.assert_allclose(again, atlas, atol=1e-9)
+    # ...and is no farther from it, in working pixels, than the one it came from.
+    px = np.array([240.0, 80.0])
+    returned = np.linalg.norm((back - atlas) * px, axis=1)
+    original = np.linalg.norm((section - atlas) * px, axis=1)
+    assert (returned <= original + 1e-9).all()
+    # In the fold that is another position than the original one.
+    assert (returned < original - 1.0).any()
+
+
+def test_atlas_to_section_follows_triangles_beyond_the_corner_anchors():
+    """Imported markers can lie far outside the image; the mesh then reaches there."""
+    src = np.array([[-96.0, 24.0], [-60.0, 64.0], [-48.0, 16.0]])
+    dst = np.array([[-90.0, 20.0], [-54.0, 66.0], [-50.0, 10.0]])
+    wh = np.array([120.0, 80.0])
+    inside_the_triangle = dst.mean(axis=0, keepdims=True) / wh
+
+    atlas = warp_points_section_to_atlas(inside_the_triangle, src, dst, 120, 80)
+    np.testing.assert_allclose(atlas, src.mean(axis=0, keepdims=True) / wh, atol=1e-9)
+    back = warp_points_atlas_to_section(atlas, src, dst, 120, 80)
+    np.testing.assert_allclose(back, inside_the_triangle, atol=1e-9)
+
+
+@pytest.mark.parametrize("warp", _POINT_WARPS)
+def test_a_nan_point_passes_through_alone(warp):
+    """It must not stop the points around it from being warped."""
+    pts = _grid(12, 8)
+    with_nan = np.insert(pts, 40, np.nan, axis=0)
+
+    out = warp(with_nan, _MESH_SRC, _MESH_DST, 120, 80)
+
+    assert np.isnan(out[40]).all()
+    expected = warp(pts, _MESH_SRC, _MESH_DST, 120, 80)
+    assert not np.allclose(expected, pts)
+    np.testing.assert_array_equal(np.delete(out, 40, axis=0), expected)
 
 
 def test_point_warp_extrapolates_past_the_frame_like_the_overlay():
