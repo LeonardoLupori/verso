@@ -6,7 +6,6 @@ from scipy.spatial import Delaunay
 
 from verso.engine.warping import (
     build_backward_remap,
-    find_atlas_position,
     folded_triangles,
     warp_overlay,
     warp_points_atlas_to_section,
@@ -41,7 +40,7 @@ def _visualign_atlas_norm(s, t, src_norm, dst_norm, width, height):
     return u, v
 
 
-def test_find_atlas_position_matches_visualign_when_aspect_set():
+def test_section_to_atlas_matches_visualign_when_aspect_set():
     """With correct work dimensions the warp must equal VisuAlign pixel-for-pixel.
 
     VisuAlign triangulates in section pixel space; the internal normalisation
@@ -56,16 +55,13 @@ def test_find_atlas_position_matches_visualign_when_aspect_set():
     dst_px = dst * [width, height]
     queries = rng.uniform(0.08, 0.92, (60, 2))
 
-    max_fixed = 0.0
-    max_unfixed = 0.0
-    for s, t in queries:
-        ref_u, ref_v = _visualign_atlas_norm(s, t, src, dst, width, height)
-        # Fixed path: pixel CPs with correct working dimensions match VisuAlign.
-        fu, fv = find_atlas_position(float(s), float(t), src_px, dst_px, width, height)
-        max_fixed = max(max_fixed, abs(fu - ref_u), abs(fv - ref_v))
-        # Unfixed path: square dimensions (aspect=1) diverge from VisuAlign.
-        uu, uv = find_atlas_position(float(s), float(t), src_px, dst_px, width, width)
-        max_unfixed = max(max_unfixed, abs(uu - ref_u), abs(uv - ref_v))
+    ref = np.array([_visualign_atlas_norm(s, t, src, dst, width, height) for s, t in queries])
+    # Fixed path: pixel CPs with correct working dimensions match VisuAlign.
+    fixed = warp_points_section_to_atlas(queries, src_px, dst_px, width, height)
+    max_fixed = np.abs(fixed - ref).max()
+    # Unfixed path: square dimensions (aspect=1) diverge from VisuAlign.
+    unfixed = warp_points_section_to_atlas(queries, src_px, dst_px, width, width)
+    max_unfixed = np.abs(unfixed - ref).max()
 
     assert max_fixed < 1e-9, f"aspect-correct warp must match VisuAlign (got {max_fixed})"
     # Sanity: the square-aspect triangulation really does diverge (regression guard).

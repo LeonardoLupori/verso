@@ -96,7 +96,6 @@ _EXPORTS = {
     "AtlasToImageResult": "verso.engine.registration",
     "VersoRegistration": "verso.engine.registration",
     # warping
-    "find_atlas_position": "verso.engine.warping",
     "warp_overlay": "verso.engine.warping",
     "warp_points_atlas_to_section": "verso.engine.warping",
     "warp_points_section_to_atlas": "verso.engine.warping",
@@ -136,7 +135,6 @@ __all__ = [
     "export_aligned_stack",
     "export_images_with_overlay",
     "export_section",
-    "find_atlas_position",
     "load_annotations",
     "load_deepslice",
     "load_quicknii",
@@ -232,7 +230,6 @@ if TYPE_CHECKING:
     )
     from verso.engine.registration import AtlasToImageResult, VersoRegistration
     from verso.engine.warping import (
-        find_atlas_position,
         warp_overlay,
         warp_points_atlas_to_section,
         warp_points_section_to_atlas,

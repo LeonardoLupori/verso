@@ -3,7 +3,7 @@
 Implementation: `src/verso/engine/warping.py`. Public API:
 
 ```python
-from verso.engine.warping import warp_overlay, find_atlas_position
+from verso.engine.warping import warp_overlay, warp_points_section_to_atlas
 ```
 
 ## Algorithm: Delaunay piecewise affine, backward warp
@@ -115,8 +115,7 @@ instead put the exported overlay's warp in the wrong place (#71).
 | Function | Purpose |
 |---|---|
 | `warp_overlay(overlay, src_px, dst_px, work_w, work_h)` | Compute the backward remap and apply `cv2.remap`; returns the warped overlay (same shape/dtype). Do **not** pass corner anchors — they are added internally. |
-| `find_atlas_position(s, t, src_px, dst_px, work_w, work_h)` | Given a section-space cursor `(s, t) ∈ [0, 1]`, return the matching atlas-space `(u, v)`. Used by the Warp view to display atlas region labels under the cursor. |
-| `warp_points_section_to_atlas` / `warp_points_atlas_to_section(points_norm, src_px, dst_px, work_w, work_h)` | Batch point mapping in either direction; used by `VersoRegistration`, quantification and both image exports. |
+| `warp_points_section_to_atlas` / `warp_points_atlas_to_section(points_norm, src_px, dst_px, work_w, work_h)` | Batch point mapping in either direction; used by `VersoRegistration`, quantification, both image exports and the Warp view's atlas region label under the cursor. |
 | `folded_triangles(src_px, dst_px, work_w, work_h)` | Triangles of the warp mesh that the control points fold over; the automatic control points' fold guard uses it (see [auto-registration.md](auto-registration.md)). |
 
 `build_backward_remap(h, w, src_px, dst_px, work_w, work_h)` produces the

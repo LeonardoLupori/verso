@@ -205,12 +205,13 @@ class WarpView(BaseCanvasView):
         raw = self._panel.raw_image
         if raw is None:
             return s, t
-        from verso.engine.warping import find_atlas_position
+        from verso.engine.warping import warp_points_section_to_atlas
 
         work_h, work_w = raw.shape[:2]
         src = np.array([[cp.src_x, cp.src_y] for cp in cps])
         dst = np.array([[cp.dst_x, cp.dst_y] for cp in cps])
-        return find_atlas_position(s, t, src, dst, work_w, work_h)
+        u, v = warp_points_section_to_atlas(np.array([[s, t]]), src, dst, work_w, work_h)[0]
+        return float(u), float(v)
 
     # ------------------------------------------------------------------
     # Panel events

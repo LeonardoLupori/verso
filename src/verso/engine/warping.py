@@ -214,36 +214,6 @@ def _inverse_piecewise_affine(
     return out
 
 
-def find_atlas_position(
-    s: float,
-    t: float,
-    src_px: np.ndarray,
-    dst_px: np.ndarray,
-    work_w: int,
-    work_h: int,
-) -> tuple[float, float]:
-    """Given a section position (s, t) in [0,1], return the atlas (u, v) [0,1].
-
-    Uses the current triangulation (with corner anchors) to map from section
-    space into atlas overlay space. The result is not clipped to ``[0, 1]``.
-
-    Args:
-        s: Normalised section x (``[0, 1]`` inside the frame).
-        t: Normalised section y (``[0, 1]`` inside the frame).
-        src_px: (N, 2) control-point atlas positions in working-resolution pixels.
-        dst_px: (N, 2) control-point section positions in working-resolution pixels.
-        work_w: Working image width in pixels (used to normalise control points).
-        work_h: Working image height in pixels.
-
-    Returns:
-        (u, v) atlas normalised position.
-    """
-    uv = warp_points_section_to_atlas(
-        np.array([[s, t]], dtype=np.float64), src_px, dst_px, work_w, work_h
-    )
-    return float(uv[0, 0]), float(uv[0, 1])
-
-
 def warp_points_section_to_atlas(
     points_norm: np.ndarray,
     src_px: np.ndarray,
@@ -253,10 +223,10 @@ def warp_points_section_to_atlas(
 ) -> np.ndarray:
     """Map section-space points into atlas-space via the Delaunay warp.
 
-    Batch (vectorised) form of :func:`find_atlas_position`. Triangulates on the
-    *dst* (section) anchors and interpolates *src* (atlas) coords for each input
-    point. :func:`warp_points_atlas_to_section` is its inverse. Results are not
-    clipped to ``[0, 1]``; points outside the convex hull pass through unchanged.
+    Triangulates on the *dst* (section) anchors and interpolates *src* (atlas)
+    coords for each input point. :func:`warp_points_atlas_to_section` is its
+    inverse. Results are not clipped to ``[0, 1]``; points outside the convex
+    hull pass through unchanged.
 
     Args:
         points_norm: (M, 2) normalised section-space points (``[0, 1]`` inside
