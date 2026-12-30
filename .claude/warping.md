@@ -71,7 +71,7 @@ The warp uses a **backward remap** (needed by `cv2.remap`):
 `scipy.spatial.Delaunay.find_simplex` returns `-1` for pixels outside
 the convex hull of the input points. The four `(-0.1,-0.1) / (1.1,-0.1)
 / (-0.1,1.1) / (1.1,1.1)` corner anchors (`_CORNERS` in `warping.py`,
-prepended via `_with_corners`) sit 10% outside the image on every side
+prepended by `_mesh_points`) sit 10% outside the image on every side
 — matching VisuAlign's `Slice.triangulate()` — so the hull covers the
 whole `[0,1]²` overlay square with margin and every in-image pixel is
 interpolated rather than clamped. These anchors are invisible and not
@@ -91,7 +91,7 @@ thus a visibly different interior warp, from VisuAlign. (Measured: at aspect
 interior points by up to ~11% of the image width.)
 
 The warp functions therefore triangulate in `[aspect, 1]`-scaled space
-(`_tri_scale`, with `aspect = work_w / work_h`), restoring the section's true
+(`_mesh_points`, with `aspect = work_w / work_h`), restoring the section's true
 pixel aspect up to a uniform factor Delaunay *is* invariant to. Barycentric
 interpolation is affine-invariant, so only *which* triangle a point falls in
 changes — the interpolated coordinates are unchanged in value. This is what

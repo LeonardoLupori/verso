@@ -4,9 +4,9 @@ function [pts, srcNorm, dstNorm, scale] = prepareWarp(pointsNorm, srcPx, dstPx, 
 %   WORKH) is the shared front-end for the two warp directions: it reshapes the
 %   query points, normalises the control points to [0, 1]^2 by the working image
 %   size, and returns the [aspect, 1] anisotropy factor applied before
-%   triangulating (see .claude/matlab-port.md and warping.py::_tri_scale).
+%   triangulating (see .claude/matlab-port.md).
 %
-%   Mirrors engine/warping.py::_prepare_warp exactly.
+%   With WITHCORNERS, mirrors engine/warping.py::_mesh_points.
 %
 %   POINTSNORM: (M, 2) normalised query points in [0, 1].
 %   SRCPX, DSTPX: (N, 2) atlas-space / section-space control points, in

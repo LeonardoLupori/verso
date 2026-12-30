@@ -170,7 +170,7 @@ port:
     ratio) — Delaunay triangulation is invariant to uniform scaling but not
     to this anisotropic normalization, so this scale must be applied to
     reproduce VisuAlign's triangle topology exactly (see
-    `warping.py::_tri_scale`).
+    `warping.py::_mesh_points`).
   - `warp_points_section_to_atlas` triangulates on the **dst** (section)
     points and interpolates the **src** (atlas) coordinate; the reverse
     direction triangulates on **src**. Both fall back to identity when

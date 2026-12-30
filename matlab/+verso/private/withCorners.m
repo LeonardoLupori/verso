@@ -5,7 +5,7 @@ function ptsAll = withCorners(pts)
 %   in-image pixel falls strictly inside the convex hull and border triangles
 %   are interpolated rather than clamped (matching VisuAlign's triangulation).
 %
-%   Mirrors engine/warping.py::_with_corners exactly.
+%   With PREPAREWARP, mirrors engine/warping.py::_mesh_points.
     corners = [-0.1 -0.1; 1.1 -0.1; -0.1 1.1; 1.1 1.1];
     ptsAll = [corners; pts];
 end

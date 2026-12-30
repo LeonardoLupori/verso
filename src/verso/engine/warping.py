@@ -47,55 +47,23 @@ from scipy.spatial import Delaunay
 _CORNERS = np.array([[-0.1, -0.1], [1.1, -0.1], [-0.1, 1.1], [1.1, 1.1]])
 
 
-def _with_corners(pts: np.ndarray) -> np.ndarray:
-    """Prepend four corner anchors to a (N, 2) normalised point array."""
-    return np.vstack([_CORNERS, pts])
+def _mesh_points(
+    src_px: np.ndarray, dst_px: np.ndarray, work_w: int, work_h: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Control points as the warp uses them: ``(src, dst, scale)``.
 
-
-def _tri_scale(aspect: float) -> np.ndarray:
-    """Anisotropy factor that puts normalised points into VisuAlign's space.
-
-    VERSO stores control points in normalised ``[0, 1]²`` (x divided by the
-    section *width*, y by its *height*).  VisuAlign builds its Delaunay
-    triangulation in raw section **pixel** space (``width``×``height``).  A
-    Delaunay triangulation is invariant under *similarity* transforms but **not**
-    under the anisotropic ``(x/W, y/H)`` scaling VERSO's normalisation applies
-    when ``W != H`` — so triangulating the normalised points directly yields a
-    different triangle topology, and thus a different piecewise-affine warp, from
-    VisuAlign's inside the frame.
-
-    Scaling x by ``aspect = W / H`` (leaving y) restores the section's true
-    pixel aspect ratio up to a uniform factor (``[W, H] = H · [aspect, 1]``),
-    which Delaunay *is* invariant to.  The triangulation then matches VisuAlign
-    exactly.  Barycentric interpolation is affine-invariant, so the interpolated
-    src/dst coordinates are unchanged in value — only *which* triangle a point
-    falls in changes.  ``aspect = 1.0`` is the identity (square section).
+    ``src`` and ``dst`` are normalised to ``[0, 1]²`` by the working image size,
+    with the four corner anchors first. ``scale`` is ``[aspect, 1]``: the
+    triangulation is built on ``dst * scale``, the section's true pixel
+    proportions, because a Delaunay triangulation changes under the uneven
+    ``(x / W, y / H)`` scaling and must match VisuAlign's, which is built in
+    section pixels (see ``.claude/warping.md``). Interpolating inside a
+    triangle gives the same values with or without the scale.
     """
-    return np.array([float(aspect), 1.0])
-
-
-def _prepare_warp(
-    points_norm: np.ndarray,
-    src_px: np.ndarray,
-    dst_px: np.ndarray,
-    work_w: int,
-    work_h: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Normalise the query + control points and compute the triangulation scale.
-
-    Shared front-end for the two point-mapping directions.
-
-    Returns:
-        ``(pts, src_norm, dst_norm, scale)`` — the query points (already in
-        ``[0, 1]``), the control points normalised to ``[0, 1]²`` by the working
-        image size, and the anisotropy factor from :func:`_tri_scale`.
-    """
-    pts = np.asarray(points_norm, dtype=np.float64).reshape(-1, 2)
     wh = np.array([work_w, work_h], dtype=np.float64)
-    src_norm = np.asarray(src_px, dtype=np.float64).reshape(-1, 2) / wh
-    dst_norm = np.asarray(dst_px, dtype=np.float64).reshape(-1, 2) / wh
-    scale = _tri_scale(work_w / work_h)
-    return pts, src_norm, dst_norm, scale
+    src = np.vstack([_CORNERS, np.asarray(src_px, dtype=np.float64).reshape(-1, 2) / wh])
+    dst = np.vstack([_CORNERS, np.asarray(dst_px, dtype=np.float64).reshape(-1, 2) / wh])
+    return src, dst, np.array([work_w / work_h, 1.0])
 
 
 def _piecewise_affine(
@@ -230,11 +198,12 @@ def warp_points_section_to_atlas(
     Returns:
         (M, 2) normalised atlas-space points.
     """
-    pts, src_norm, dst_norm, scale = _prepare_warp(points_norm, src_px, dst_px, work_w, work_h)
-    if len(dst_norm) == 0 or np.allclose(src_norm, dst_norm):
+    pts = np.asarray(points_norm, dtype=np.float64).reshape(-1, 2)
+    src, dst, scale = _mesh_points(src_px, dst_px, work_w, work_h)
+    if np.allclose(src, dst):  # also without control points: only the corner anchors
         return pts.copy()
     # Triangulate the section (dst) anchors; interpolate the atlas (src) coords.
-    return _piecewise_affine(_with_corners(dst_norm), _with_corners(src_norm), pts, scale)
+    return _piecewise_affine(dst, src, pts, scale)
 
 
 def warp_points_atlas_to_section(
@@ -262,11 +231,12 @@ def warp_points_atlas_to_section(
     Returns:
         (M, 2) normalised section-space points.
     """
-    pts, src_norm, dst_norm, scale = _prepare_warp(points_norm, src_px, dst_px, work_w, work_h)
-    if len(src_norm) == 0 or np.allclose(src_norm, dst_norm):
+    pts = np.asarray(points_norm, dtype=np.float64).reshape(-1, 2)
+    src, dst, scale = _mesh_points(src_px, dst_px, work_w, work_h)
+    if np.allclose(src, dst):  # also without control points: only the corner anchors
         return pts.copy()
     # Triangulate the atlas (src) anchors; interpolate the section (dst) coords.
-    return _piecewise_affine(_with_corners(src_norm), _with_corners(dst_norm), pts, scale)
+    return _piecewise_affine(src, dst, pts, scale)
 
 
 def _signed_areas(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
@@ -299,13 +269,11 @@ def folded_triangles(
         control points. The four corner anchors have the indices -4 to -1:
         keep only indices >= 0 before indexing the control points with them.
     """
-    wh = np.array([work_w, work_h], dtype=np.float64)
-    src = _with_corners(np.asarray(src_px, dtype=np.float64).reshape(-1, 2) / wh)
-    dst = _with_corners(np.asarray(dst_px, dtype=np.float64).reshape(-1, 2) / wh)
+    src, dst, scale = _mesh_points(src_px, dst_px, work_w, work_h)
     if len(dst) == len(_CORNERS):
         return np.zeros((0, 3), dtype=np.intp)
     # The triangulation _piecewise_affine builds for the section -> atlas warp.
-    triangles = Delaunay(dst * _tri_scale(work_w / work_h)).simplices
+    triangles = Delaunay(dst * scale).simplices
     folded = np.sign(_signed_areas(dst, triangles)) != np.sign(_signed_areas(src, triangles))
     return triangles[folded].astype(np.intp) - len(_CORNERS)
 
@@ -338,12 +306,7 @@ def build_backward_remap(
     Returns:
         ``(map_x, map_y)`` each of shape ``(h, w)`` float32.
     """
-    wh = np.array([work_w, work_h], dtype=np.float64)
-    src_norm = np.asarray(src_px, dtype=np.float64).reshape(-1, 2) / wh
-    dst_norm = np.asarray(dst_px, dtype=np.float64).reshape(-1, 2) / wh
-
-    src_all = _with_corners(src_norm) if len(src_norm) else _CORNERS.copy()
-    dst_all = _with_corners(dst_norm) if len(dst_norm) else _CORNERS.copy()
+    src, dst, scale = _mesh_points(src_px, dst_px, work_w, work_h)
 
     # ``i / N`` (pixel left/top edge), matching VisuAlign's sampling and VERSO's
     # atlas slice / quantification grids. With this convention an identity warp
@@ -357,7 +320,7 @@ def build_backward_remap(
 
     # Same evaluator as the point warps: triangulate the section (dst) anchors
     # in the section's true aspect ratio, interpolate the atlas (src) coords.
-    atlas = _piecewise_affine(dst_all, src_all, pixels, _tri_scale(work_w / work_h))
+    atlas = _piecewise_affine(dst, src, pixels, scale)
     map_x = (atlas[:, 0] * w).astype(np.float32)
     map_y = (atlas[:, 1] * h).astype(np.float32)
     return map_x.reshape(h, w), map_y.reshape(h, w)
